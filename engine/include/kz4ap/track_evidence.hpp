@@ -6,9 +6,11 @@
 //        R = (dS - max(0, dF)) / W, nats/s.
 //    Keyed Morse earns its timing and R grows with the level; FT8, a carrier and speech do not. Where the decoder has several
 //    views of the channel (the segmental decoder's filter scales), each view's R is its own S and F over the window, and the
-//    judge reads the largest (TrackJudge's streams = 1, the default): a filter bank's maximum. The widest filter hears a stronger
-//    neighbor's keying beside the station's own, and two keyings at once are no one Morse story but are an on-off key, so there
-//    the widest view's R reads the neighbor, not the station (track-judge-1). streams = 0 reads the widest only, as before.
+//    judge reads the largest (TrackJudge's streams = 1, the default): a heuristic in the form of a filter bank's maximum, chosen
+//    by measurement (not a generalized likelihood ratio: each view has its own data and free key). The widest filter hears a
+//    stronger neighbor's keying beside the station's own, and two keyings at once are no one Morse story but are an on-off key,
+//    so there the widest view's R reads the neighbor, not the station (track-judge-1). The thresholds below were set on the
+//    widest view and are not validated on the maximum. streams = 0 reads the widest only, as before.
 //
 // 2. The text: a sequential test on the symbols of the best story (Wald's). Each symbol adds ln(q(s) / p(s)), p the on-air prior
 //    (viterbi/symbol_prior.hpp) and q an alternative; the sum is floored at -kTextFloorNats, so that a station that later fades

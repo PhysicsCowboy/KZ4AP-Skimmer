@@ -336,7 +336,7 @@ void SegmentalDecoder::Stream::advance_free_key() {
 }
 
 std::optional<KeyingEvidence> SegmentalDecoder::keying_evidence() const {
-    // Each stream's own, whichever leads: the judge compares a stream with itself across its window, never one with another.
+    // Each stream's own, whichever leads: the judge takes each stream's R over its window from its own values, then the largest.
     const Stream& widest = streams_.front();
     KeyingEvidence evidence;
     evidence.morse_nats = widest.search->best_score();

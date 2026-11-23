@@ -845,7 +845,7 @@ other scenes take the same noise and pass on both platforms. Open:
   judge (age at least 12 s, R < -8 nats/s, and for a proven track E at least 1 000 nats/s with -R above 0.1% of E) read R on the
   widest filter only, which hears A's keying beside B's own; an on-off key explains two keyings at once and one Morse story only
   one, so over B's first 12 s that view read R -12.3 to -13.5 nats/s (E 1 300 to 1 900 nats/s) in 30 of 30 draws, while the narrower
-  filter read -1.5 to -3.2 (B alone at least +36; beside A sent 12 dB weaker, 4 dB below B, +6.3 to +6.6). The judge now reads the filter scale of
+  filter read -1.5 to -3.2 (B, at +21 dB S500, alone at least +36; beside A at +17 dB S500 +6.3 to +6.6). The judge now reads the filter scale of
   largest R (`EngineConfig::judge_streams` 1; 0 the old judge, which reproduces main's 30 texts). Seeds 1 to 30, main b848156
   against the branch: B's calls 149 to 224 (8 a draw in 27 draws), B's not-Morse ends 42 to 3, A's shown printing of B's keying
   180 to 38 characters (18 draws either way: A's decoder reads the same, but with B tracked most of it is attributed to B's track).
@@ -856,10 +856,14 @@ other scenes take the same noise and pass on both platforms. Open:
     keeps the lead reading A's keying as junk (`W11O000O1W00O`, garbage +6.5 to +6.8 nats) and rule 1 retires it, the narrower
     view at -5.1 to -6.5 nats/s (it also cuts A's printing of B's keying to 2 draws, 20 characters). So the fix lies in the stream
     choice beside a stronger neighbor (which stream leads, and its eligibility by symbols), not in the judge.
-  - The narrower view itself earns no timing while A keys (-1.5 to -3.2 nats/s; +13.6 to +15.3 beside A sent 12 dB weaker): A's leak still
+  - The narrower view itself earns no timing while A keys (-1.5 to -3.2 nats/s; +13.6 to +15.3 beside A at +17 dB S500): A's leak still
     reaches it; a margin of about 5 nats/s above -8.
   - A's track still prints 1 to 4 characters of B's keying unattributed in 18 draws (after A's last call: `T`, `M`, `W`, `P`), the
     attribution's test (A.6, "A neighbor's text") failing on those symbols; which of its conditions fails is not traced.
+  - The judge's thresholds (3 and -8 nats/s, E at least 1 000 nats/s, the 0.1% share) were set on the widest view and are not
+    validated on the larger of the views' rates (the review of `track-judge-1`): an unproven junk track could live on a narrower
+    view's R of 3 nats/s or more, and a proven track whose chosen view earns E under 1 000 nats/s is exempt from rule 2. To measure
+    on the replay sets' junk (FT8, speech) before they are moved.
 - **A weaker station beside an unkeyed carrier reads nothing (found 2026-11-23, `track-judge-1`).** In the two-callers scene with A
   replaced by a steady carrier at A's level (+29 dB S500, 60 Hz from B, 8 dB above B), B's tracks read `M` and `T` and retire as
   quiet at 13.7, 22.4 and 38.9 s in 5 of 5 draws (E about 630 nats/s over the first window, R +1.4): the leak floor (sigma^2 raised to
