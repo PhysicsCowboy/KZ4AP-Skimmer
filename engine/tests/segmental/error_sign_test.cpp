@@ -191,6 +191,7 @@ namespace {
 struct Read {
     std::string list, published;
     int sign_corrections = 0;
+    double sign_lag_s = -1.0;  // s: from the sign's last dit's end to the correction that sent it
 };
 
 Read decode_slow_dits(int min_dits) {
@@ -251,6 +252,8 @@ Read decode_slow_dits(int min_dits) {
         for (const DecodedSymbol& s : update.chars) list.push_back(s.text);
         for (const TextCorrection& c : update.corrections) {
             out.sign_corrections += c.reason == "error sign";
+            for (const DecodedSymbol& s : c.chars)
+                if (s.text == "<HH>" && out.sign_lag_s < 0.0) out.sign_lag_s = c.t_s - s.end_s;
             list.resize(std::min(list.size(), c.from_index));
             for (const DecodedSymbol& s : c.chars) list.push_back(s.text);
         }
@@ -273,6 +276,10 @@ TEST(ErrorSign, TheDecoderSendsTheSignWithACorrectionAndWithTheRuleOffTheDits) {
     EXPECT_EQ(on.list, "CQ CQ DE W1AW W1AW MAR <HH> MARCH K");
     EXPECT_EQ(on.published, on.list);
     EXPECT_GE(on.sign_corrections, 1);  // the dits went out as E's, then the sign once the row was followed
+    // Live: the sign goes out with the first symbol after the row, 0.552 s after its last dit's end here (measured; MSVC): a word
+    // space (210 ms) and the letter M (210 ms), its end then evidence and publication.
+    EXPECT_GT(on.sign_lag_s, 0.0);
+    EXPECT_LT(on.sign_lag_s, 1.0);
     const Read off = decode_slow_dits(0);
     EXPECT_EQ(off.list, "CQ CQ DE W1AW W1AW MAR EEEEEE MARCH K");
     EXPECT_EQ(off.published, off.list);
