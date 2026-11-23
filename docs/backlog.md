@@ -1071,7 +1071,7 @@ Risks, most serious first:
    wide.
 5. **False characters on noise:** about 1 per 6 s of pure noise in the
    author's gate test, multiplied across channels.
-6. **Prosign ambiguity** (SK/KN as letter pairs; BK, an abbreviation, our text writes as letters anyway).
+6. **Prosigns against letter pairs** (SK/KN sent as letter pairs; BK is an abbreviation, never a prosign, and our text writes it as letters anyway).
 7. **Single maintainer, dormant since June 2026;** the shipped file is a
    mid-training checkpoint.
 

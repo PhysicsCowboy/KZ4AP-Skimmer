@@ -47,7 +47,7 @@ public:
     const std::string& immediate_text() const { return immediate_; }
     // Every correction received, in order: when it was made (stream time, s), its reach (s), its reason, and the
     // characters it changed in the final text: the replaced characters (from its index on) and its new ones, less
-    // the characters the two share at their start and at their end, as `removed` and `inserted` (characters; the
+    // the characters the two share at their start and at their end, as `removed` and `inserted` (symbols, so BK run together counts 1 here and 2 in CER; the
     // smallest contiguous block that differs, so an upper bound of the correction's edit distance).
     struct Received {
         double t_s;

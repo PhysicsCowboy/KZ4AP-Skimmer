@@ -95,7 +95,7 @@ struct Word {
     double start_s = 0;    // s, stream time
     double end_s = 0;      // s, stream time
     std::size_t first = 0;  // the index of its first symbol among those given to words_of
-    std::size_t last = 0;   // and of the one after its last; a word's characters are these symbols, one each, in order
+    std::size_t last = 0;   // and of the one after its last; its characters are these symbols' in order (one each, but BK run together is one symbol of two)
 };
 
 // The words of a list of symbols. A word space, a prosign and any punctuation but the slash end a word. A symbol of more than one
