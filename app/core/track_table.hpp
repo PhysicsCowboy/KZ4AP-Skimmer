@@ -10,11 +10,48 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace kz4ap::app {
+
+// The symbols a row has moved out of its head when its table keeps whole rows (TrackTable::set_keep_whole), kept compactly for the
+// --decoded file only: per symbol its text's bytes, a byte of length, a byte of flags and two times of 4 bytes, about 11 bytes for a
+// symbol of one character against the row's 53 (a std::string of 32, heard_from 4, left_out 1, two doubles 16). In order of the row's
+// symbols; the times rounded to 1 ms, as the file writes them (stream times within ±24.8 days: an int32 of ms).
+class SymbolStore {
+public:
+    static constexpr std::uint8_t kLeftOut = 1;  // the row left it out (TrackRow::left_out) when it was stored
+    static constexpr std::uint8_t kUntimed = 2;  // a word space the table put in, stored with start and end both 0.0: none in the file
+
+    void push(std::string_view text, bool left_out, double start_s, double end_s);
+    // Keeps the first n symbols (a correction reaching into the store).
+    void truncate(std::size_t n);
+    std::size_t size() const { return length_.size(); }
+    bool empty() const { return length_.empty(); }
+    // Calls f(text, j) for each symbol j in order.
+    template <typename F>
+    void for_each(F f) const {
+        std::size_t at = 0;
+        for (std::size_t j = 0; j < length_.size(); ++j) {
+            f(std::string_view(text_).substr(at, length_[j]), j);
+            at += length_[j];
+        }
+    }
+    std::uint8_t flags(std::size_t j) const { return flags_[j]; }
+    // Symbol j's start and end, s of stream, to 1 ms.
+    double start_s(std::size_t j) const { return start_ms_[j] / 1000.0; }
+    double end_s(std::size_t j) const { return end_ms_[j] / 1000.0; }
+    // The heap it holds, bytes, by capacity.
+    std::size_t bytes() const;
+
+private:
+    std::string text_;  // the symbols' texts, concatenated
+    std::vector<std::uint8_t> length_, flags_;
+    std::vector<std::int32_t> start_ms_, end_ms_;
+};
 
 struct TrackRow {
     std::uint32_t id = 0;
@@ -34,7 +71,9 @@ struct TrackRow {
     std::vector<std::uint32_t> track_ids;  // the tracks whose text this row holds, in order (id is the last)
     std::size_t base = 0;             // symbols from the tracks at this place before this one: its corrections start after them;
                                       // counted from the row's first symbol, trimmed or not
-    std::size_t trimmed = 0;          // symbols dropped from the front (TrackTable::kMaxRowSymbols)
+    std::size_t trimmed = 0;          // symbols out of the vectors above from the front (TrackTable::kMaxRowSymbols): the latest of them
+                                      // in `stored` when the table keeps whole rows, the rest dropped
+    SymbolStore stored;               // the symbols just before the vectors' first, in order: the row's head (set_keep_whole)
     std::uint32_t tracks = 1;         // tracks this row's text has come from
     std::uint64_t revision = 0;       // moves whenever what the row shows may have changed: what a list repaints by
 
@@ -49,6 +88,16 @@ struct TrackRow {
     // left-out stretch, which has no index.
     static constexpr std::size_t kAdded = static_cast<std::size_t>(-1);
     std::vector<std::pair<std::string, std::size_t>> shown_indexed() const;
+    // What the row shows from its very first symbol, the store's and then the vectors', by the rule of text_tail as if no symbol had
+    // left the vectors: each with its start and end, s of stream, or none for a word space the table puts in (in place of a left-out
+    // stretch, or stored with start and end both 0.0 between two tracks at one place). The store's times are to 1 ms. For --decoded.
+    struct Timed {
+        std::string text;
+        std::optional<double> start_s, end_s;
+    };
+    std::vector<Timed> whole_shown() const;
+    // Symbols out of the vectors and not in the store: lost to every reader.
+    std::size_t dropped() const { return trimmed - stored.size(); }
 };
 
 class TrackTable {
@@ -60,7 +109,8 @@ public:
     // (DetectorConfig::attribution_distance_hz, apply_path_defaults): closer than that they could be one station.
     static constexpr double kSamePlaceHz = 30.0;
     // A row keeps at most about this many symbols, its latest; the list shows 400 at most. Heuristic: at 30 WPM, about 2.5 symbols/s,
-    // 27 min of text in about 130 kB; the report and --decoded then hold a long row's end only.
+    // 27 min of text in about 210 kB (53 bytes a symbol). The report then holds a long row's end only; the --decoded file holds it
+    // whole when the table keeps whole rows (set_keep_whole: the symbols that leave go to the row's store).
     static constexpr std::size_t kMaxRowSymbols = 4000;
     // A neighbor's row shows a symbol a row heard from it when it holds one of the same text whose start and end each lie within this,
     // s: two decoders behind like filters read one keying's character at the same times (the duplicate rule's 25 ms, about half a dot
@@ -93,6 +143,13 @@ public:
     // without bound.
     void set_keep_retired(bool keep) { keep_retired_ = keep; }
     const std::vector<TrackRow>& retired() const { return retired_; }
+    // Keep the symbols a row trims from its head in its store (TrackRow::stored), for the --decoded file. Off by default: the list and
+    // the report read only the vectors, and nothing else needs them. A row's vectors, and so what the list, the report and the pane
+    // show, are the same either way. A correction reaching into the store keeps its symbols before the corrected one (the decoder
+    // compares its whole text at a channel's end and when its leading stream changes, so a correction can reach any depth); a hidden
+    // row that retires (retired_hidden) leaves its store behind, since no file holds it.
+    void set_keep_whole(bool keep) { keep_whole_ = keep; }
+    bool keep_whole() const { return keep_whole_; }
     // Which of retired() were ever listed: the others read nothing plausible, and hidden() holds those still waiting.
     const std::vector<TrackRow>& retired_hidden() const { return retired_hidden_; }
     const std::vector<TrackRow>& hidden() const { return hidden_; }
@@ -127,6 +184,7 @@ private:
     std::vector<TrackRow> retired_;
     std::vector<TrackRow> retired_hidden_;
     bool keep_retired_ = false;
+    bool keep_whole_ = false;
     bool plausible_only_ = false;
     std::uint64_t opened_ = 0;
     double now_s_ = 0;

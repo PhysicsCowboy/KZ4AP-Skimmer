@@ -18,20 +18,21 @@ nlohmann::json row_json(const TrackRow& row, double stream_s) {
     track["id"] = row.id;
     track["freq_hz"] = row.freq_hz;
     track["last_freq_hz"] = row.freq_hz;
-    track["text"] = row.text();
+    const std::vector<TrackRow::Timed> shown = row.whole_shown();
+    std::string text;
+    for (const TrackRow::Timed& c : shown) text += c.text;
+    track["text"] = text;
     track["track_ids"] = row.track_ids;
     const double died_s = row.ended_at_s.value_or(stream_s);
     double start_s = row.start_s, end_s = died_s;
     nlohmann::json symbols = nlohmann::json::array();
-    for (const auto& [text, i] : row.shown_indexed()) {
-        const bool timed = i != TrackRow::kAdded && i < row.starts.size() && i < row.ends.size() &&
-                           !(text == " " && row.starts[i] == 0.0 && row.ends[i] == 0.0);
-        if (timed) {
-            symbols.push_back({text, ms_rounded(row.starts[i]), ms_rounded(row.ends[i])});
-            start_s = std::min(start_s, row.starts[i]);
-            end_s = std::max(end_s, row.ends[i]);
+    for (const TrackRow::Timed& c : shown) {
+        if (c.start_s && c.end_s) {
+            symbols.push_back({c.text, ms_rounded(*c.start_s), ms_rounded(*c.end_s)});
+            start_s = std::min(start_s, *c.start_s);
+            end_s = std::max(end_s, *c.end_s);
         } else {
-            symbols.push_back({text, nullptr, nullptr});
+            symbols.push_back({c.text, nullptr, nullptr});
         }
     }
     track["born_s"] = ms_rounded(row.start_s);
@@ -39,7 +40,8 @@ nlohmann::json row_json(const TrackRow& row, double stream_s) {
     track["start_s"] = ms_rounded(start_s);
     track["end_s"] = ms_rounded(end_s);
     track["live"] = row.live();
-    track["trimmed"] = row.trimmed;
+    track["trimmed"] = row.dropped();
+    track["stored"] = row.stored.size();
     track["symbols"] = std::move(symbols);
     return track;
 }

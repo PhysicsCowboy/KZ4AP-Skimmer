@@ -846,6 +846,8 @@ void MainWindow::start_stream(std::unique_ptr<IqSource> source) {
 
     model_->clear();
     model_->table().set_keep_retired(!automation_.report_path.isEmpty() || !automation_.decoded_path.isEmpty());
+    // The --decoded file holds each row whole: what leaves a long row's head goes to its store.
+    model_->table().set_keep_whole(!automation_.decoded_path.isEmpty());
     // Only the segmental decoder's tracks are judged: the list then keeps to text that reads as plausible.
     model_->table().set_plausible_only(front_end_from_name(decoder_name_) == FrontEnd::Segmental);
     model_->set_bin_width_hz(static_cast<double>(rate) / fft_size);
@@ -1354,6 +1356,8 @@ void MainWindow::write_report(const StreamStatus& status) {
     out << "live_tracks: " << model_->table().live_count() << "\n";
     out << "error: " << QString::fromStdString(status.error) << "\n";
     for (const QString& line : transport_log_) out << line << "\n";
+    // Each row's text as the list holds it: past TrackTable::kMaxRowSymbols its latest 4 000 to 4 256 symbols only (the --decoded
+    // file holds it whole).
     const auto write_rows = [&](const std::vector<TrackRow>& rows, const char* word) {
         for (const TrackRow& row : rows) {
             out << word << " " << row.id << " freq_hz " << QString::number(row.freq_hz, 'f', 1) << " wpm "

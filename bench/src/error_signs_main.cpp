@@ -1,5 +1,5 @@
 // kz4ap-error-signs: the error signs the segmental decoder would read (segmental/error_sign.hpp) in decoded text that carries its
-// characters' times: a bench result written with --symbol-times, or a live --decoded file (format_version 3). Each track's symbols
+// characters' times: a bench result written with --symbol-times, or a live --decoded file (format_version 3 or 4). Each track's symbols
 // are read as the decoder reads its story's at the channel's end (read_error_signs, the list closed). For every run of E's inside
 // one word with at least the rule's min_dits (or 2 with --all) it prints one line: the file, the track, the run's start (s of
 // stream), its dits, the sender's dot (ms) and the context's share of E, I and T, its gaps and marks (ms, min to max, and their

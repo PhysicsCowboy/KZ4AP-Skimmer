@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -475,4 +477,213 @@ TEST(TrackTableNeighborText, ARowLeavingTakesItsTracksAndWhatOthersLeftOutStaysL
     // The caller's row goes on; the runner's TEST stays left out of it.
     table.apply(text_of(2, 2045.0, timed({" ", "M", "A"}, 79.0)));
     EXPECT_EQ(table.rows()[*table.row_of(2)].text(), "KQ2RP MA");
+}
+
+// ---- Whole rows for the --decoded file (TrackTable::set_keep_whole, TrackRow::stored) ----
+
+namespace {
+
+// The row's whole text, as whole_shown gives it.
+std::string whole_text(const TrackRow& row) {
+    std::string out;
+    for (const TrackRow::Timed& c : row.whole_shown()) out += c.text;
+    return out;
+}
+
+double ms(double s) { return std::round(s * 1000.0) / 1000.0; }
+
+}  // namespace
+
+TEST(TrackTableKeepWhole, WhereverTheStoreEndsARowShowsWhatItWouldWithEverySymbolInItsVectors) {
+    // A row with a stretch left out at its start, one between own words, a table's word space (0.0 and 0.0) and a stretch just
+    // before an own word space; split at every place between the store and the vectors.
+    const std::vector<std::string> texts = {"E", "X", " ", "K", "1", "A", "T", "U", "Z", " ", "C", "Q", " ", "W", "1", "V", " ", "D", "E"};
+    const std::vector<char> out = {1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0};
+    TrackRow whole;
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        whole.symbols.push_back(texts[i]);
+        whole.left_out.push_back(out[i]);
+        whole.heard_from.push_back(out[i] ? 7u : 0u);
+        const bool table_space = i == 12;
+        whole.starts.push_back(table_space ? 0.0 : 1.0 + 0.1234 * static_cast<double>(i));
+        whole.ends.push_back(table_space ? 0.0 : 1.08 + 0.1234 * static_cast<double>(i));
+    }
+    const std::vector<TrackRow::Timed> expected = whole.whole_shown();
+    ASSERT_EQ(whole_text(whole), whole.text());
+    ASSERT_EQ(whole.text(), "K1A CQ DE");
+    ASSERT_FALSE(expected[6].start_s);  // the table's word space
+    for (std::size_t k = 0; k <= texts.size(); ++k) {
+        TrackRow split;
+        for (std::size_t i = 0; i < k; ++i) split.stored.push(texts[i], out[i] != 0, whole.starts[i], whole.ends[i]);
+        const auto from = static_cast<std::ptrdiff_t>(k);
+        split.symbols.assign(whole.symbols.begin() + from, whole.symbols.end());
+        split.left_out.assign(whole.left_out.begin() + from, whole.left_out.end());
+        split.heard_from.assign(whole.heard_from.begin() + from, whole.heard_from.end());
+        split.starts.assign(whole.starts.begin() + from, whole.starts.end());
+        split.ends.assign(whole.ends.begin() + from, whole.ends.end());
+        split.trimmed = k;
+        EXPECT_EQ(split.dropped(), 0u);
+        const std::vector<TrackRow::Timed> got = split.whole_shown();
+        ASSERT_EQ(got.size(), expected.size()) << k;
+        for (std::size_t i = 0; i < got.size(); ++i) {
+            EXPECT_EQ(got[i].text, expected[i].text) << k << " " << i;
+            ASSERT_EQ(got[i].start_s.has_value(), expected[i].start_s.has_value()) << k << " " << i;
+            ASSERT_EQ(got[i].end_s.has_value(), expected[i].end_s.has_value()) << k << " " << i;
+            if (got[i].start_s) {
+                // The store keeps times to 1 ms, as the file writes them.
+                EXPECT_EQ(ms(*got[i].start_s), ms(*expected[i].start_s)) << k << " " << i;
+                EXPECT_EQ(ms(*got[i].end_s), ms(*expected[i].end_s)) << k << " " << i;
+            }
+        }
+    }
+}
+
+TEST(TrackTableKeepWhole, ARowLongerThanTheCapKeepsEverySymbolAndItsListRowIsTheSameAsWithout) {
+    // The same events into a table that keeps whole rows and one that does not: the rows' vectors, and so the list, the report and
+    // the pane, stay the same; the whole row holds every symbol sent, corrections applied, with its times.
+    TrackTable keep, drop;
+    keep.set_keep_whole(true);
+    for (TrackTable* t : {&keep, &drop}) t->apply(born(1, 700.0));
+    std::vector<std::string> sent;
+    std::vector<double> sent_starts;
+    double t_s = 2.0;
+    std::size_t k = 0;
+    const auto next_symbol = [&]() {
+        static const char* const alphabet[] = {"C", "Q", " ", "D", "E", " ", "W", "1", "A", "W", " ", "<SK>", " ", "5", "N", "N", " "};
+        const std::string s = alphabet[k++ % (sizeof alphabet / sizeof *alphabet)];
+        const DecodedSymbol c{s, 1.0f, t_s, t_s + 0.2};
+        t_s += 0.3;
+        return c;
+    };
+    const auto both = [&](const DecodedTextEvent& e) {
+        keep.apply(e);
+        drop.apply(e);
+        const TrackRow& a = keep.rows().at(0);
+        const TrackRow& b = drop.rows().at(0);
+        ASSERT_EQ(a.symbols, b.symbols);
+        ASSERT_EQ(a.left_out, b.left_out);
+        ASSERT_EQ(a.starts, b.starts);
+        ASSERT_EQ(a.ends, b.ends);
+        ASSERT_EQ(a.trimmed, b.trimmed);
+        ASSERT_EQ(a.text(), b.text());
+        ASSERT_EQ(a.dropped(), 0u);
+        ASSERT_TRUE(b.stored.empty());
+    };
+    const auto spell = [&]() {
+        std::string all;
+        for (const std::string& s : sent) all += s;
+        return all;
+    };
+    for (int event = 0; sent.size() < 3 * TrackTable::kMaxRowSymbols; ++event) {
+        DecodedTextEvent e{1, 700.0, {}, 25.0f, 1.0f};
+        for (int i = 0; i < 7; ++i) e.chars.push_back(next_symbol());
+        for (const DecodedSymbol& c : e.chars) {
+            sent.push_back(c.text);
+            sent_starts.push_back(c.start_s);
+        }
+        if (event % 40 == 39) {
+            // A correction of the last few symbols, as the live publisher sends within its 64.
+            TextCorrection fix;
+            fix.from_index = sent.size() - 5;
+            sent.resize(fix.from_index);
+            sent_starts.resize(fix.from_index);
+            for (int i = 0; i < 8; ++i) {
+                fix.chars.push_back(next_symbol());
+                sent.push_back(fix.chars.back().text);
+                sent_starts.push_back(fix.chars.back().start_s);
+            }
+            e.corrections.push_back(fix);
+        }
+        both(e);
+        if (HasFatalFailure()) return;
+    }
+    const TrackRow& row = keep.rows().at(0);
+    EXPECT_GT(row.stored.size(), 2 * TrackTable::kMaxRowSymbols - 256);
+    EXPECT_EQ(row.trimmed, row.stored.size());
+    const std::string all = spell();
+    EXPECT_EQ(whole_text(row), all);
+    const std::vector<TrackRow::Timed> shown = row.whole_shown();
+    ASSERT_EQ(shown.size(), sent.size());
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        ASSERT_TRUE(shown[i].start_s) << i;
+        ASSERT_EQ(ms(*shown[i].start_s), ms(sent_starts[i])) << i;
+    }
+    // The table that drops holds the end only: its text is the whole row's tail.
+    const std::string tail = drop.rows().at(0).text();
+    EXPECT_LT(tail.size(), all.size());
+    EXPECT_EQ(all.substr(all.size() - tail.size()), tail);
+
+    // A correction deep into the store (the decoder compares its whole text at a channel's end and when its leading stream
+    // changes): the store keeps what comes before it and the vectors start there, in both tables.
+    TextCorrection deep;
+    deep.from_index = 1000;
+    sent.resize(1000);
+    for (int i = 0; i < 20; ++i) {
+        deep.chars.push_back(next_symbol());
+        sent.push_back(deep.chars.back().text);
+    }
+    DecodedTextEvent e{1, 700.0, {}, 25.0f, 1.0f};
+    e.corrections.push_back(deep);
+    both(e);
+    if (HasFatalFailure()) return;
+    EXPECT_EQ(keep.rows().at(0).stored.size(), 1000u);
+    EXPECT_EQ(keep.rows().at(0).trimmed, 1000u);
+    EXPECT_EQ(keep.rows().at(0).symbols.size(), 20u);
+    EXPECT_EQ(drop.rows().at(0).dropped(), 1000u);
+    EXPECT_EQ(whole_text(keep.rows().at(0)), spell());
+    // And the next correction counts from the track's first symbol as before: it replaces the last symbol only.
+    TextCorrection last;
+    last.from_index = 1019;
+    last.chars = {DecodedSymbol{"K", 1.0f, t_s, t_s + 0.2}};
+    sent.back() = "K";
+    DecodedTextEvent f{1, 700.0, {}, 25.0f, 1.0f};
+    f.corrections.push_back(last);
+    both(f);
+    if (HasFatalFailure()) return;
+    EXPECT_EQ(keep.rows().at(0).symbols.size(), 20u);
+    EXPECT_EQ(whole_text(keep.rows().at(0)), spell());
+}
+
+TEST(TrackTableKeepWhole, ARetiredRowKeepsItsStoreAndAHiddenOneLeavesItBehind) {
+    TrackTable table;
+    table.set_keep_whole(true);
+    table.set_keep_retired(true);
+    table.set_plausible_only(true);
+    table.apply(born(1, 1000.0));  // a station
+    table.apply(born(2, 3000.0));  // junk
+    for (std::size_t n = 0; n < 2 * TrackTable::kMaxRowSymbols; n += 8) {
+        table.apply(text(1, 1000.0, {"C", "Q", " ", "D", "E", " ", "K", " "}));
+        table.apply(text(2, 3000.0, {"E", " ", "T", " ", "E", "I", " ", "T"}));
+    }
+    ASSERT_EQ(table.rows().size(), 1u);
+    EXPECT_FALSE(table.rows()[0].stored.empty());
+    ASSERT_EQ(table.hidden().size(), 1u);
+    EXPECT_FALSE(table.hidden()[0].stored.empty());
+    table.apply(died(1));
+    table.apply(died(2));
+    table.advance(100.0);
+    ASSERT_EQ(table.retired().size(), 1u);
+    const TrackRow& station = table.retired()[0];
+    EXPECT_EQ(station.dropped(), 0u);
+    EXPECT_EQ(station.trimmed + station.symbols.size(), 2 * TrackTable::kMaxRowSymbols);
+    EXPECT_EQ(whole_text(station).size(), 2 * TrackTable::kMaxRowSymbols);
+    // No file holds a hidden row: its store goes, and its list row stays for the report.
+    ASSERT_EQ(table.retired_hidden().size(), 1u);
+    EXPECT_TRUE(table.retired_hidden()[0].stored.empty());
+    EXPECT_GE(table.retired_hidden()[0].symbols.size(), TrackTable::kMaxRowSymbols);
+}
+
+TEST(TrackTableKeepWhole, TheStoreTakesAboutElevenBytesASymbol) {
+    SymbolStore store;
+    for (int i = 0; i < 10000; ++i) store.push(i % 6 == 5 ? " " : "E", false, 0.25 * i, 0.25 * i + 0.1);
+    ASSERT_EQ(store.size(), 10000u);
+    EXPECT_GE(store.bytes(), 10000u * 11u);
+    EXPECT_LE(store.bytes(), 10000u * 11u * 2u);  // the vectors' spare capacity at most doubles it
+    store.truncate(4);
+    EXPECT_EQ(store.size(), 4u);
+    std::string text;
+    store.for_each([&](std::string_view s, std::size_t) { text += s; });
+    EXPECT_EQ(text, "EEEE");
+    EXPECT_DOUBLE_EQ(store.end_s(3), 0.85);
+    EXPECT_EQ(store.flags(3), 0);
 }
