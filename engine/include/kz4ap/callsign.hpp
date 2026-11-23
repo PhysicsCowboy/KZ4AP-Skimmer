@@ -91,16 +91,18 @@ int edit_distance(std::string_view a, std::string_view b, int limit);
 // ---- Reading a text
 
 struct Word {
-    std::string text;      // upper case, no spaces; a prosign is its own word, "<BT>"; <BK> is the word BK (words_of)
+    std::string text;      // upper case, no spaces; a prosign is its own word, "<BT>", and so is BK run together (words_of)
     double start_s = 0;    // s, stream time
     double end_s = 0;      // s, stream time
     std::size_t first = 0;  // the index of its first symbol among those given to words_of
-    std::size_t last = 0;   // and of the one after its last; a word's characters are these symbols, one each, in order
+    std::size_t last = 0;   // and of the one after its last; its characters are these symbols' in order (one each, but BK run together is one symbol of two)
 };
 
-// The words of a list of symbols. A word space, a prosign and any punctuation but the slash end a word. A prosign is its own word,
-// but <BK> (-...-.-, B and K run together) is the word BK, the abbreviation, as if its letters had been sent apart: the owner's
-// reading (2026-11-21, "I don't really consider bk a prosign, it is an abbreviation").
+// The words of a list of symbols. A word space, a prosign and any punctuation but the slash end a word. A symbol of more than one
+// character is its own word: a prosign ("<BT>"), or the decoder's BK (-...-.-, the abbreviation BK with its letters run together),
+// which is thus the word BK, as if its letters had been sent apart with spaces around, never glued to a call beside it (the owner,
+// 2026-11-21 and 2026-11-23: BK is an abbreviation, not a prosign, run together or not). The symbol "<BK>" of an event log written
+// before branch bk-text-1 reads as BK too.
 std::vector<Word> words_of(std::span<const DecodedSymbol> symbols);
 // As words_of; with skip_heard, a symbol heard from a neighbor (DecodedSymbol::heard_from) ends a word and belongs to none.
 std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, bool skip_heard);

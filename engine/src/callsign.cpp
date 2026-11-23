@@ -640,10 +640,10 @@ std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, std::span<con
             continue;
         }
         const std::string& t = s.text;
-        if (t.size() > 1 && t[0] == '<') {
+        if (t.size() > 1) {  // a prosign, or BK run together: its own word
             flush();
             Word w;
-            w.text = t == "<BK>" ? std::string("BK") : t;  // the abbreviation BK run together: the word BK (Word::text)
+            w.text = t == "<BK>" ? std::string("BK") : t;  // "<BK>": BK run together, as event logs before bk-text-1 wrote it
             w.start_s = s.start_s;
             w.end_s = s.end_s;
             w.first = i;

@@ -18,8 +18,9 @@ namespace {
 
 bool is_call(const std::string& word) { return parse_call(word).has_value(); }
 
-// A list of symbols for a text at 0.1 s a character, from t_s on; a space is a word space; <XX> is one symbol. probability: every
-// symbol's (1 is what a decoder that keeps no margins says).
+// A list of symbols for a text at 0.1 s a character, from t_s on; a space is a word space; <XX> is one symbol, a prosign, and
+// {XX} is one symbol whose text is XX ({BK}: the decoder's BK, its letters run together, -...-.-). probability: every symbol's (1
+// is what a decoder that keeps no margins says).
 std::vector<DecodedSymbol> symbols(const std::string& text, double t_s = 0.0, float probability = 1.0f) {
     std::vector<DecodedSymbol> out;
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -27,6 +28,10 @@ std::vector<DecodedSymbol> symbols(const std::string& text, double t_s = 0.0, fl
         if (text[i] == '<') {
             const std::size_t close = text.find('>', i);
             s = text.substr(i, close - i + 1);
+            i = close;
+        } else if (text[i] == '{') {
+            const std::size_t close = text.find('}', i);
+            s = text.substr(i + 1, close - i - 1);
             i = close;
         }
         out.push_back({s, probability, t_s, t_s + 0.1});
@@ -2588,7 +2593,7 @@ TEST(FormBarsReview, CqAndAnEventWordSignTheCall) {
     EXPECT_FALSE(is_cq_event_word("JOHN"));
 }
 
-// <BK> in every placement: glued before and after a call, at the text's start and end, beside DE and K; and as a keyword it reads
+// BK run together ({BK}, one symbol) in every placement: glued before and after a call, at the text's start and end, beside DE and K; and as a keyword it reads
 // every call as <BT> in its place did, so the change is the word's only.
 TEST(FormBarsReview, BkEveryPlacement) {
     const auto texts = [](const std::string& text) {
@@ -2603,20 +2608,20 @@ TEST(FormBarsReview, BkEveryPlacement) {
             if (x[i].base != y[i].base || x[i].role != y[i].role || x[i].reading != y[i].reading) return false;
         return true;
     };
-    EXPECT_EQ(texts("W1AW<BK>"), "[W1AW][BK]");
-    EXPECT_EQ(texts("<BK>W1AW"), "[BK][W1AW]");
-    EXPECT_EQ(texts("<BK> DE W1AW K"), "[BK][DE][W1AW][K]");
-    EXPECT_EQ(texts("DE<BK>W1AW"), "[DE][BK][W1AW]");
-    EXPECT_EQ(texts("K<BK>"), "[K][BK]");
-    EXPECT_EQ(texts("<BK><BK>"), "[BK][BK]");
-    EXPECT_TRUE(same("W1AW<BK>", "W1AW BK"));
-    EXPECT_TRUE(same("<BK>W1AW K", "BK W1AW K"));
-    EXPECT_TRUE(same("DE W1AW<BK>", "DE W1AW BK"));
-    EXPECT_TRUE(same("K1ABC<BK>DE W1AW K", "K1ABC BK DE W1AW K"));
-    EXPECT_TRUE(same("W1AW K<BK>", "W1AW K BK"));
-    EXPECT_TRUE(same("W 1 AW <BK> X", "W 1 AW <BT> X"));
-    EXPECT_TRUE(same("DE W1AW <BK>", "DE W1AW <BT>"));
-    EXPECT_TRUE(same("N1MM <BK>", "N1MM <BT>"));
+    EXPECT_EQ(texts("W1AW{BK}"), "[W1AW][BK]");
+    EXPECT_EQ(texts("{BK}W1AW"), "[BK][W1AW]");
+    EXPECT_EQ(texts("{BK} DE W1AW K"), "[BK][DE][W1AW][K]");
+    EXPECT_EQ(texts("DE{BK}W1AW"), "[DE][BK][W1AW]");
+    EXPECT_EQ(texts("K{BK}"), "[K][BK]");
+    EXPECT_EQ(texts("{BK}{BK}"), "[BK][BK]");
+    EXPECT_TRUE(same("W1AW{BK}", "W1AW BK"));
+    EXPECT_TRUE(same("{BK}W1AW K", "BK W1AW K"));
+    EXPECT_TRUE(same("DE W1AW{BK}", "DE W1AW BK"));
+    EXPECT_TRUE(same("K1ABC{BK}DE W1AW K", "K1ABC BK DE W1AW K"));
+    EXPECT_TRUE(same("W1AW K{BK}", "W1AW K BK"));
+    EXPECT_TRUE(same("W 1 AW {BK} X", "W 1 AW <BT> X"));
+    EXPECT_TRUE(same("DE W1AW {BK}", "DE W1AW <BT>"));
+    EXPECT_TRUE(same("N1MM {BK}", "N1MM <BT>"));
 }
 
 TEST(FormBars, TheDefaults) {
@@ -2635,15 +2640,15 @@ TEST(FormBars, TheDefaults) {
     EXPECT_EQ(d.cq_event_signed, 1.0);
 }
 
-// ---- <BK>, the abbreviation BK run together (branch calls-list-1)
+// ---- BK run together, the abbreviation BK as one symbol (branches calls-list-1, bk-text-1)
 
-// The decoder's <BK> is the word BK: words_of gives BK, and a call beside it reads as beside BK, with the same role.
-TEST(BkAsAKeyword, TheProsignBkIsTheWordBk) {
-    const std::vector<DecodedSymbol> s = symbols("DE N1MM <BK> <AR>");
+// The decoder's BK run together ({BK}) is the word BK: words_of gives BK, and a call beside it reads as beside BK, with the same role.
+TEST(BkAsAKeyword, BkRunTogetherIsTheWordBk) {
+    const std::vector<DecodedSymbol> s = symbols("DE N1MM {BK} <AR>");
     const std::vector<Word> w = words_of(s);
     ASSERT_EQ(w.size(), 4u);
     EXPECT_EQ(w[2].text, "BK");
-    EXPECT_EQ(w[3].text, "<AR>");  // the other prosigns stay prosigns
+    EXPECT_EQ(w[3].text, "<AR>");  // a prosign stays a prosign
     const auto same = [](const std::string& a, const std::string& b) {
         const auto x = readings(a), y = readings(b);
         if (x.size() != y.size()) return false;
@@ -2651,16 +2656,16 @@ TEST(BkAsAKeyword, TheProsignBkIsTheWordBk) {
             if (x[i].base != y[i].base || x[i].role != y[i].role || x[i].reading != y[i].reading) return false;
         return true;
     };
-    EXPECT_TRUE(same("DE N1MM <BK>", "DE N1MM BK"));
-    EXPECT_TRUE(same("N1MM <BK>", "N1MM BK"));
-    EXPECT_TRUE(same("K1ABC DE W1AW <BK>", "K1ABC DE W1AW BK"));
-    EXPECT_TRUE(has(readings("DE N1MM <BK>"), "N1MM", Role::Sender));
-    EXPECT_TRUE(has(readings("N1MM <BK>"), "N1MM", Role::Unknown));
+    EXPECT_TRUE(same("DE N1MM {BK}", "DE N1MM BK"));
+    EXPECT_TRUE(same("N1MM {BK}", "N1MM BK"));
+    EXPECT_TRUE(same("K1ABC DE W1AW {BK}", "K1ABC DE W1AW BK"));
+    EXPECT_TRUE(has(readings("DE N1MM {BK}"), "N1MM", Role::Sender));
+    EXPECT_TRUE(has(readings("N1MM {BK}"), "N1MM", Role::Unknown));
 }
 
-// The stage: N1MM signed and sent with <BK> three times is reported exactly as with BK (any call's bar; a word of CW's, signed 3
+// The stage: N1MM signed and sent with BK run together three times is reported exactly as with BK (any call's bar; a word of CW's, signed 3
 // points, before the owner's ruling of 2026-11-22).
-TEST(BkAsAKeyword, TheStageReadsBkAndItsProsignAlike) {
+TEST(BkAsAKeyword, TheStageReadsBkRunTogetherAndApartAlike) {
     const auto rows = [](const std::string& bk) {
         Stage s;
         s.born(1, 1000.0);
@@ -2672,10 +2677,11 @@ TEST(BkAsAKeyword, TheStageReadsBkAndItsProsignAlike) {
         for (const CallRow& r : s.search.calls()) out.emplace_back(r.base, r.count, r.points, r.framed);
         return out;
     };
-    const auto with_prosign = rows("<BK>");
-    ASSERT_EQ(with_prosign.size(), 1u);
-    EXPECT_EQ(std::get<0>(with_prosign[0]), "N1MM");
-    EXPECT_EQ(with_prosign, rows("BK"));
+    const auto together = rows("{BK}");
+    ASSERT_EQ(together.size(), 1u);
+    EXPECT_EQ(std::get<0>(together[0]), "N1MM");
+    EXPECT_EQ(together, rows("BK"));
+    EXPECT_EQ(together, rows("<BK>"));  // the symbol "<BK>" of an event log written before bk-text-1 reads the same
 }
 
 TEST(CallSearch, TheShortCallDefaults) {

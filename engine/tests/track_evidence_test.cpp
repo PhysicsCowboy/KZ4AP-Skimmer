@@ -65,7 +65,7 @@ TEST(TextEvidence, TheSumIsFlooredSoThatAFadeCanStillBeSeen) {
 }
 
 TEST(TextEvidence, GarbageIsNeverPlausible) {
-    const std::vector<std::string> symbols = {"O", "0", "0", "0", "<SOS>", ",", "!", "<CL>", ")", "'", ";", "<BK>", "0", "!", "1"};
+    const std::vector<std::string> symbols = {"O", "0", "0", "0", "<SOS>", ",", "!", "<CL>", ")", "'", ";", "BK", "0", "!", "1"};
     const TextEvidence e = text_evidence(symbols);
     EXPECT_GE(e.highest_garbage_nats, kGarbageJunkNats);
     EXPECT_FALSE(e.plausible());
