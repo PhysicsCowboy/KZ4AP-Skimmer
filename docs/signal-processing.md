@@ -4961,9 +4961,9 @@ should indicate a correction instead." The search keeps one fist per over, so it
 between them as a letter gap: a row of E's in one word. On his clip ear17 (18.6 WPM, a dot T = 64.5 ms) the row's five marks last 61
 to 64 ms, the sender's own dot, and its gaps 171 to 211 ms, 2.65 to 3.27 T, where his letter gaps run 213 to 509 ms: it is the
 spacing, the dits' rate, that is slow (a dit every 3.9 T, against 2 T inside a letter). The live corpus agrees (below): the rows
-read as signs in text have marks 0.7 to 1.25 T and gaps 2.2 to 3.7 T.
+read as signs (40) have marks 0.73 to 1.25 T and gaps 2.2 to 3.7 T.
 
-**Exact form.** On the story's symbols as the decoder publishes them (`published_`, with their times), a *run* is a maximal sequence
+**Exact form.** On the story's symbols as the decoder publishes them (`raw_`, `published_`'s with their times), a *run* is a maximal sequence
 of E's with no word space between (a symbol other than E ends it). The run of n E's, marks m_k = end − start and gaps
 g_k = start_(k+1) − end_k (s), is read as `<HH>` when all of these hold:
 
@@ -4995,7 +4995,7 @@ marks left three such signs out, 2.0 reads them and still refuses a crash's tick
 below the geometric middle √3 = 1.7 T of the element gap's 1 and the letter gap's 3 (the owner's "clearly slower"; the search reads a
 gap under about 2 T as an element gap in any case); its ceiling, 4 T, below the search's letter–word boundary √(3 × 7) = 4.6 T at
 standard spacing (the owner's "shorter than a word space"); the corpus's signs read 2.2 to 3.7 T, and 4.2 to 4.9 T were ticks a
-second apart (5 WPM junk) and a fast junk track. The marks' range keeps a dot of about the sender's (corpus 0.7 to 1.25 T) and
+second apart (5 WPM junk) and a fast junk track. The marks' range keeps a dot of about the sender's (corpus 0.73 to 1.25 T) and
 refuses a crash's ticks under half of it. The context: English text holds 0.29 of its letters as E, I and T (derived from letter
 frequencies, E 0.127, T 0.091, I 0.070), the corpus's signs in text 0.06 to 0.44, junk tracks 0.5 to 1 (measured); 16 letters as
 the decoder's speed (`kSpeedLetters`), 8 the fewest to take a median from.
@@ -5005,7 +5005,11 @@ text (LARD `<HH>` LARGE, K9 VPM `<HH>` N9VPD), 6 in junk, 3 unclear; variant 4 r
 clips by score_ear3 without its `<HH>` rule: batch 2 8 to 3 edits of 270 (ear17 5 to 0), batch 1 24 of 517 unchanged (23 at variant 4,
 ear10 1 to 0); with the rule, 21 and 3 unchanged. Every other text the same: the W1AW clips (no run of 4 or more), VE3NEA's 80
 conditions (none read; variant 4 reads 11, all false), the 15 call-replay recordings' call lists (83 more `<HH>` in 15 recordings'
-lists, every call the same). DEV2, both seeds: on the oracle path 7 signals read a sign their reference does not hold (of 7 runs read;
+lists, every call the same; on ear06's detector path a neighbor 34 kHz from the clip's station, track 36, reads "W1EEEEE WJ8Y" as
+"W1`<HH>` WJ8Y", a real sign: the owner copied that station by ear from a clip cut at 14 061.01 kHz, "EE WWJ8Y W1<HH> WJ8Y GA UR
+5NN ...", and said (2026-11-23) "Yes, those dits were a correction to the callsign"; its context is exactly the 8-letter minimum,
+and by score_ear3's rules the branch reads his 37 characters with 4 edits, all elsewhere (W(W)J8Y read WJOY, 5NN read 5ND, BK BK read
+BKBD)). DEV2, both seeds: on the oracle path 7 signals read a sign their reference does not hold (of 7 runs read;
 CER 0.1689 to 0.1691 on the 48 recordings that hold one), on the detector path 4 (0.1839 unchanged), every other signal the same; in 5 of
 the 7 and all 4 the generator's random text itself holds the five E's, sent at standard spacing (gaps 2.9 to 3.1 T), timing the rule
 cannot tell from the sign; the other 2 are one junk row at a signal's end, read on A2's two copies of one recording. Variant 4 reads 99 and 57 runs there.
@@ -5016,7 +5020,10 @@ is not read: ear07's six dits, H and I 112 ms apart (1.6 T), read HI, a real wor
 when the letters before it pass the context test (on the corpus, fast junk at dots of 21 to 28 ms); junk stays junk either way. Real
 text with five or more E's in a row in one word, at standard spacing, is read as the sign: the dits' rate is a letter gap's either
 way, and only the letters' improbability in text tells them apart (DEV2's random text holds such rows; English and the exchanges do
-not).
+not). The sender's dot is read from the 16 letters shown before the row, whoever sent them: after a turnover in the same
+track (the other station of a QSO, a previous over at another speed) it can be another sender's. The track judge
+(`published_symbols`, A.6) reads a sign as one symbol it has no ratio for (its `unknown` ratios), where it read the run's E's as five
+tiny pieces, so a junk track whose row is read reads a little less like junk.
 
 ### The segmental decoder behind the engine
 

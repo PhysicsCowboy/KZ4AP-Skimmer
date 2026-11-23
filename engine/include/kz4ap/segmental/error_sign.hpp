@@ -22,7 +22,7 @@
 namespace kz4ap::segmental {
 
 // The rule. The values were set on the owner's ear clips (ear17, ear10) and on the live decode-only corpus (build/livelog, 2026-11-22
-// and 23: 300 runs of 5 or more E's, read by eye as error signs in text or as junk); docs/signal-processing.md A.8e, "Error sign".
+// and 23: 301 runs of 5 or more E's, read by eye as error signs in text or as junk); docs/signal-processing.md A.8e, "Error sign".
 struct ErrorSignRule {
     // dits: the fewest single-dit letters that make the sign; 0 turns the rule off (the old behavior: every E goes out as E). The
     // owner's description ("generally more than four"); 4 is a variant (heard on his clip ear10, and common in the corpus).
@@ -38,11 +38,11 @@ struct ErrorSignRule {
     // dots of the sender's speed: the mean gap's range. Heuristics: from halfway between the element gap's 1 and the letter gap's 3
     // dots in the ratio of their lengths, about 1.7, rounded down (the owner's "clearly slower" spacing; the decoder reads a gap
     // under about 2 dots as an element gap anyway), to 4, under the word space's 7 and the decoder's letter-word boundary, about
-    // sqrt(3 x 7) = 4.6 dots (the owner's "shorter than a word space"). The corpus's signs in text read 2.1 to 3.7 dots (ear17 3.0,
+    // sqrt(3 x 7) = 4.6 dots (the owner's "shorter than a word space"). The 40 runs the corpus reads as signs: 2.2 to 3.7 dots (ear17 3.0,
     // ear10 3.6); 4.2 to 4.9 dots were a periodic interference's ticks a second apart and a fast junk track's.
     double gap_min_dots = 1.5;
     double gap_max_dots = 4.0;
-    // dots of the sender's speed: the mean mark's range. Heuristic: about his dot (the corpus's signs 0.7 to 1.2), a crash's tick
+    // dots of the sender's speed: the mean mark's range. Heuristic: about his dot (the corpus's 40 signs 0.73 to 1.25), a crash's tick
     // under half of it.
     double mark_min_dots = 0.5;
     double mark_max_dots = 2.5;

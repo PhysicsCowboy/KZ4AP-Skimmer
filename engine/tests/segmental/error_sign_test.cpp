@@ -285,3 +285,151 @@ TEST(ErrorSign, TheDecoderSendsTheSignWithACorrectionAndWithTheRuleOffTheDits) {
     EXPECT_EQ(off.published, off.list);
     EXPECT_EQ(off.sign_corrections, 0);
 }
+
+namespace {
+
+// The review's probe of error-sign-1: a keyed carrier (40 WPM, 30 ms dots at 1 500 samples/s) with `dits` dits of its dot `gap_dots`
+// dots apart between `before` and `after`, decoded with the rule (min_dits 5) and without it. Checked after every 32-sample block
+// and at the end: the consumer's list (every update applied) is the decoder's published_symbols(). And the rule's final list is the
+// rule-off run's final list read by read_error_signs, closed: the live reading and the reading after the fact agree. Counts the
+// corrections that replaced a shown sign (from_index at or before a <HH> in the list).
+struct Probe {
+    std::string list, off_read;
+    int mismatches = 0, sign_corrections = 0, sign_rewrites = 0;
+};
+
+Probe probe(const std::string& before, int dits, double gap_dots, const std::string& after, double snr_db, unsigned seed,
+            double rival_margin_nats) {
+    constexpr double kRate = 1500.0;
+    constexpr int kDot = 45;
+    std::vector<int> key(600, 0);
+    const auto add = [&](int value, int n) { key.insert(key.end(), static_cast<std::size_t>(n), value); };
+    const auto send = [&](const std::string& text) {
+        bool first_word = true;
+        std::string word;
+        const auto send_word = [&](const std::string& w) {
+            if (w.empty()) return;
+            if (!first_word) add(0, 7 * kDot);
+            first_word = false;
+            bool first_letter = true;
+            for (const auto symbol : morse::symbols(w)) {
+                if (!first_letter) add(0, 3 * kDot);
+                first_letter = false;
+                bool first_mark = true;
+                for (const char mark : morse::encode(symbol)) {
+                    if (!first_mark) add(0, kDot);
+                    first_mark = false;
+                    add(1, mark == '-' ? 3 * kDot : kDot);
+                }
+            }
+        };
+        for (const char c : text) {
+            if (c == ' ') {
+                send_word(word);
+                word.clear();
+            } else {
+                word += c;
+            }
+        }
+        send_word(word);
+    };
+    send(before);
+    if (!before.empty()) add(0, 7 * kDot);
+    for (int k = 0; k < dits; ++k) {
+        if (k > 0) add(0, static_cast<int>(gap_dots * kDot));
+        add(1, kDot);
+    }
+    if (!after.empty()) {
+        add(0, 7 * kDot);
+        send(after);
+    }
+    add(0, 3000);
+    const double n0_fs2_per_hz = 0.02 * 0.02 / 48000.0;
+    const double amplitude = std::sqrt(std::pow(10.0, snr_db / 10.0) * n0_fs2_per_hz * 500.0);  // S500, dB SNR in 500 Hz
+    std::vector<Sample> x(key.size());
+    for (std::size_t k = 0; k < key.size(); ++k) x[k] = Sample(static_cast<float>(amplitude * key[k]), 0.0f);
+    test::add_portable_noise(x, std::sqrt(n0_fs2_per_hz * kRate / 2.0), seed);
+    Probe out;
+    for (const bool rule_on : {true, false}) {
+        SegmentalConfig config;
+        config.error_sign.min_dits = rule_on ? 5 : 0;
+        config.rival_margin_nats = rival_margin_nats;
+        auto shared = std::make_shared<const SegmentalShared>(config, ChannelizerConfig{48000, 2048, 64, 150.0});
+        SegmentalDecoder decoder(kRate, shared);
+        decoder.set_noise_density_fs2_per_hz(n0_fs2_per_hz);
+        std::vector<DecodedSymbol> list;
+        const auto take = [&](const DecodeUpdate& update) {
+            for (const DecodedSymbol& s : update.chars) list.push_back(s);
+            for (const TextCorrection& c : update.corrections) {
+                out.sign_corrections += rule_on && c.reason == "error sign";
+                for (std::size_t i = c.from_index; i < list.size(); ++i) {
+                    if (list[i].text == "<HH>") {
+                        ++out.sign_rewrites;
+                        break;
+                    }
+                }
+                list.resize(std::min(list.size(), c.from_index));
+                for (const DecodedSymbol& s : c.chars) list.push_back(s);
+            }
+        };
+        const auto same = [&] {
+            const auto published = decoder.published_symbols();
+            if (published.size() != list.size()) return false;
+            for (std::size_t i = 0; i < list.size(); ++i)
+                if (published[i] != list[i].text) return false;
+            return true;
+        };
+        for (std::size_t k = 0; k < x.size(); k += 32) {
+            const std::size_t n = std::min<std::size_t>(32, x.size() - k);
+            take(decoder.process(std::span<const Sample>(x.data() + k, n), static_cast<double>(k) / kRate));
+            out.mismatches += same() ? 0 : 1;
+        }
+        take(decoder.flush());
+        out.mismatches += same() ? 0 : 1;
+        if (rule_on) {
+            for (const DecodedSymbol& s : list) out.list += s.text;
+        } else {
+            std::vector<ShownSymbol> shown;
+            read_error_signs(ErrorSignRule{}, list, 0, {}, true, shown);
+            for (const ShownSymbol& s : shown) out.off_read += s.symbol.text;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(ErrorSign, TheConsumersListIsTheDecodersAndTheLiveReadingIsTheReadingAfterTheFact) {
+    struct Case {
+        const char* before;
+        int dits;
+        double gap_dots;
+        const char* after;
+    };
+    const Case cases[] = {
+        {"CQ CQ DE W1AW W1AW MAR", 6, 3.0, "MARCH K"},
+        {"CQ CQ DE W1AW W1AW MAR", 6, 3.0, ""},    // the row at the channel's end: decided at flush
+        {"", 6, 3.0, "CQ CQ DE W1AW W1AW K"},      // the row first: no context, no sign
+        {"CQ CQ DE W1AW W1AW MAR", 5, 3.5, "HE"},  // followed by a word that starts with E's own letters
+        // Gaps near the search's element-letter boundary: the story changes its mind about the row after a sign went out (at
+        // 2.2 dots, +20 dB S500, seed 3; at 2.5 dots with the margins, seed 17), and the sign is rewritten.
+        {"CQ CQ DE W1AW W1AW MAR", 7, 2.2, "MARCH K"},
+        {"CQ CQ DE W1AW W1AW MAR", 7, 2.5, "MARCH K"},
+    };
+    int mismatches = 0, signs = 0, rewrites = 0;
+    for (const Case& c : cases) {
+        for (const double snr : {20.0, 10.0}) for (const unsigned seed : {17u, 3u}) {
+            for (const double rival : {0.0, 16.0}) {  // the margins' variant adds corrections of reason "confidence"
+                const Probe p = probe(c.before, c.dits, c.gap_dots, c.after, snr, seed, rival);
+                mismatches += p.mismatches;
+                signs += p.sign_corrections;
+                rewrites += p.sign_rewrites;
+                EXPECT_EQ(p.list, p.off_read) << c.before << " | " << c.dits << " dits | " << c.after << ", " << snr << " dB S500, "
+                                              << rival << " nats, seed " << seed;
+            }
+        }
+    }
+    EXPECT_EQ(mismatches, 0);
+    EXPECT_GT(signs, 0);
+    EXPECT_GT(rewrites, 0);  // corrections reached back over a shown sign, and the lists still agree
+}

@@ -27,6 +27,16 @@ speed, ear07's six dits read HI (a real word), which only context could tell; (d
 rule's gain is measured only on the owner's clips and by eye on the corpus: a generated group with signs (slow dits after a word, the
 word sent again) would measure it.
 
+### The bench's immediate text misses characters first sent inside a correction (review of error-sign-1, 2026-11-23)
+
+`TrackText::apply` (bench/src/report.cpp) builds the immediate text from each update's new characters only. A correction carries the
+characters from its index on, including any published for the first time in it, and those never reach the immediate text: an error
+sign's correction drops what followed the row (DEV2 C2-fists-c04-1-s1: "EEEEE HDNK" on main, "EEEEHDNK" on the branch), and story
+and margin corrections already do the same (A.8e, "Margins": W3OA 32 426 characters in the immediate text against 38 374 arriving).
+Only the bench's `cer_immediate` is affected; the app applies a correction's characters. The fix, adding a correction's characters
+at indices past the list's length before it, changes `cer_immediate` for every decoder that corrects (bank, segmental), so it waits
+for a run that re-baselines that measure.
+
 ### A test group that opens late on the detector's path (fourth review, 2026-10-31)
 
 Every station of the test set starts 0.5 to 2 s into its stream, so no group opens a channel late, and the stream's-clock bug in the choice of filter went unseen. Add E2 and A2 through the detector with 15 s before the stations. Measure: E2 late on the detector's path, 0.657 at checkpoint 2 (`docs/plans/data/2026-10-31-checkpoint-2/e2-detector.csv`). Also there: 5 of E2's 30 stations at 60 to 120 Hz get no track (conjectured: a neighbor's main lobe within the peak radius; a radius of 23.5 Hz did not help). **Traced and fixed in `det-1` (2026-11-04):** the neighbor's main lobe, and the DC guard for the station the set places at the center; on the finer detector every E2 station of seeds 1 and 2 gets a channel (decision log). The late-opening group itself is still to add.
