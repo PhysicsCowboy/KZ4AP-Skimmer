@@ -852,12 +852,14 @@ other scenes take the same noise and pass on both platforms. Open:
   Left open:
   - In 3 of the 30 draws (seeds 9, 18, 27) the decoder drops B's narrower stream at 10 s (not eligible: the widest, reading A too,
     read over twice its symbols, and its S - F was under 100 nats), so the widest view decides alone and B's first track still goes
-    at 13.7 s. A fix lies in the stream choice (eligibility by S - F's rate rather than symbols beside a stronger neighbor), not in the
-    judge.
+    at 13.7 s. Never dropping it (`filter_scale_drop_after_s` -1, a scratch run) only moves the end to 18.8 s: the widest stream
+    keeps the lead reading A's keying as junk (`W11O000O1W00O`, garbage +6.5 to +6.8 nats) and rule 1 retires it, the narrower
+    view at -5.1 to -6.5 nats/s (it also cuts A's printing of B's keying to 2 draws, 20 characters). So the fix lies in the stream
+    choice beside a stronger neighbor (which stream leads, and its eligibility by symbols), not in the judge.
   - The narrower view itself earns no timing while A keys (-1.5 to -3.2 nats/s; +13.6 to +15.3 beside A sent 12 dB weaker): A's leak still
     reaches it; a margin of about 5 nats/s above -8.
   - A's track still prints 1 to 4 characters of B's keying unattributed in 18 draws (after A's last call: `T`, `M`, `W`, `P`), the
-    attribution's conditions failing on a symbol next to A's own last word or a short one.
+    attribution's test (A.6, "A neighbor's text") failing on those symbols; which of its conditions fails is not traced.
 - **A weaker station beside an unkeyed carrier reads nothing (found 2026-11-23, `track-judge-1`).** In the two-callers scene with A
   replaced by a steady carrier at A's level (+29 dB S500, 60 Hz from B, 8 dB above B), B's tracks read `M` and `T` and retire as
   quiet at 13.7, 22.4 and 38.9 s in 5 of 5 draws (E about 630 nats/s over the first window, R +1.4): the leak floor (sigma^2 raised to
