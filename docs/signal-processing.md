@@ -4985,7 +4985,7 @@ correction from the first that differs, of reason `story` when the story's text 
 `error_sign_min_dits` = 0 sends the story's list as before, and every update is the same as before the rule.
 
 **Latency.** A sign goes out when the first symbol after it is published: the decoder's test, 40 WPM, a word space and a letter
-after the row, measured LAG_TEST s from the last dit's end to the correction.
+after the row, measured 0.552 s (18 dots) from the last dit's end to the correction; at the owner's 18.6 WPM that is about 1.2 s.
 
 **Provenance.** All the rule's values are heuristics. n ≥ 5 is the owner's "generally more than four"; 4 is a variant
 (`error_sign_min_dits=4`), heard on ear10 (four dits after a word space, which he copied as `<HH>`). n ≤ 16: twice the standard
@@ -5001,14 +5001,23 @@ refuses a crash's ticks under half of it. The context: English text holds 0.29 o
 frequencies, E 0.127, T 0.091, I 0.070), the corpus's signs in text 0.06 to 0.44, junk tracks 0.5 to 1 (measured); 16 letters as
 the decoder's speed (`kSpeedLetters`), 8 the fewest to take a median from.
 
-**Measured.** On the corpus the rule reads RUNS5 runs of 5 or more as signs (of 301), CORPUSDESC. Variant 4 reads RUNS4 of 1 023 runs
-of 4 or more. RESULTS_PLACEHOLDER
+**Measured** (the decision log, 2026-11-23, has the runs). The live corpus: 40 of the 301 runs read as signs, by eye 31 in readable
+text (LARD `<HH>` LARGE, K9 VPM `<HH>` N9VPD), 6 in junk, 3 unclear; variant 4 reads 121 of 1 023 runs of 4 or more. The owner's ear
+clips by score_ear3 without its `<HH>` rule: batch 2 8 to 3 edits of 270 (ear17 5 to 0), batch 1 24 of 517 unchanged (23 at variant 4,
+ear10 1 to 0); with the rule, 21 and 3 unchanged. Every other text the same: the W1AW clips (no run of 4 or more), VE3NEA's 80
+conditions (none read; variant 4 reads 11, all false), the 15 call-replay recordings' call lists (83 more `<HH>` in 15 recordings'
+lists, every call the same). DEV2, both seeds: on the oracle path 7 signals read a sign their reference does not hold (of 7 runs read;
+CER 0.1689 to 0.1691 on the 48 recordings that hold one), on the detector path 4 (0.1839 unchanged), every other signal the same; in 5 of
+the 7 and all 4 the generator's random text itself holds the five E's, sent at standard spacing (gaps 2.9 to 3.1 T), timing the rule
+cannot tell from the sign; the other 2 are one junk row at a signal's end, read on A2's two copies of one recording. Variant 4 reads 99 and 57 runs there.
 
 **Limitations.** A row the search reads partly as I, S or H (gaps under about 2 T) is not read: only E's make a run. A row with one
 stray E beside it in the same word fails the evenness test as a whole. A sign at the sender's own speed with fewer than 8 dits
 is not read: ear07's six dits, H and I 112 ms apart (1.6 T), read HI, a real word. A row inside junk is read like one inside text
 when the letters before it pass the context test (on the corpus, fast junk at dots of 21 to 28 ms); junk stays junk either way. Real
-text with five or more E's in a row in one word would be read as the sign; none was found (W1AW, VE3NEA's conditions, DEV2: below).
+text with five or more E's in a row in one word, at standard spacing, is read as the sign: the dits' rate is a letter gap's either
+way, and only the letters' improbability in text tells them apart (DEV2's random text holds such rows; English and the exchanges do
+not).
 
 ### The segmental decoder behind the engine
 
