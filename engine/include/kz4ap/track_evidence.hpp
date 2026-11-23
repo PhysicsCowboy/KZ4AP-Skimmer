@@ -4,7 +4,13 @@
 // 1. The signal: the decoder's best Morse story against an on-off key with no timing and no text at the same level
 //    (KeyingEvidence, decoder.hpp), over the last kWindowS:
 //        R = (dS - max(0, dF)) / W, nats/s.
-//    Keyed Morse earns its timing and R grows with the level; FT8, a carrier and speech do not.
+//    Keyed Morse earns its timing and R grows with the level; FT8, a carrier and speech do not. Where the decoder has several
+//    views of the channel (the segmental decoder's filter scales), each view's R is its own S and F over the window, and the
+//    judge reads the largest (TrackJudge's streams = 1, the default): a heuristic in the form of a filter bank's maximum, chosen
+//    by measurement (not a generalized likelihood ratio: each view has its own data and free key). The widest filter hears a
+//    stronger neighbor's keying beside the station's own, and two keyings at once are no one Morse story but are an on-off key,
+//    so there the widest view's R reads the neighbor, not the station (track-judge-1). The thresholds below were set on the
+//    widest view and are not validated on the maximum. streams = 0 reads the widest only, as before.
 //
 // 2. The text: a sequential test on the symbols of the best story (Wald's). Each symbol adds ln(q(s) / p(s)), p the on-air prior
 //    (viterbi/symbol_prior.hpp) and q an alternative; the sum is floored at -kTextFloorNats, so that a station that later fades
@@ -112,15 +118,24 @@ public:
     static constexpr double kQuietOldNatsPerS = 1.0;  // nats/s
     static constexpr double kHoldS = 8.0;           // s: how long a place stays closed after its first retirement
 
+    // streams: 1 (the default), R and E are those of the view with the largest R among the views running at both ends of the
+    // window (the widest always is); 0, the widest view's (KeyingEvidence::morse_nats, free_key_nats) only.
+    explicit TrackJudge(int streams = 1) : streams_(streams) {}
+
     // Once a second of stream, with the evidence as it stands and the text as published.
     Verdict update(const KeyingEvidence& evidence, std::span<const std::string> symbols);
     // The published text has changed from this index on (a correction), before the next update.
     void text_changed_from(std::size_t index) { text_.changed_from(index); }
     bool proven() const { return proven_; }
-    // nats/s: what the best story has earned over the last window: which tracks a pipeline that falls behind gives up first.
+    // nats/s: what the best story has earned over the last window, on the widest view whatever `streams`: which tracks a pipeline
+    // that falls behind gives up first.
     double earning() const { return earning_; }
+    // nats/s: R as the last update read it (the view chosen by `streams`); 0 before the first.
+    double rate() const { return rate_; }
 
 private:
+    int streams_ = 1;
+    double rate_ = 0.0;
     static constexpr std::size_t kHistory = 32;  // s: at least the longest window, at one entry a second
     std::array<KeyingEvidence, kHistory> history_{};
     std::size_t count_ = 0;

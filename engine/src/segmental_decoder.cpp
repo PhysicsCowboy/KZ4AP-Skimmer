@@ -336,11 +336,20 @@ void SegmentalDecoder::Stream::advance_free_key() {
 }
 
 std::optional<KeyingEvidence> SegmentalDecoder::keying_evidence() const {
-    // The widest filter's, whichever stream leads: a track's judge reads one number across the track's life.
+    // Each stream's own, whichever leads: the judge takes each stream's R over its window from its own values, then the largest.
     const Stream& widest = streams_.front();
     KeyingEvidence evidence;
     evidence.morse_nats = widest.search->best_score();
     evidence.free_key_nats = widest.free_key.nats;
+    const std::vector<int>& scales = shared_->config.filter_scales;
+    for (std::size_t s = 1; s < streams_.size(); ++s) {
+        // A dropped stream leaves its slot NaN: the slot is the scale's place in filter_scales, not the stream's in streams_.
+        const auto at = std::find(scales.begin() + 1, scales.end(), streams_[s].scale);
+        const auto slot = static_cast<std::size_t>(at - scales.begin()) - 1;
+        if (at == scales.end() || slot >= KeyingEvidence::kOtherStreams) continue;
+        evidence.other_morse_nats[slot] = streams_[s].search->best_score();
+        evidence.other_free_key_nats[slot] = streams_[s].free_key.nats;
+    }
     return evidence;
 }
 

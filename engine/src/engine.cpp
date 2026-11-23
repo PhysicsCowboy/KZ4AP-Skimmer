@@ -162,6 +162,7 @@ Engine::Engine(const EngineConfig& config, EventBus& bus)
     }
     if (!(config_.replay_s >= 0.0) || !std::isfinite(config_.replay_s)) throw std::invalid_argument("replay_s must be finite and not negative (s)");
     if (!(config_.replay_tracks_per_s > 0.0)) throw std::invalid_argument("replay_tracks_per_s must be positive (tracks/s)");
+    if (config_.judge_streams != 0 && config_.judge_streams != 1) throw std::invalid_argument("judge_streams must be 0 or 1");
     if (!(config_.copy_window_s >= 0.0) || !std::isfinite(config_.copy_window_s) || !(config_.copy_detrend_s >= 0.0) ||
         !std::isfinite(config_.copy_detrend_s) || !(config_.copy_radius_hz >= 0.0) || !std::isfinite(config_.copy_level_db) ||
         !(config_.copy_rho > -1.0 && config_.copy_rho <= 1.0) || !(config_.copy_gain_max > 0.0) || std::isnan(config_.copy_own_snr_max))
@@ -534,6 +535,7 @@ void Engine::open_channel(const Track& track, int bin) {
         decoder = std::make_unique<ClassicalDecoder>(channelizer_.output_rate(), config_.decoder, residual_hz);
     }
     Channel channel;
+    channel.judge = TrackJudge(config_.judge_streams);
     channel.track = track;
     channel.bin = bin;
     channel.decoder = std::move(decoder);

@@ -245,21 +245,22 @@ std::vector<Sample> two_callers(unsigned seed = 9) {
 
 }  // namespace
 
-TEST(EngineCopies, TwoCallersKeyingAtOnceKeepTheirTracks) {
-    // Over eight noise draws, seeds 1 to 8: no track is retired as a copy, and B's calls are read on its own tracks, at least one in
-    // each draw and 4 a draw on average, 32 in all. At main f98013a they read 42 against that bar (5, 3, 7, 5, 7, 5, 5, 5), with
-    // GCC 11.4 on Linux and MSVC 14.51 on Windows alike (the same texts). One draw's count does not measure the decoder: over seeds
-    // 1 to 30 it is 3 to 7 calls, mean 5.27, standard deviation 1.53 calls, below 4 in 7 draws. Eight draws from that distribution
-    // total below 32 with probability 0.007 (a plug-in estimate from the 30 draws; bootstrap 90% range 0.0002 to 0.058). The bar
-    // guards against a large loss, not a small one: at a mean of 4.5 calls a draw the test fails about 15% of the time, at 4.0 about
-    // 45% (normal approximation, standard deviation 1.53 calls; ci-fix-2).
-    constexpr unsigned kDraws = 8;
-    std::size_t calls = 0;
+namespace {
+
+// B's calls read on its own tracks over seeds 1 to `draws`, its tracks' ends as not Morse, and the texts for a failure's message.
+struct Callers {
+    std::size_t calls = 0, not_morse = 0;
     std::string texts;
-    for (unsigned seed = 1; seed <= kDraws; ++seed) {
-        const Scene r = run(two_callers(seed));
-        for (const auto& [id, end] : r.ended)
+};
+
+Callers read_callers(unsigned draws, const std::function<void(EngineConfig&)>& change = {}) {
+    Callers out;
+    for (unsigned seed = 1; seed <= draws; ++seed) {
+        const Scene r = run(two_callers(seed), change);
+        for (const auto& [id, end] : r.ended) {
             EXPECT_NE(end, TrackEnd::Copy) << "seed " << seed << ": track " << id << " at " << r.freq_hz.at(id) << " Hz";
+            if (end == TrackEnd::NotMorse && near(r.freq_hz.at(id), 2060.0)) ++out.not_morse;
+        }
         std::size_t own = 0;
         std::string seed_texts;
         for (const auto& [id, text] : r.text) {
@@ -268,10 +269,34 @@ TEST(EngineCopies, TwoCallersKeyingAtOnceKeepTheirTracks) {
             seed_texts += " [" + text + "]";
         }
         EXPECT_GE(own, 1u) << "seed " << seed << ":" << seed_texts;
-        calls += own;
-        texts += "\n  seed " + std::to_string(seed) + ", " + std::to_string(own) + " calls:" + seed_texts;
+        out.calls += own;
+        out.texts += "\n  seed " + std::to_string(seed) + ", " + std::to_string(own) + " calls:" + seed_texts;
     }
-    EXPECT_GE(calls, 4u * kDraws) << texts;
+    return out;
+}
+
+}  // namespace
+
+TEST(EngineCopies, TwoCallersKeyingAtOnceKeepTheirTracks) {
+    // Over eight noise draws, seeds 1 to 8: no track is retired as a copy, and B's calls are read on its own tracks, at least one in
+    // each draw and 6 a draw on average, 48 in all. With the judge reading the better of the decoder's two filter scales
+    // (EngineConfig::judge_streams 1; track-judge-1) they read 64 (8 in each draw: the first call's KQ is lost under A's W1); on the
+    // widest filter alone (judge_streams 0, main b848156) 40, B's first track retired as not Morse at 13.7 s in every draw. Over seeds
+    // 1 to 30 a draw reads 8 calls in 27 draws and 4, 3 and 1 in the three where the narrower filter was dropped at 10 s (mean 7.47,
+    // standard deviation 1.68 calls). Eight draws from that distribution total below 48 with probability 0.017 (a plug-in estimate
+    // from the 30 draws, by convolution; bootstrap 90% range 0.000002 to 0.12). The texts are the same with GCC 11.4 on Linux and
+    // MSVC 14.51 on Windows (the portable noise; ci-fix-2).
+    constexpr unsigned kDraws = 8;
+    const Callers c = read_callers(kDraws);
+    EXPECT_GE(c.calls, 6u * kDraws) << c.texts;
+}
+
+TEST(EngineCopies, OnTheWidestFilterAloneTheWeakerCallersTrackIsRetiredAsNotMorse) {
+    // The mutation check: with the judge on the widest filter (judge_streams 0) B's first track goes as not Morse (seed 1, at 13.7 s,
+    // reading KQ2RP correctly), and B's calls fall short of the bar above. So the bar's pass is the choice of view's.
+    const Callers c = read_callers(1, [](EngineConfig& config) { config.judge_streams = 0; });
+    EXPECT_GE(c.not_morse, 1u) << c.texts;
+    EXPECT_LT(c.calls, 6u) << c.texts;
 }
 
 TEST(EngineCopies, WithoutItsOwnPowerTheWeakerCallerWouldBeTakenForACopy) {
