@@ -1,6 +1,8 @@
 """Morse code table and PARIS-standard keying timing.
 
-Symbols are single characters ("A", "?") or prosign tokens ("<SK>"). Must stay
+Symbols are single characters ("A", "?"), prosign tokens ("<SK>"), or "BK", the
+abbreviation BK with its letters run together (-...-.-; not a prosign). symbols()
+never yields "BK", so the generator sends the text BK as two letters. Must stay
 identical to engine/src/morse.cpp; tests/test_morse.py compares them.
 """
 
@@ -17,7 +19,7 @@ CODES = {
     ".": ".-.-.-", ",": "--..--", ";": "-.-.-.", ":": "---...", "?": "..--..",
     "!": "-.-.--", "'": ".----.", '"': ".-..-.", ")": "-.--.-", "/": "-..-.",
     "-": "-....-", "$": "...-..-", "@": ".--.-.", "_": "..--.-",
-    "<AA>": ".-.-", "<AR>": ".-.-.", "<AS>": ".-...", "<BK>": "-...-.-",
+    "<AA>": ".-.-", "<AR>": ".-.-.", "<AS>": ".-...", "BK": "-...-.-",
     "<BT>": "-...-", "<CL>": "-.-..-..", "<HH>": "........", "<KA>": "-.-.-",
     "<KN>": "-.--.", "<SK>": "...-.-", "<SN>": "...-.", "<SOS>": "...---...",
 }

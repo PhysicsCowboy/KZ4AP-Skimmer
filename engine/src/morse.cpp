@@ -12,7 +12,11 @@ struct Code {
 
 // Prosigns are written as <XX> tokens. Four of them share a code with a
 // character (<BT> '=', <AR> '+', <AS> '&', <KN> '('); the prosign wins, so
-// those characters are not in the table. Must stay identical to
+// those characters are not in the table. "BK" (-...-.-) is the abbreviation
+// BK with its letters run together, not a prosign (the owner, 2026-11-23,
+// after the ITU's standard abbreviations): one symbol here, so that its
+// timing decodes as one character, and written "BK", two characters of text,
+// as BK sent as two letters is. Must stay identical to
 // training/kz4ap_synth/morse.py (a Python test compares them).
 constexpr Code kCodes[] = {
     {"A", ".-"},    {"B", "-..."},  {"C", "-.-."},  {"D", "-.."},   {"E", "."},
@@ -26,7 +30,7 @@ constexpr Code kCodes[] = {
     {".", ".-.-.-"}, {",", "--..--"}, {";", "-.-.-."}, {":", "---..."}, {"?", "..--.."},
     {"!", "-.-.--"}, {"'", ".----."}, {"\"", ".-..-."}, {")", "-.--.-"}, {"/", "-..-."},
     {"-", "-....-"}, {"$", "...-..-"}, {"@", ".--.-."}, {"_", "..--.-"},
-    {"<AA>", ".-.-"},     {"<AR>", ".-.-."},     {"<AS>", ".-..."},  {"<BK>", "-...-.-"},
+    {"<AA>", ".-.-"},     {"<AR>", ".-.-."},     {"<AS>", ".-..."},  {"BK", "-...-.-"},
     {"<BT>", "-...-"},    {"<CL>", "-.-..-.."},  {"<HH>", "........"}, {"<KA>", "-.-.-"},
     {"<KN>", "-.--."},    {"<SK>", "...-.-"},    {"<SN>", "...-."},  {"<SOS>", "...---..."},
 };

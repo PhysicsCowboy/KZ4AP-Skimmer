@@ -80,6 +80,16 @@ TEST(Scoring, WrongProsignIsOneSubstitution) {
     EXPECT_DOUBLE_EQ(s.signals[0].cer, 1.0);
 }
 
+// BK, run together or sent apart, is written BK and scored as two characters: a reference BK against a decoded BK is no edit.
+TEST(Scoring, BkIsTwoCharacters) {
+    const std::vector<LabeledSignal> labels{{"UR 599 BK", 1000.0, 25, 20, 0, 5}};
+    const std::vector<DecodedTrack> tracks{{1, 1000.0, std::string("UR 599 ") + std::string(kz4ap::morse::decode("-...-.-"))}};
+    const auto s = score(labels, tracks);
+    ASSERT_EQ(s.signals.size(), 1u);
+    EXPECT_EQ(s.signals[0].edits, 0u);
+    EXPECT_EQ(kz4ap::morse::symbols("UR 599 BK").size(), 9u);
+}
+
 TEST(Scoring, UnclosedAngleBracketIsPlainCharacters) {
     const auto ref_symbols = kz4ap::morse::symbols("A<B");
     ASSERT_EQ(ref_symbols.size(), 3u);

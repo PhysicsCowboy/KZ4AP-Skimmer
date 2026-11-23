@@ -1,5 +1,5 @@
 // The Morse tree: the tree of dot-and-dash patterns that spell the engine's 62 symbols (kz4ap::morse, src/morse.cpp:
-// 26 letters, 10 digits, 14 punctuation marks and 12 prosigns). A node is a prefix of at least one symbol's pattern;
+// 26 letters, 10 digits, 14 punctuation marks, 11 prosigns and BK run together). A node is a prefix of at least one symbol's pattern;
 // the root is the empty prefix. A node holds a symbol when its prefix is that symbol's whole pattern. A mark that would
 // leave the tree has no node. The tree follows the table's patterns exactly: morse::decode reads eight or more dots as
 // "<HH>", but the tree holds only the node of eight dots, a leaf. What each symbol costs is the search's

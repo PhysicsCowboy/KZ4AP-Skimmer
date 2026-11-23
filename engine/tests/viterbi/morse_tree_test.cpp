@@ -16,12 +16,12 @@ using kz4ap::viterbi::MorseTree;
 
 namespace {
 
-// The engine's 62 symbols: 26 letters, 10 digits, 14 punctuation marks and 12 prosigns (the list of morse_test.cpp).
+// The engine's 62 symbols: 26 letters, 10 digits, 14 punctuation marks, 11 prosigns and BK run together (the list of morse_test.cpp).
 const std::vector<std::string_view> kSymbols = {
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
     "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
     ".", ",", ";", ":", "?", "!", "'", "\"", ")", "/", "-", "$", "@", "_",
-    "<AA>", "<AR>", "<AS>", "<BK>", "<BT>", "<CL>", "<HH>", "<KA>", "<KN>", "<SK>", "<SN>", "<SOS>"};
+    "<AA>", "<AR>", "<AS>", "BK", "<BT>", "<CL>", "<HH>", "<KA>", "<KN>", "<SK>", "<SN>", "<SOS>"};
 
 // The node a pattern of '.' and '-' reaches from the root, -1 once a mark leaves the tree.
 int walk(const MorseTree& tree, std::string_view pattern) {

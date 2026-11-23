@@ -64,7 +64,7 @@ TEST(Morse, EveryCodeRoundTripsAndIsUnique) {
         "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
         "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
         ".", ",", ";", ":", "?", "!", "'", "\"", ")", "/", "-", "$", "@", "_",
-        "<AA>", "<AR>", "<AS>", "<BK>", "<BT>", "<CL>", "<HH>", "<KA>", "<KN>", "<SK>", "<SN>", "<SOS>"};
+        "<AA>", "<AR>", "<AS>", "BK", "<BT>", "<CL>", "<HH>", "<KA>", "<KN>", "<SK>", "<SN>", "<SOS>"};
     ASSERT_EQ(all.size(), 62u);
     std::set<std::string_view> patterns;
     for (auto s : all) {
@@ -73,6 +73,16 @@ TEST(Morse, EveryCodeRoundTripsAndIsUnique) {
         EXPECT_EQ(morse::decode(pattern), s) << s;
         EXPECT_TRUE(patterns.insert(pattern).second) << "duplicate pattern for " << s;
     }
+}
+
+// BK run together (-...-.-) is one symbol of the table, written BK: the abbreviation, not a prosign. Its text splits as two
+// characters, as BK sent apart does.
+TEST(Morse, BkRunTogetherIsWrittenBk) {
+    using V = std::vector<std::string_view>;
+    EXPECT_EQ(morse::decode("-...-.-"), "BK");
+    EXPECT_EQ(morse::encode("BK"), "-...-.-");
+    EXPECT_TRUE(morse::encode("<BK>").empty());
+    EXPECT_EQ(morse::symbols("UR 599 BK"), (V{"U", "R", " ", "5", "9", "9", " ", "B", "K"}));
 }
 
 TEST(Morse, SplitsWordsIntoSymbols) {
