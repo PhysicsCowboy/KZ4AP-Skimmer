@@ -2,8 +2,10 @@
 
 #include "kz4ap/types.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -59,6 +61,13 @@ struct DecodeUpdate {
 struct KeyingEvidence {
     double morse_nats = 0;     // the best Morse story: its timing and text included
     double free_key_nats = 0;  // an on-off key with no timing and no text at the same level: a two-state chain, 5 changes a second
+    // The same two for the decoder's other views of the channel, each on its own evidence: the segmental decoder's narrower filter
+    // scales, in the order of SegmentalConfig::filter_scales after the widest (the first kOtherStreams of them); NaN for a view the
+    // decoder does not have or no longer runs (a stream dropped). The widest is the one above.
+    static constexpr std::size_t kOtherStreams = 3;
+    static constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+    std::array<double, kOtherStreams> other_morse_nats = {kNone, kNone, kNone};
+    std::array<double, kOtherStreams> other_free_key_nats = {kNone, kNone, kNone};
 };
 
 // Decodes one channel's baseband stream into characters.

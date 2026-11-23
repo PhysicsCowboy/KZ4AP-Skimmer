@@ -833,7 +833,7 @@ symbols, as in decision-directed equalization). The generator would need a two-p
 
 ### A test that differed by standard library: EngineCopies.TwoCallersKeyingAtOnceKeepTheirTracks (noted 2026-11-21, `text-fast-1`; fixed 2026-11-22, `ci-fix-2`)
 
-**Status 2026-11-22 (`ci-fix-2`): fixed; four findings open.** It failed on Linux with GCC from `text-level-1`'s merge on
+**Status 2026-11-22 (`ci-fix-2`): fixed; four findings open (2026-11-23: the first fixed, `track-judge-1`; see it).** It failed on Linux with GCC from `text-level-1`'s merge on
 (5eac08d: 3 of the 4 calls it asks for; its first parent c621963 and 9c4341d read 5) and passed on MSVC (4 at main f98013a). The
 two CI jobs decoded different scenes, not the same scene with different arithmetic: the noise came from `std::normal_distribution`,
 whose algorithm is each standard library's own (libstdc++ 11 and MSVC 14.51's library both use Marsaglia's polar method but hand
@@ -851,13 +851,35 @@ least one of B's calls in each, 4 a draw on average, 32 in all. At f98013a they 
 bootstrap 90% range 0.0002 to 0.058). The bar guards B's reading against a large loss, not a small one: at a mean of 4.5 calls a
 draw the test fails about 15% of the time, at 4.0 about 45% (normal approximation, standard deviation 1.53 calls). The file's
 other scenes take the same noise and pass on both platforms. Open:
-- **B's tracks are retired as not Morse (high priority).** In every draw (30 of 30 at f98013a; at 9c4341d in the two looked at)
-  B's first track ends `not_morse` at an age of 12.032 s (1.707 to 13.739 s) while reading `KQ2RP KQ2RP` correctly: the judge's
-  timing rule (engine/src/track_evidence.cpp line 135), whose window `TrackJudge::kWindowS` is 12.0 s
-  (engine/include/kz4ap/track_evidence.hpp line 91; no other rule waits 12 s). The second,
-  born at 14.336 s, ends `not_morse` at 26.368 s in 10 draws (and B then has no track until 34.901 s) and at 32.4 to 33.4 s in 6.
-  Meanwhile A's track prints B's keying (after A's last call, in 18 of the 30 draws: `M KQ OA M KQ OA`). A caller beside a
-  stronger neighbor loses the calls it sends while untracked.
+- **B's tracks are retired as not Morse: fixed 2026-11-23 (`track-judge-1`), three findings left.** The cause: rule 2 of the
+  judge (age at least 12 s, R < -8 nats/s, and for a proven track E at least 1 000 nats/s with -R above 0.1% of E) read R on the
+  widest filter only, which hears A's keying beside B's own; an on-off key explains two keyings at once and one Morse story only
+  one, so over B's first 12 s that view read R -12.3 to -13.5 nats/s (E 1 300 to 1 900 nats/s) in 30 of 30 draws, while the narrower
+  filter read -1.5 to -3.2 (B, at +21 dB S500, alone at least +36; beside A at +17 dB S500 +6.3 to +6.6). The judge now reads the filter scale of
+  largest R (`EngineConfig::judge_streams` 1; 0 the old judge, which reproduces main's 30 texts). Seeds 1 to 30, main b848156
+  against the branch: B's calls 149 to 224 (8 a draw in 27 draws), B's not-Morse ends 42 to 3, A's shown printing of B's keying
+  180 to 38 characters (18 draws either way: A's decoder reads the same, but with B tracked most of it is attributed to B's track).
+  Left open:
+  - In 3 of the 30 draws (seeds 9, 18, 27) the decoder drops B's narrower stream at 10 s (not eligible: the widest, reading A too,
+    read over twice its symbols, and its S - F was under 100 nats), so the widest view decides alone and B's first track still goes
+    at 13.7 s. Never dropping it (`filter_scale_drop_after_s` -1, a scratch run) only moves the end to 18.8 s: the widest stream
+    keeps the lead reading A's keying as junk (`W11O000O1W00O`, garbage +6.5 to +6.8 nats) and rule 1 retires it, the narrower
+    view at -5.1 to -6.5 nats/s (it also cuts A's printing of B's keying to 2 draws, 20 characters). So the fix lies in the stream
+    choice beside a stronger neighbor (which stream leads, and its eligibility by symbols), not in the judge.
+  - The narrower view itself earns no timing while A keys (-1.5 to -3.2 nats/s; +13.6 to +15.3 beside A at +17 dB S500): A's leak still
+    reaches it; a margin of about 5 nats/s above -8.
+  - A's track still prints 1 to 4 characters of B's keying unattributed in 18 draws (after A's last call: `T`, `M`, `W`, `P`), the
+    attribution's test (A.6, "A neighbor's text") failing on those symbols; which of its conditions fails is not traced.
+  - The judge's thresholds (3 and -8 nats/s, E at least 1 000 nats/s, the 0.1% share) were set on the widest view and are not
+    validated on the larger of the views' rates (the review of `track-judge-1`): an unproven junk track could live on a narrower
+    view's R of 3 nats/s or more, and a proven track whose chosen view earns E under 1 000 nats/s is exempt from rule 2. To measure
+    on the replay sets' junk (FT8, speech) before they are moved.
+- **A weaker station beside an unkeyed carrier reads nothing (found 2026-11-23, `track-judge-1`).** In the two-callers scene with A
+  replaced by a steady carrier at A's level (+29 dB S500, 60 Hz from B, 8 dB above B), B's tracks read `M` and `T` and retire as
+  quiet at 13.7, 22.4 and 38.9 s in 5 of 5 draws (E about 630 nats/s over the first window, R +1.4): the leak floor (sigma^2 raised to
+  the neighbor's leak, held 0.2 s) stands about 21 dB above the hiss on both filters as long as the carrier is on. Not the judge's
+  doing; A.9b's limitation (0.33 to 0.64 CER beside a carrier 0 to 10 dB stronger at 45 to 90 Hz) did not measure a station this
+  far above the noise.
 - **`text-level-1`'s cost in this scene.** B's second track reads junk in place of its first two calls in 6 of the 30 draws,
   against 1 at c621963 (seed 2: `I12RP KQ2RP KQ2RP K` at c621963, `TRC 9YOU000` at 5eac08d, the same junk as on seeds 15 and
   25): the mean count 6.20 to 5.27 calls.
