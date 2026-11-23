@@ -90,7 +90,10 @@ public:
     std::uint64_t impulse_blanked() const { return impulse_blanked_; }
 
     std::optional<KeyingEvidence> keying_evidence() const override;
-    std::span<const std::string> published_symbols() const override { return published_; }
+    // The list as it went out: the story's symbols, or with the error sign (SegmentalConfig::error_sign) the shown ones.
+    std::span<const std::string> published_symbols() const override {
+        return shared_->config.error_sign.min_dits > 0 ? std::span<const std::string>(shown_text_) : std::span<const std::string>(published_);
+    }
     double block_envelope_fs2() const override { return block_envelope_fs2_; }
     double block_noise_fs2() const override { return block_noise_fs2_; }
 
@@ -107,8 +110,11 @@ public:
 
 private:
     void start();
-    // Brings the consumer's list (decoder.hpp) from published_ to the story: new characters, or a correction.
-    DecodeUpdate bring_up_to_date(const segmental::BestStory& story, double now_s);
+    // Brings the consumer's list (decoder.hpp) from published_ to the story: new characters, or a correction. final: the channel's end.
+    DecodeUpdate bring_up_to_date(const segmental::BestStory& story, double now_s, bool final);
+    // With the error sign: the story's update (its symbols changed from raw symbol raw_from on; story_changed if their text did) as
+    // the shown list's update, the sign read on raw_ from the run of E's that reaches raw_from (segmental/error_sign.hpp).
+    DecodeUpdate show(DecodeUpdate story_update, std::size_t raw_from, bool story_changed, bool final, double now_s);
     // A symbol's margin in steps, for telling a fallen margin from rounding (bring_up_to_date).
     static std::uint8_t confidence_level(float probability);
 
@@ -201,6 +207,12 @@ private:
     std::vector<std::string> published_;  // the consumer's list, as sent
     std::vector<std::uint8_t> published_levels_;  // and its symbols' margins, as sent (confidence_level)
     std::vector<float> published_wpm_;  // and its symbols' own speeds, WPM, as sent (letter_wpm)
+    // With the error sign (SegmentalConfig::error_sign): published_ is the story's list, and the consumer's is shown_, read from it.
+    std::vector<DecodedSymbol> raw_;               // the story's symbols as published_ holds them, with their times
+    std::vector<segmental::ShownSymbol> shown_;    // the consumer's list, as sent
+    std::vector<std::string> shown_text_;          // its texts (published_symbols)
+    std::vector<std::uint8_t> shown_levels_;       // its margins, as sent (confidence_level)
+    std::vector<std::size_t> shown_end_;           // for each shown symbol, the raw symbol one past the last it stands for
     double rate_;
     std::shared_ptr<const SegmentalShared> shared_;
     double n0_ = 0.0;

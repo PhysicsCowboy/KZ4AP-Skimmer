@@ -131,6 +131,7 @@ SegmentalParts::SegmentalParts(const segmental::SegmentalConfig& c, const Channe
     (void)segmental::ChannelFloor(c);  // refuses its settings here, before any channel opens
     (void)segmental::EchoEstimator(c, template_tables);  // and the tail's and the Doppler walk's (text-fast-1)
     (void)segmental::DopplerEstimator(c, output_noise.rho);
+    segmental::validate(c.error_sign);
     require(std::isfinite(c.leak_hold_s) && c.leak_hold_s >= 0.0, "segmental: leak_hold_s must be finite and not negative (s)");
     require(std::isfinite(c.leak_floor_db), "segmental: leak_floor_db must be finite (dB re the leak)");
     require(c.leak_min_offset_hz >= 0.0 && c.leak_max_offset_hz > c.leak_min_offset_hz && std::isfinite(c.leak_max_offset_hz),
@@ -418,7 +419,7 @@ DecodeUpdate SegmentalDecoder::process(std::span<const Sample> samples, double t
         if (open_letter && !story.tail.empty()) story.tail.pop_back();
         story.length = story.tail.size();
     }
-    return bring_up_to_date(story, now_s);
+    return bring_up_to_date(story, now_s, false);
 }
 
 double SegmentalDecoder::pulse_at(const Stream& stream, std::int64_t k) const {
@@ -471,7 +472,7 @@ void SegmentalDecoder::push_sample(Stream& stream, const viterbi::EnvelopeSample
     ++stream.pushed;
 }
 
-DecodeUpdate SegmentalDecoder::bring_up_to_date(const segmental::BestStory& story, double now_s) {
+DecodeUpdate SegmentalDecoder::bring_up_to_date(const segmental::BestStory& story, double now_s, bool final) {
     DecodeUpdate update;
     const std::size_t base = story.length - story.tail.size();
     std::size_t k = base;
@@ -498,15 +499,66 @@ DecodeUpdate SegmentalDecoder::bring_up_to_date(const segmental::BestStory& stor
     published_.resize(k);
     published_levels_.resize(k);
     published_wpm_.resize(k);
+    const bool signs = shared_->config.error_sign.min_dits > 0;
+    if (signs) raw_.resize(k);
     for (std::size_t i = k; i < story.length; ++i) {
         published_.push_back(story.tail[i - base].text);
         published_levels_.push_back(confidence_level(story.tail[i - base].probability));
         published_wpm_.push_back(letter_wpm(story.tail[i - base]));
+        if (signs) raw_.push_back(story.tail[i - base]);
     }
     // The text's speed, not the best story's at this instant: that one is the speed of whatever the story holds now, in a silence
     // a slow junk story's (backlog, "A long row's speed reads low at its end"). It changes only with the text, so between
     // transmissions it holds.
     update.wpm = text_wpm();
+    if (!signs) return update;
+    return show(std::move(update), k, text_changed, final, now_s);
+}
+
+DecodeUpdate SegmentalDecoder::show(DecodeUpdate story_update, std::size_t raw_from, bool story_changed, bool final, double now_s) {
+    DecodeUpdate update;
+    update.wpm = story_update.wpm;
+    // Nothing new in the story: nothing new to show, except at the channel's end, where a run of E's at the end is decided.
+    if (story_update.chars.empty() && story_update.corrections.empty() && !final) return update;
+    // From the start of the run of E's that reaches the first symbol changed (or the end), which starts a shown symbol: the symbol
+    // before it is not an E, so it stands alone, and a sign holds only E's.
+    std::size_t s = std::min(raw_from, raw_.size());
+    while (s > 0 && raw_[s - 1].text == "E") --s;
+    const auto d0 = static_cast<std::size_t>(std::upper_bound(shown_end_.begin(), shown_end_.end(), s) - shown_end_.begin());
+    std::vector<segmental::ShownSymbol> fresh;
+    segmental::read_error_signs(shared_->config.error_sign, raw_, s, std::span<const segmental::ShownSymbol>(shown_).first(d0),
+                                final, fresh);
+    std::size_t d = d0;
+    while (d < shown_.size() && d - d0 < fresh.size() && shown_[d].symbol.text == fresh[d - d0].symbol.text &&
+           shown_levels_[d] == confidence_level(fresh[d - d0].symbol.probability))
+        ++d;
+    bool text_differs = false;
+    for (std::size_t i = d; i < shown_.size() && !text_differs; ++i)
+        text_differs = i - d0 >= fresh.size() || shown_[i].symbol.text != fresh[i - d0].symbol.text;
+    if (d < shown_.size()) {
+        TextCorrection correction;
+        correction.from_index = d;
+        for (std::size_t i = d - d0; i < fresh.size(); ++i) correction.chars.push_back(fresh[i].symbol);
+        correction.t_s = now_s;
+        // The story's own change, or the sign read where the story only went on (a run decided), or a margin alone.
+        correction.reason = story_changed ? "story" : text_differs ? "error sign" : "confidence";
+        correction.reach_s = d - d0 < fresh.size() ? now_s - fresh[d - d0].symbol.start_s : 0.0;
+        update.corrections.push_back(std::move(correction));
+    } else {
+        for (std::size_t i = shown_.size() - d0; i < fresh.size(); ++i) update.chars.push_back(fresh[i].symbol);
+    }
+    shown_.resize(d0);
+    shown_text_.resize(d0);
+    shown_levels_.resize(d0);
+    shown_end_.resize(d0);
+    std::size_t end = s;
+    for (segmental::ShownSymbol& f : fresh) {
+        end += f.raw_count;
+        shown_text_.push_back(f.symbol.text);
+        shown_levels_.push_back(confidence_level(f.symbol.probability));
+        shown_end_.push_back(end);
+        shown_.push_back(std::move(f));
+    }
     return update;
 }
 
@@ -556,7 +608,7 @@ DecodeUpdate SegmentalDecoder::flush() {
     segmental::BestStory story = search.best_story(0);
     story.tail = search.best_text();
     story.length = story.tail.size();
-    return bring_up_to_date(story, static_cast<double>(next_index_) / rate_);
+    return bring_up_to_date(story, static_cast<double>(next_index_) / rate_, true);
 }
 
 void SegmentalDecoder::reset() {
@@ -569,6 +621,11 @@ void SegmentalDecoder::reset() {
     published_.clear();
     published_levels_.clear();
     published_wpm_.clear();
+    raw_.clear();
+    shown_.clear();
+    shown_text_.clear();
+    shown_levels_.clear();
+    shown_end_.clear();
 }
 
 void SegmentalDecoder::set_band_spectrum(std::span<const float> power_fs2, int center_index) {

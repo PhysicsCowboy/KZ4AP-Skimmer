@@ -46,6 +46,16 @@ else()
   target_compile_options(kz4ap-fading PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# The error signs the segmental decoder would read in decoded text with its characters' times (a bench result's --symbol-times,
+# a live --decoded file): each run of E's that could be one, with its timing, read or not (error-sign-1).
+add_executable(kz4ap-error-signs src/error_signs_main.cpp)
+target_link_libraries(kz4ap-error-signs PRIVATE kz4ap_bench_lib)
+if(MSVC)
+  target_compile_options(kz4ap-error-signs PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(kz4ap-error-signs PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 # One station of a recording as audio, to check a decoding by ear (docs/signal-processing.md, A.13). It writes
 # a file only.
 add_executable(kz4ap-listen src/listen_main.cpp)
