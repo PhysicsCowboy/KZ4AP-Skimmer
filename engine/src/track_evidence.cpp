@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -118,12 +120,28 @@ TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span
         return v;
     };
 
-    const double morse_window = evidence.morse_nats - ago(kWindowS).morse_nats;
-    const double free_window = evidence.free_key_nats - ago(kWindowS).free_key_nats;
+    const KeyingEvidence& before = ago(kWindowS);
     const double window_s = std::min(age_s, kWindowS);
-    const double rate = window_s > 0.0 ? (morse_window - std::max(0.0, free_window)) / window_s : 0.0;
-    const double earning = window_s > 0.0 ? morse_window / window_s : 0.0;
-    earning_ = earning;
+    // One view's R and E over the window, from its own S and F at both ends.
+    const auto view = [&](double morse_now, double free_now, double morse_then, double free_then) {
+        const double morse_window = morse_now - morse_then;
+        const double free_window = free_now - free_then;
+        return std::make_pair(window_s > 0.0 ? (morse_window - std::max(0.0, free_window)) / window_s : 0.0,
+                              window_s > 0.0 ? morse_window / window_s : 0.0);
+    };
+    const auto widest = view(evidence.morse_nats, evidence.free_key_nats, before.morse_nats, before.free_key_nats);
+    double rate = widest.first, earning = widest.second;
+    if (streams_ == 1) {
+        for (std::size_t i = 0; i < KeyingEvidence::kOtherStreams; ++i) {
+            const double values[] = {evidence.other_morse_nats[i], evidence.other_free_key_nats[i], before.other_morse_nats[i],
+                                     before.other_free_key_nats[i]};
+            if (!std::all_of(std::begin(values), std::end(values), [](double v) { return std::isfinite(v); })) continue;
+            const auto other = view(values[0], values[1], values[2], values[3]);
+            if (other.first > rate) std::tie(rate, earning) = other;
+        }
+    }
+    earning_ = widest.second;
+    rate_ = rate;
     const auto held_to_it = [&](double shortfall, double earned) {
         return !proven_ || (earned >= kStrongRate && -shortfall > kShortfallShare * earned);
     };

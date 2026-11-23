@@ -142,6 +142,9 @@ struct EngineConfig {
     // FrontEnd::Segmental on the detector's path: each track's evidence is judged once a second and a track without keyed
     // Morse retired (track_evidence.hpp). False for a run that keeps every track as the detector has it.
     bool judge_tracks = true;
+    // Which of the decoder's views of the channel the judge's signal rate R reads (TrackJudge's streams): 1, the view with the largest
+    // R over the window (the segmental decoder's filter scales: a filter bank's maximum; track-judge-1); 0, the widest filter's only.
+    int judge_streams = 1;
 
     // FrontEnd::Segmental on the detector's path: a new channel's decoder first reads the last replay_s of the band, s, so that it
     // has the signal's start, which the detector was still making up its mind about. 0 for no replay. Heuristic: a keyed

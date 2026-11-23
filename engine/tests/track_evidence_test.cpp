@@ -14,6 +14,7 @@
 #include <complex>
 #include <map>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <variant>
 #include <vector>
@@ -165,6 +166,82 @@ TEST(TrackJudge, AStrongStationsSlipIsNoShortfall) {
     // Generated: 46 nats/s behind a free key for a moment, out of 277 000 nats/s.
     Feed f;
     for (int s = 0; s < 40; ++s) EXPECT_FALSE(f.step(277000.0, 277040.0, "CQ TEST PY9X PY9X").retire) << s;
+}
+
+namespace {
+
+// Two views of one channel, each a second of evidence at its own rates, nats/s: the widest (KeyingEvidence's first two) and a
+// narrower one (the first other view), which `narrower_until` seconds after the start stops running (NaN, a stream dropped).
+struct TwoViews {
+    explicit TwoViews(int streams) : judge(streams) {}
+    TrackJudge judge;
+    KeyingEvidence now;
+    int seconds = 0;
+    TrackJudge::Verdict step(double morse, double free_key, double narrow_morse, double narrow_free, const std::string& text,
+                             int narrower_until = 1000) {
+        now.morse_nats += morse;
+        now.free_key_nats += free_key;
+        if (seconds == 0) now.other_morse_nats[0] = now.other_free_key_nats[0] = 0.0;
+        now.other_morse_nats[0] += narrow_morse;
+        now.other_free_key_nats[0] += narrow_free;
+        KeyingEvidence given = now;
+        if (seconds >= narrower_until) given.other_morse_nats[0] = given.other_free_key_nats[0] = KeyingEvidence::kNone;
+        ++seconds;
+        return judge.update(given, symbols_of(text));
+    }
+};
+
+}  // namespace
+
+TEST(TrackJudge, AStationWhoseWidestViewHearsAStrongerNeighborKeepsItsTrack) {
+    // EngineCopies.TwoCallersKeyingAtOnceKeepTheirTracks, the weaker caller's first track at 12 s (seed 1, measured): the widest
+    // view earns 1 502 nats/s and its free key 13.35 nats/s more (the neighbor's keying beside the station's own), the narrower
+    // view 1 031 nats/s and 1.83 nats/s more. Read on the widest view alone the track goes at 12 s; read on both it stays.
+    for (const int streams : {0, 1}) {
+        TwoViews f(streams);
+        int seconds = 0;
+        TrackJudge::Verdict v;
+        while (!(v = f.step(1502.0, 1515.35, 1031.0, 1032.83, "KQ2RP KQ2RP KQ2RP")).retire && seconds < 40) ++seconds;
+        if (streams == 0) {
+            EXPECT_EQ(seconds, static_cast<int>(TrackJudge::kWindowS));
+            EXPECT_EQ(v.end, TrackEnd::NotMorse);
+        } else {
+            EXPECT_EQ(seconds, 40);
+            EXPECT_NEAR(f.judge.rate(), -1.83, 1e-9);
+            EXPECT_DOUBLE_EQ(f.judge.earning(), 1502.0);  // the widest view's, whatever view R is read on
+        }
+    }
+}
+
+TEST(TrackJudge, ACarrierOnEveryViewStillGoesAfterAWindow) {
+    TwoViews f(1);
+    int seconds = 0;
+    TrackJudge::Verdict v;
+    while (!(v = f.step(7000.0, 7020.0, 3000.0, 3012.0, "")).retire && seconds < 60) ++seconds;
+    EXPECT_EQ(seconds, static_cast<int>(TrackJudge::kWindowS));
+    EXPECT_EQ(v.end, TrackEnd::NotMorse);
+    EXPECT_NEAR(f.judge.rate(), -12.0, 1e-9);  // the better of -20 and -12
+}
+
+TEST(TrackJudge, AViewThatStoppedWithinTheWindowIsNotRead) {
+    // The narrower view would keep the track, but it stopped at 10 s (the decoder dropped it): at 12 s the window has it at one
+    // end only, and the widest view's R decides.
+    TwoViews f(1);
+    int seconds = 0;
+    TrackJudge::Verdict v;
+    while (!(v = f.step(1502.0, 1515.35, 1031.0, 1032.83, "KQ2RP KQ2RP KQ2RP", 10)).retire && seconds < 40) ++seconds;
+    EXPECT_EQ(seconds, static_cast<int>(TrackJudge::kWindowS));
+    EXPECT_EQ(v.end, TrackEnd::NotMorse);
+}
+
+TEST(TrackJudge, AJunkTextIsNotExcusedByANarrowerViewThatEarnsNoTiming) {
+    // Rule 1 reads the same R: a narrower view that earns no more timing than the widest does not save a junk text.
+    TwoViews f(1);
+    int seconds = 0;
+    TrackJudge::Verdict v;
+    while (!(v = f.step(100.0, 100.0, 50.0, 50.0, "EEEEEEEEEEEEEEEEEEEEEEEE")).retire && seconds < 60) ++seconds;
+    EXPECT_EQ(seconds, static_cast<int>(TrackJudge::kFirstVerdictS));
+    EXPECT_EQ(v.end, TrackEnd::NotMorse);
 }
 
 namespace {
@@ -442,6 +519,40 @@ TEST(EngineJudge, JudgingCanBeTurnedOff) {
     Engine engine(config, bus);
     engine.process(x);
     EXPECT_EQ(ended, 0);
+}
+TEST(EngineJudge, ACarrierIsRetiredWhicheverViewsTheJudgeReads) {
+    // The carrier of EngineJudge.ACarrierIsRetired, with the judge on the widest view only (judge_streams 0) and on the best (1).
+    const double duration_s = 30.0;
+    std::vector<Sample> x(static_cast<std::size_t>(duration_s * kEngineRate));
+    const double w = 2.0 * 3.14159265358979 * 3000.0 / kEngineRate;
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::polar(0.01f, static_cast<float>(w * static_cast<double>(i)));
+    test::add_portable_noise(x, std::sqrt(1e-9 * kEngineRate / 2.0), 1);
+    for (const int streams : {0, 1}) {
+        EventBus bus;
+        std::size_t retired = 0;
+        bus.subscribe([&](const Event& e) {
+            if (const auto* t = std::get_if<TrackEvent>(&e); t && t->kind == TrackEvent::Kind::Died &&
+                                                              (t->end == TrackEnd::NotMorse || t->end == TrackEnd::Quiet))
+                ++retired;
+        });
+        EngineConfig config;
+        config.sample_rate = static_cast<int>(kEngineRate);
+        config.decoder.front_end = FrontEnd::Segmental;
+        config.judge_streams = streams;
+        Engine engine(config, bus);
+        engine.process(x);
+        engine.finish();
+        EXPECT_GE(retired, 1u) << "judge_streams " << streams;
+    }
+}
+
+TEST(EngineJudge, RefusesAnUnknownChoiceOfViews) {
+    EngineConfig config;
+    config.sample_rate = static_cast<int>(kEngineRate);
+    config.decoder.front_end = FrontEnd::Segmental;
+    config.judge_streams = 2;
+    EventBus bus;
+    EXPECT_THROW({ Engine engine(config, bus); }, std::invalid_argument);
 }
 
 TEST(EngineBudget, TheTracksWithLeastEvidenceGoFirst) {
