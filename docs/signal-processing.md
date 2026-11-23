@@ -97,8 +97,7 @@ Appendix: A.2.
 ## 3. Hops and 50% overlap
 
 Input arrives in hops of N/2 samples; each FFT covers the newest two,
-overlapping by half, and the Hann windows (section 4) add up to a constant
-(derived).
+and the Hann windows (section 4) add to a constant (derived).
 
 Appendix: A.3.
 
@@ -196,29 +195,27 @@ either side, x, ρ, β, own as above: it is S's (`heard_from`) when ρ ≥ 0.5,
 by measurement; 0.5 s, ρ heuristics). A stretch of such symbols leaves W's row
 only where S's row holds it whole within 25 ms (section 10).
 
-**Oracle mode**, for the benchmark, skips the detector and opens a
-channel at each labeled frequency.
+**Oracle mode** (benchmark) skips the detector: a channel at each labeled frequency.
 
 Appendix: A.6.
 
 ## 7. Channelizer: one stream per station
 
-For each track, the channelizer produces the narrow stream its decoder
-reads: in effect it shifts the station to 0 Hz, low-pass filters, and keeps
-one sample in 128: **r = 1500 samples/s**.
+For each track the channelizer makes its decoder's stream: in effect it
+shifts the station to 0 Hz, low-pass filters and keeps one sample in 128: **r = 1500 samples/s**.
 
 - **Center.** The track's birth frequency rounded to a bin (±11.7 Hz); for
   Envelope, Matched and the bank it never moves, nor reads the time before.
 - **Filter.** A linear-phase low-pass of 4097 taps (21.3 ms; the longest
   the shared FFT allows, derived), cut off at **±150 Hz** (−6 dB relative to
-  the passband; heuristic, sized for keying up to about 60 WPM). It is
-  within 0.015 dB of the passband to about 39 Hz and at least 74 dB
-  below the passband beyond about 279 Hz. Its noise bandwidth is 252 Hz;
+  the passband; heuristic, sized for keying up to about 60 WPM). Within
+  0.015 dB of the passband to about 39 Hz, at least 74 dB below it
+  beyond about 279 Hz. Its noise bandwidth is 252 Hz;
   its delay 10.7 ms.
 - **Computation.** One FFT of the band per hop serves all channels; each
   takes its 64 bins, applies the filter's response and inverts them
-  (overlap-save), equal to shifting, filtering and decimating up to
-  rounding (derived).
+  (overlap-save): shifting, filtering and decimating, up to rounding
+  (derived).
 
 **Re-centering (Matched only):** within ±12 Hz of the detector's frequency
 (A.8b).
@@ -261,7 +258,7 @@ shared back end makes characters. Appendix A.8b.
 No speed loop: 32 moving averages of 9.6 ms × 1.1^(k−1) (k = 1 … 32; 100 to
 5 WPM; owner), each *branch* keying its own text with a Rician likelihood; a
 selector publishes the best-fitting branch, correcting text up to 20 s back
-(owner). Frozen at its defaults as the reference. Appendix A.8c.
+(owner). Appendix A.8c.
 
 ## 8d. The story model and the viterbi decoder (selectable)
 
@@ -459,9 +456,13 @@ the best story starting a letter there, at ln ε for ln(1 − ε), text kept. If
 **Stage 7: text.** Every 0.25 s of stream the best story's last 64 symbols are
 compared with what has gone out (heuristics): new symbols, or a correction; a letter
 still open waits. At the channel's end the whole text is compared. Probability 1 per character (a
-placeholder). A variant, off, keeps a margin per symbol from the merges' runners-up (A.8e, "Margins").
+placeholder; a variant, off, keeps the merges' runners-up's margins: A.8e).
 
 *Speed* (the list's): the median character speed of the last 16 letters (A.9b).
+
+*Error sign* (slow dits): 5–16 E's in one word, gaps and marks even (max/min 1.5, 2), mean gap 1.5–4 and mark
+0.5–2.5 sender's dots (the 16 letters before: their median; under half E, I, T) go out as `<HH>` once followed. Heuristics;
+`error_sign_min_dits` 0 off, 4 a variant (A.8e).
 
 *Which stream.* The stream with the largest S − F since 1.5 s of age leads (S its best story's score, F a free on-off key's, 5 switches/s), a narrower one only with half the widest's symbols or 100 nats and 120 nats above the leader; from 10 s one ineligible or 30 nats behind is dropped. The widest stays, read by the judge (heuristics; A.8e).
 
@@ -475,15 +476,15 @@ Scores are a MAP search's, not probabilities (A.8e, "What a score is").
 | Detection | nothing in the first 1 s; then about 0.5–1.5 s for a new station |
 | Channel filter | 10.7 ms |
 | Viterbi | the whole text when the channel ends; front filter 8.000 ms |
-| Segmental | text every 0.25 s, corrected as it firms up; the evidence lags at most 0.387 s at m = 1, 0.46 s at m = 3; the final text's error rate is reached about 0.75 s behind (measured at m = 1 alone; A.8e) |
+| Segmental | text every 0.25 s, corrected as it firms up; evidence lag ≤ 0.387 s (m = 1), 0.46 s (m = 3); final error rate about 0.75 s behind (measured, m = 1; A.8e) |
 | Track removal | about 6–7 s for the average to decay (S₅₀₀ = 20 dB), plus the 10 s timeout |
 
 Other decoders: A.9.
 
 ## 10. Live operation
 
-The app, `kz4ap-skimmer`, runs segmental by default. All below holds on its detector path, not in
-oracle mode; other decoders keep the detector their results were measured with. Values are heuristics unless marked. Appendix: A.9b.
+The app, `kz4ap-skimmer`, runs segmental by default; below holds on its detector path (other decoders
+keep the detector they were measured with). Values heuristic unless marked; A.9b.
 
 **Pipeline.** A source fills a ring of at least 4 s, 5.46 s at every radio rate
 (power-of-two capacity, derived). On overflow the ring empties at once: one gap.
@@ -492,9 +493,8 @@ run the channels; output does not depend on their number (A.9b).
 
 **Detector:** section 6.
 
-**Replay.** A new channel's decoder first reads the last 2 s of the band's kept block
-spectra (94 blocks), then goes live; its symbols carry their true
-times. At most 100 replays start per second of stream (2.13 per block), by track id;
+**Replay.** A new channel's decoder first reads the band's last 2 s of kept blocks (94),
+then goes live, its symbols at their true times. At most 100 replays start per second of stream (2.13 per block), by track id;
 the rest wait undecoded. With a track budget in force, none replays.
 
 **Judge,** once per second of stream, on the decoder's evidence over W = 12 s: best
@@ -509,7 +509,7 @@ A copy (section 6) retires first, its place left open.
 
 **Holds.** A retired place (±D) closes 8 s, doubling to 120 s; 4 such retirements
 within 750 Hz in 60 s close ±750 Hz from 30 s, likewise. A repeat is a retirement after
-the hold before it ended. The first retirement at a place leaves it open: a station
+the hold before it ended. A place's first retirement leaves it open: a station
 read badly at first, or listening, gets a second track.
 
 **List.** A row is listed once proven by the same test; a new track within 30 Hz of a
@@ -4954,9 +4954,67 @@ mark's end at every fist, so stories at other speeds meet there; otherwise a riv
 end. Scores are not probabilities (A.8e, "What a score is"), so p is a ranking, not calibrated. A margin is how close the decoder came to
 another reading, not whether the station sent what it read: a call an operator sent wrong reads sure.
 
+### Error sign (segmental; `segmental/error_sign.hpp`, error-sign-1)
+
+**What it reads.** The owner, a fast-CW operator (2026-11-22), on a clip he copied by ear: "What the <HH> can sometimes be, instead
+of 8 dits at the usual speed, is a number of dits (generally more than four) sent at a slower speed/spacing that the surrounding
+text. The change in speed clues the listener in to the fact that this is a completely different thing from a character, that it
+should indicate a correction instead." The search keeps one fist per over, so it reads such dits at the sender's speed and each gap
+between them as a letter gap: a row of E's in one word. On his clip ear17 (18.6 WPM, a dot T = 64.5 ms) the row's five marks last 61
+to 64 ms, the sender's own dot, and its gaps 171 to 211 ms, 2.65 to 3.27 T, where his letter gaps run 213 to 509 ms: it is the
+spacing, the dits' rate, that is slow (a dit every 3.9 T, against 2 T inside a letter). The live corpus agrees (below): the rows
+read as signs in text have marks 0.7 to 1.25 T and gaps 2.2 to 3.7 T.
+
+**Exact form.** On the story's symbols as the decoder publishes them (`published_`, with their times), a *run* is a maximal sequence
+of E's with no word space between (a symbol other than E ends it). The run of n E's, marks m_k = end − start and gaps
+g_k = start_(k+1) − end_k (s), is read as `<HH>` when all of these hold:
+
+- 5 ≤ n ≤ 16 (`error_sign_min_dits`, `error_sign_max_dits`);
+- max g / min g ≤ 1.5 and max m / min m ≤ 2.0 (`error_sign_gap_ratio_max`, `error_sign_mark_ratio_max`);
+- 1.5 T ≤ mean g ≤ 4 T and 0.5 T ≤ mean m ≤ 2.5 T (`error_sign_gap_min_dots` … `error_sign_mark_max_dots`), T the median of the
+  own dots (duration over units, a dot 1, a dash 3, 1 between elements: `letter_dot_s`) of the last 16 letters shown before the run
+  (`error_sign_context_letters`), word spaces, symbols with no code and earlier signs left out;
+- at least 8 such letters (`error_sign_context_min_letters`), under half of them E, I or T (`error_sign_context_tiny_max`, 0.5).
+
+The sign's start is the run's first mark's start, its end the last mark's end, its probability the run's least. A run at the end of
+the list is decided only once a symbol follows it or the channel ends (`flush`): until then it goes out as E's. The shown list
+(`shown_`) is what goes out and what `published_symbols` gives the judge; at each publication it is read again from the start of the
+run of E's that reaches the first story symbol that changed (the symbol before that start is not an E, so it is a shown symbol of
+its own and the shown list before it stands), and compared with what went out by text and margin level: new characters, or a
+correction from the first that differs, of reason `story` when the story's text changed, `error sign` when only the reading did
+(a run decided), `confidence` for a margin alone. The speed sent (A.9b) is still the story's letters', a sign's E's among them.
+`error_sign_min_dits` = 0 sends the story's list as before, and every update is the same as before the rule.
+
+**Latency.** A sign goes out when the first symbol after it is published: the decoder's test, 40 WPM, a word space and a letter
+after the row, measured LAG_TEST s from the last dit's end to the correction.
+
+**Provenance.** All the rule's values are heuristics. n ≥ 5 is the owner's "generally more than four"; 4 is a variant
+(`error_sign_min_dits=4`), heard on ear10 (four dits after a word space, which he copied as `<HH>`). n ≤ 16: twice the standard
+sign's 8; past it rows were a periodic interference's (the corpus: 32 in a row). The ratios: on the live corpus of 2026-11-22 and 23
+(`build/livelog`, 13 decoded files from 14 050 kHz, 7030 kHz and 3550 kHz, 11 491 tracks), 301 runs of 5 or more E's in one word, the
+signs read by eye in text had gap ratios to 1.47 and mark ratios to 1.73 (a weak station's mark read short in a fade); 1.6 for the
+marks left three such signs out, 2.0 reads them and still refuses a crash's ticks (2.3 and more). The mean gap's floor, 1.5 T, lies
+below the geometric middle √3 = 1.7 T of the element gap's 1 and the letter gap's 3 (the owner's "clearly slower"; the search reads a
+gap under about 2 T as an element gap in any case); its ceiling, 4 T, below the search's letter–word boundary √(3 × 7) = 4.6 T at
+standard spacing (the owner's "shorter than a word space"); the corpus's signs read 2.2 to 3.7 T, and 4.2 to 4.9 T were ticks a
+second apart (5 WPM junk) and a fast junk track. The marks' range keeps a dot of about the sender's (corpus 0.7 to 1.25 T) and
+refuses a crash's ticks under half of it. The context: English text holds 0.29 of its letters as E, I and T (derived from letter
+frequencies, E 0.127, T 0.091, I 0.070), the corpus's signs in text 0.06 to 0.44, junk tracks 0.5 to 1 (measured); 16 letters as
+the decoder's speed (`kSpeedLetters`), 8 the fewest to take a median from.
+
+**Measured.** On the corpus the rule reads RUNS5 runs of 5 or more as signs (of 301), CORPUSDESC. Variant 4 reads RUNS4 of 1 023 runs
+of 4 or more. RESULTS_PLACEHOLDER
+
+**Limitations.** A row the search reads partly as I, S or H (gaps under about 2 T) is not read: only E's make a run. A row with one
+stray E beside it in the same word fails the evenness test as a whole. A sign at the sender's own speed with fewer than 8 dits
+is not read: ear07's six dits, H and I 112 ms apart (1.6 T), read HI, a real word. A row inside junk is read like one inside text
+when the letters before it pass the context test (on the corpus, fast junk at dots of 21 to 28 ms); junk stays junk either way. Real
+text with five or more E's in a row in one word would be read as the sign; none was found (W1AW, VE3NEA's conditions, DEV2: below).
+
 ### The segmental decoder behind the engine
 
 `SegmentalShared` is built once per engine and held by every channel's decoder. A decoder refuses shared parts built for another channel rate. `filter_scales` must start with 1 and rise; a scale below 1, a stretch count or step below 1, a prior outside [0, 1) (or 0 with stretches), and `gap_unit_max_s` not positive are refused. `ChannelFloor` is built once in `SegmentalShared`'s constructor only to check its settings, before a channel opens. The leak's settings are refused there too: a hold negative or not finite, offsets that do not rise from 0 Hz or above.
+The error sign's rule is refused at `min_dits` negative or 1, `max_dits` under it, a ratio under 1 or not finite, a range not rising from above 0, context letters under 1 or a minimum above the count, and a share outside (0, 1].
 Settings the code refuses: `level_step_db` not positive, top not above bottom, more than 256 levels, `level_on_floor`, `level_noise_bottom` or `leak_own` other than 0 or 1, `level_noise_above_floor_max_db` or `leak_own_hold_s` negative or not finite, `level_noise_above_floor_max_db` past 255 grid steps,
 `level_walk_high_nepers_per_sqrt_s` negative or not finite and, with it above 0, `level_walk_rise_to_db_s500` not above
 `level_walk_rise_from_db_s500`, a jump probability outside [0, 1), a key probability outside (0, 0.5), non-whole frames or strides, a floor quantile outside (0, 1), start outside [0, window].
@@ -4995,7 +5053,7 @@ Nothing beyond section 9: its delays are derived in the sections it names (A.6 f
 
 **Live text.** While a channel runs, `SegmentalDecoder::process` compares, every 0.25 s of stream, the best story's last 64 symbols with what it has published; it sends the new symbols, or a correction from the first that differs (reason `story`); only with the margins' variant also where a margin's half-nat step changed (reason `confidence`, A.8e). A letter still open stays back until it closes, or E would show on its way to I, S, H. `flush` compares the whole text. A change of mind more than 64 symbols back goes out only at the channel's end.
 
-**Speed sent (`DecodeUpdate::wpm`; the track list's speed).** Each published symbol keeps, as sent, its own speed: for a letter with a code, w = 1.2 s × u / d (WPM), u = (dots) + 3 (dashes) + (elements − 1), d = `end_s` − `start_s`, the search's claimed rise of its first mark to the claimed fall of its last (`SegmentalDecoder::letter_wpm`); 0 for a word space, a symbol with no code ("*") and d ≤ 0. Every update carries the median of the last 16 nonzero values of the list as it then stands (the mean of the middle two for an even count; fewer while fewer exist; 0 before the first letter), corrections included (`text_wpm`). So a speed changes only with the text, and between transmissions it holds. u counts marks and element gaps only, so w is a character speed, as the story's fist's T_s: a Farnsworth sender reads at the character speed. `TrackTable` keeps the latest nonzero speed of a row's events. The best story's own speed at the instant (its last element's T_s) is not sent: in a silence it is whatever slow junk story leads.
+**Speed sent (`DecodeUpdate::wpm`; the track list's speed).** Each published symbol keeps, as sent, its own speed: for a letter with a code, w = 1.2 s × u / d (WPM), u = (dots) + 3 (dashes) + (elements − 1), d = `end_s` − `start_s`, the search's claimed rise of its first mark to the claimed fall of its last (`SegmentalDecoder::letter_wpm`); 0 for a word space, a symbol with no code ("*") and d ≤ 0. Every update carries the median of the last 16 nonzero values of the list as it then stands (the mean of the middle two for an even count; fewer while fewer exist; 0 before the first letter), corrections included (`text_wpm`); with the error sign (A.8e) the list is the story's, a sign's E's among its letters. So a speed changes only with the text, and between transmissions it holds. u counts marks and element gaps only, so w is a character speed, as the story's fist's T_s: a Farnsworth sender reads at the character speed. `TrackTable` keeps the latest nonzero speed of a row's events. The best story's own speed at the instant (its last element's T_s) is not sent: in a silence it is whatever slow junk story leads.
 
 **Worker pool.** `WorkerPool`: `worker_threads` threads, the caller's included. For one block every channel's job (replay if due, cut, follower, decoder) reads the block's spectrum, the kept spectra, the hiss estimator and the configuration, and writes only its own `Channel`. Results go out afterward on the pipeline's thread, by track id. The verdicts and the budget follow on that thread.
 
@@ -5341,6 +5399,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | App: pane's earlier text | 16 384 bytes, the oldest cut at a word space | `SignalFollow::kMaxEarlierBytes` | heuristic (about 20 min at 30 WPM) |
 | App: calls on the waterfall | heard at their place (`CallRow::heard_s`) within 60 s of stream; white within 16 s; 3 lanes, 6 px between labels | `kCallLabelAgeS`, `kCallLabelRecentS`, `WaterfallWidget::kLabelLanes`, `kLabelGapPx` | heuristics (16 s: the picture's height at its first size, 380 rows at 23.4 rows/s, derived) |
 | Segmental: margins | off (0); a variant: a merge's runner-up within R (measured at 16 nats; at most 16.6); symbols matched by time (30 ms or half the shorter's length; 2 ms; 3 agreeing; 24 steps); published at half-nat steps | `rival_margin_nats`; `note_rival`, `confidence_level` | the update derived (soft-output Viterbi); the constants heuristic (A.8e) |
+| Segmental: error sign | a run of E's in one word, 5 to 16 (variant: from 4; 0 off), gaps max/min ≤ 1.5, marks ≤ 2, mean gap 1.5 to 4 T, mean mark 0.5 to 2.5 T, T the median own dot of the 16 letters before (at least 8), under half of them E, I, T; decided once followed | `ErrorSignRule` (`error_sign_*`), `read_error_signs` | heuristic (A.8e, "Error sign"); English's 0.29 E, I, T derived |
 
 ## A.11 Definitions used in tests and the benchmark
 
