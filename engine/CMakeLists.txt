@@ -69,6 +69,7 @@ add_library(kz4ap_engine_core OBJECT
   src/worker_pool.cpp
   src/iq_recorder.cpp
   src/sdrplay_source.cpp
+  src/segmental/error_sign.cpp
   src/segmental/evidence.cpp
   src/segmental/fast_math.cpp
   src/segmental/search.cpp
@@ -217,6 +218,7 @@ add_executable(kz4ap_viterbi_tests
   tests/viterbi/newborn_test.cpp
   tests/viterbi_decoder_test.cpp
   tests/segmental/segmental_test.cpp
+  tests/segmental/error_sign_test.cpp
 )
 target_link_libraries(kz4ap_viterbi_tests PRIVATE kz4ap::engine GTest::gtest_main)
 gtest_discover_tests(kz4ap_viterbi_tests)
