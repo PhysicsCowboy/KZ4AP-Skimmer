@@ -523,7 +523,7 @@ with the least evidence closing first (A.9b). A radio silent 5 s is flagged.
 `CallSearch` reads any decoder's text; values heuristic unless marked (A.12).
 
 **Words.** Each second it reads text 10 s old (changes: 200 s back, keeping old readings). Words end at a
-space, prosign (<BK> reads BK) or punctuation; neighbors' symbols count.
+space, prosign, BK run together (its own word) or punctuation; neighbors' symbols count.
 
 **Readings.** Form (RR 19.68; sourced): an allocated prefix of 1–2 characters (3DA0: 3), a
 digit, 1–4 letters (US: 1–3), or a letter-digit prefix and letters (C6AGU). 1 point: a word alone or glued to a
@@ -1660,7 +1660,7 @@ committed), and on the desktop (the owner's file, and the app on it).
 - **The twin, and stretches whole.** In the first form every attributed symbol was left out and skipped. On the strong pairs' fresh
   seed that lost UA8B (a true call): its own track, 11 dB re the floor per fine bin, read "CQ CQ DE UA8B UA8B NR 339 339 K" cleanly,
   and its symbols were given to a track 38 Hz away that heard its keying more strongly (K_S > K_W) and read it as junk beside a
-  stronger neighbor ("CQ CQLQA8<BK>A8/NA,63 353 K"): a second reading better than the source's. A stretch is now left out (and skipped, in the stage's
+  stronger neighbor ("CQ CQLQA8BKA8/NA,63 353 K", its BK run together, then written <BK>): a second reading better than the source's. A stretch is now left out (and skipped, in the stage's
   variant) only where the source holds every symbol of it; UA8B came back. Twins' offsets (the owner's file, symbols attributed with a same-text symbol on
   the source within 1 s): 83% within 10 ms, 86% within 25 ms, 88% within 50 ms (measured); 25 ms is the duplicate rule's (heuristic).
 - **Sources any, not only proven.** With the twin rule a source's text must be the same to leave a stretch out, and the list asks the
@@ -2101,7 +2101,7 @@ from theory).
 
 
 Input: the station's complex stream y[n] at r = 1500 samples/s. Output:
-symbols (characters, `<XX>` prosign tokens, word spaces), each with a
+symbols (characters, `<XX>` prosign tokens, BK run together, word spaces), each with a
 probability and start/end times.
 
 **What it is.** A hard-decision baseline: it decides key-down or key-up
@@ -2159,7 +2159,7 @@ the tracker's frequency estimate.
 - **Element classification (step 7).** The element's confidence is the
   probability of the chosen class. Gaps (step 8): nominal 1, 3 and 7 dits.
 - **Symbols (step 9).** The 62-symbol table: 26 letters, 10 digits, 14
-  punctuation marks, 12 prosigns; eight or more dits is the error prosign
+  punctuation marks, 11 prosigns and BK run together (the abbreviation, written BK); eight or more dits is the error prosign
   `<HH>`.
 - **Speed (step 10).** If the dah/dit ratio is between 3.0 and 3.85,
   dit = (mean dah − mean dit)/2, which cancels the constant shortening
@@ -4177,7 +4177,7 @@ one: P(1) = F(3/2), P(τ) = F(τ + ½) − F(τ − ½), S(1) = 1, S(τ) = 1 −
 log, from a table of ln Φ_c (z from −8 to 40 in steps of 0.001, linear interpolation; direct outside it).
 
 **Text** (`MorseTree`, `on_air_log_prior`). The tree of the 62 patterns of `kz4ap::morse` (26 letters, 10 digits, 14
-punctuation marks, 12 prosigns); a mark that leaves the tree is not created (eight dots is `<HH>`; nine leave the tree). A
+punctuation marks, 11 prosigns, BK run together); a mark that leaves the tree is not created (eight dots is `<HH>`; nine leave the tree). A
 letter costs ln(1/62) at its start and ln p + ln 62 at its end, so ln(1/p) in all, with
 
   p(symbol) = max(count/2 688, 0.002) / Σ (the same over the tree's 62 symbols) = max(…) / 1.042.
@@ -5397,7 +5397,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Callsign stage: a keyword run onto 5NN | a word of CW whose letters before 5NN are a keyword (UR5NN, TU5NN, R5NN): unlisted, not reported without a counted signed occurrence (0: the bar alone) | `keyword_report_signed` 1 | heuristic, chosen by measurement (A.12) |
 | Callsign stage: those four forms against variants | unlisted and not reported, such a call holds no rival back; reported, it holds and defends at its full points (0: as any call) | `form_rival_reported` 1 | heuristic, the review's ruling (the weight must give way to evidence); measured (A.12) |
 | Callsign stage: CQ and an event word | a call whose role is unknown, after CQ and one contest or event word (CQ CWT K5NN; 20 words, exact), is signed (0: bare) | `cq_event_signed` 1, `is_cq_event_word` | heuristic, chosen by measurement (A.12) |
-| Callsign stage: <BK> | the decoder's prosign <BK> is the word BK, the keyword, for the stage only; the text keeps <BK> | `words_of` | the owner's ruling (2026-11-21); measured: no list changed (A.12) |
+| Callsign stage: BK run together | the decoder's one symbol -...-.-, the abbreviation BK (never a prosign), written BK in every text, is its own word, the keyword BK | `words_of`, `kz4ap::morse` | the owner's rulings (2026-11-21, 2026-11-23); measured: no list changed (A.12) |
 | Callsign stage: joined periodic text | a joined reading whose text, run on through the next words, repeats with a period shorter than the call over max(n, 2p) characters is refused (0: read) | `joined_periodic` 1 | heuristic, chosen by measurement (A.12) |
 | Callsign stage: a repeat after a joinable keyword | no evidence in the segmentation (1: a repeat as any) | `SegmentationCosts::ambiguous_repeat` 0 | heuristic, the ambiguous K's rule turned around; chosen on one case (W7Q) and measured (A.12) |
 | Callsign stage: an X in front | also read as TU run onto the call, a stripped reading (XW3RJ: W3RJ at 0.5 point; 0: not) | `x_as_tu` 1 | X = T + U with the letter space lost, derived; the half point heuristic (`stripped_points`); on by measurement (A.12) |
@@ -5670,7 +5670,8 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 - **Character error rate (CER):** the minimum number of symbol insertions,
   deletions and substitutions to turn the decoded text into the reference,
   divided by the number of reference symbols. A prosign token counts as one
-  symbol, and word spaces count as symbols.
+  symbol, and word spaces count as symbols; BK, run together or not, is two
+  (B and K), the text never marking how it was sent.
 - **Where the edits are** (spec §5.4): the benchmark takes one minimum-edit
   alignment (ties broken, from the end, as match or substitution, then
   deletion, then insertion) and charges each edit to one reference symbol:
@@ -6051,18 +6052,21 @@ the list holds it (`cw_word_form`, report test below; from a list only before `c
 read only as a whole word. `is_locator`: a word of six characters, two letters A to R, two digits, two letters A to X (a Maidenhead
 locator, FN31PR), gives no reading at all, whole, glued, stripped or joined.
 
-**<BK>.** `words_of` makes the decoder's prosign <BK> (-...-.-, B and K run together) the word BK, its own word as a prosign is,
-so the stage reads it exactly as the word BK sent as two letters with spaces around (`is_keyword`: no call is read from it, and a
-joined reading stops at it, as at a prosign). Being its own word, it is never glued to a call: BK sent as two letters run onto a
-call (K1ABCBK) is the glued case, split by `split_glued`, and <BK> beside a call with no space (K1ABC<BK>) gives the two words. The
-owner's ruling (2026-11-21: "I don't really consider bk a prosign, it is an abbreviation... Some folks send it all
-run together. Others send it as separate characters. I consider either acceptable"); the other prosigns stay prosigns. Only the
-call stage reads it so: the decoders and the plain text still give <BK>, one symbol, so the text scorers (CER counts a prosign as
-one symbol) and the outside-decoder comparison score as before. BK has no role of its own (`role_from`: neither a sender's sign-off
-as K is, nor a namer), so a call before it reads bare, after DE signed, as before with either spelling. *Measured:* on the 2026-11-17
-and 2017 replays the lists are byte for byte `main`'s with the old forms' rule (the forms from a list only), and on the 2026-11-18
-CWT likewise (all three recordings, with the branch's first build; `build/cl-1/replay/base` and `base0`, git-ignored; and with `cq_event_signed` 0 since the review), though the logged decoder events hold <BK> 290 times (40 m,
-2026-11-17, 12:30Z) and 704 times (20 m, 2026-11-18), corrections included: none changed a call.
+**BK run together.** BK is an abbreviation, never a prosign (the owner, 2026-11-21: "I don't really consider bk a prosign, it is an
+abbreviation... Some folks send it all run together. Others send it as separate characters. I consider either acceptable"; and
+2026-11-23: "According to regulatory standards such as the ITU, BK is a standardized abbreviation, not a prosign... I will always
+write just BK"). The Morse table (`kz4ap::morse`) keeps its run-together code -...-.- as one symbol, so that the decoders read its
+timing as one character (one leaf of the Morse tree, at the prior's floor as before), and writes that symbol "BK": every text (the
+app's, the `--decoded` files, the bench's JSON and text) shows BK, as for BK sent as two letters. The scorers split text into
+characters (`morse::symbols`), so BK counts two characters either way, and a reference BK against a decoded BK is no edit (since
+`bk-text-1`; before it the decoder wrote <BK>, one symbol, which a reference BK charged two edits). `words_of` makes a symbol of
+more than one character its own word, so the run-together BK is the word BK, read exactly as BK sent as two letters with spaces
+around (`is_keyword`: no call is read from it, and a joined reading stops at it); being its own word, it is never glued to a call
+(K1ABC beside it with no space gives the two words), while BK sent as two letters run onto a call (K1ABCBK) is the glued case,
+split by `split_glued`. The symbol "<BK>" of an event log written before `bk-text-1` reads as BK too. BK has no role of its own
+(`role_from`: neither a sender's sign-off as K is, nor a namer), so a call before it reads bare, after DE signed. *Measured:* since
+`calls-list-1` (on the 2026-11-17, 2026-11-18 and 2017 replays) and again at `bk-text-1`, reading the run-together BK as the word BK
+changed no call list. At `bk-text-1` against main dc45629, on the ten 2026-11-17 and 2026-11-18 recordings and the five 2017 and owner's files: every call list byte for byte main's, from the decode and from its log replayed without a list and with MASTER.SCP (45 of 45), and every logged decoder event main's with <BK> written BK (2 837 of them; only the logs' closing CPU-time line differs).
 
 **Margin.** A reading's `margin_nats` is the least of `margin_of(p)` = max(0, ln(p / (1 − p))) over the symbols it came from, the word spaces
 between joined words included; −1 (unknown) if any has p = 1, as every symbol of a decoder that keeps no margins (the segmental decoder's are
@@ -6796,7 +6800,7 @@ cases (N5ZC, GM3YOR, W7QC) are among those the rules were made from. Numbers: ca
   calls of their own shapes, so one read twice in 30 min in a QSO about rigs or software is reported at any call's bar (a test: LOG
   IS N1MM N1MM); the owner's ruling, its cost measured by the false-call checks on the casual-QSO recordings. A call of these forms that reaches its bar holds its near variants as any call does, so a commoner
   misreading of a real call can take the call's row (E7R, read 13 times whole, holds EE7R on the 2026-11-18 CWT). A pattern table per
-  series, as CW Skimmer's, would separate C6@ from E5@ (backlog). `<BK>` is read as BK, but BK has no role, so "call BK" reads bare.
+  series, as CW Skimmer's, would separate C6@ from E5@ (backlog). BK run together is read as the word BK, but BK has no role, so "call BK" reads bare.
   The generated sets' scorer (`calls_score`) refused a prefix-digit call by its own pattern and skipped its row, so a false call of
   that form went uncounted (L3I on the fresh-seed contest, found by hand). Fixed in the review: its `base_call` takes the prefix-digit
   form, and a CSV row whose call its grammar does not take is scored as it stands and counted and printed (`CallFile.unparsed`),
