@@ -522,6 +522,13 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"filter_scale_switch_nats", &config.filter_scale_switch_nats},
         {"gap_stretch_prior", &config.gap_stretch_prior},
         {"fist_weight_prior", &config.fist_weight_prior},
+        {"error_sign_gap_ratio_max", &config.error_sign.gap_ratio_max},
+        {"error_sign_mark_ratio_max", &config.error_sign.mark_ratio_max},
+        {"error_sign_gap_min_dots", &config.error_sign.gap_min_dots},
+        {"error_sign_gap_max_dots", &config.error_sign.gap_max_dots},
+        {"error_sign_mark_min_dots", &config.error_sign.mark_min_dots},
+        {"error_sign_mark_max_dots", &config.error_sign.mark_max_dots},
+        {"error_sign_context_tiny_max", &config.error_sign.context_tiny_max},
     };
     for (const auto& [field, target] : fields) {
         if (name == field) {
@@ -532,6 +539,18 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
     if (name == "ceiling") {
         config.ceiling = std::stoi(text);
         return;
+    }
+    const std::pair<const char*, int*> int_fields[] = {
+        {"error_sign_min_dits", &config.error_sign.min_dits},
+        {"error_sign_max_dits", &config.error_sign.max_dits},
+        {"error_sign_context_letters", &config.error_sign.context_letters},
+        {"error_sign_context_min_letters", &config.error_sign.context_min_letters},
+    };
+    for (const auto& [field, target] : int_fields) {
+        if (name == field) {
+            *target = std::stoi(text);
+            return;
+        }
     }
     if (name == "filter_scales") {  // a JSON list, or one number
         const ordered_json value = ordered_json::parse(text);

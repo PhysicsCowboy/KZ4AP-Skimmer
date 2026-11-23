@@ -4,6 +4,7 @@
 // or heuristic.
 #pragma once
 
+#include "kz4ap/segmental/error_sign.hpp"
 #include "kz4ap/viterbi/config.hpp"
 
 #include <algorithm>
@@ -320,6 +321,12 @@ struct SegmentalConfig {
     // this near reads this margin, as a float probability: 15.94 nats at 16. Above 16.6 nats a float cannot hold it, so that is refused.
     // Changes no text. Heuristic: 16 nats, past the 15-nat beam.
     double rival_margin_nats = 0.0;
+
+    // --- The text (segmental_decoder.hpp) ---
+
+    // The error sign sent as slow dits, read from the story's symbols before they go out (error_sign.hpp; error-sign-1). On by
+    // default; error_sign.min_dits = 0 sends every E as E, as before.
+    ErrorSignRule error_sign;
 };
 
 // The configuration at filter scale m: the sample interval, the filter's dot and the fastest speed's dot m times as long, so
