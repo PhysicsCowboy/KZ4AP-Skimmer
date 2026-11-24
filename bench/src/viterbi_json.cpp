@@ -624,6 +624,7 @@ void apply_detector_setting(EngineConfig& config, const std::string& setting) {
         {"skirt_exclusion_radius_hz", &d.skirt_exclusion_radius_hz},
         {"judge_quiet_new_s", &config.judge_quiet_new_s},
         {"judge_unproven_s", &config.judge_unproven_s},
+        {"judge_early_quiet_s", &config.judge_early_quiet_s},
         {"copy_window_s", &config.copy_window_s},
         {"copy_rho", &config.copy_rho},
         {"copy_level_db", &config.copy_level_db},

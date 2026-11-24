@@ -129,12 +129,48 @@ TEST(TrackJudge, TheFasterJudgesTimesReplaceTheDefaultsAndZeroKeepsThem) {
     for (int s = 0; s < 25; ++s) EXPECT_FALSE(station.step(100.0, 100.0, "CQ CQ DE KQ2RP").retire) << s;
 }
 
+TEST(TrackJudge, TheEarlyTestRetiresOnlyWhatNothingKeyedExplains) {
+    // cpu-junk-1: from early_quiet_s, an unproven track on which neither the best story nor the free key earns 5 nats/s, on any view.
+    const auto retired_after = [](double early_s, double morse, double free_key, double other_morse, double other_free) {
+        Feed f{TrackJudge(1, 0.0, 0.0, early_s), {}};
+        f.now.other_morse_nats[0] = 0.0;
+        f.now.other_free_key_nats[0] = 0.0;
+        for (int s = 0; s < 60; ++s) {
+            f.now.other_morse_nats[0] += other_morse;
+            f.now.other_free_key_nats[0] += other_free;
+            const TrackJudge::Verdict v = f.step(morse, free_key);
+            if (v.retire) {
+                EXPECT_EQ(v.end, TrackEnd::Quiet);
+                EXPECT_GT(v.hold_s, 0.0);
+                return s;
+            }
+        }
+        return -1;
+    };
+    // Nothing keyed: at the early test's age; without the test (0), at the quiet test's 8 s, as before.
+    EXPECT_EQ(retired_after(3.0, 1.0, 1.0, 1.0, 1.0), 3);
+    EXPECT_EQ(retired_after(0.0, 1.0, 1.0, 1.0, 1.0), static_cast<int>(TrackJudge::kQuietNewS));
+    // A free key that earns (a weak keyed signal no story reads yet) keeps it to the quiet test's 8 s; so does a narrower view's.
+    EXPECT_EQ(retired_after(3.0, 1.0, 20.0, 1.0, 1.0), static_cast<int>(TrackJudge::kQuietNewS));
+    EXPECT_EQ(retired_after(3.0, 1.0, 1.0, 1.0, 20.0), static_cast<int>(TrackJudge::kQuietNewS));
+    EXPECT_EQ(retired_after(3.0, 1.0, 1.0, 20.0, 20.0), static_cast<int>(TrackJudge::kQuietNewS));
+    // A view that is not running (NaN) is left out.
+    Feed f{TrackJudge(1, 0.0, 0.0, 3.0), {}};
+    int s = 0;
+    while (!f.step(1.0, 1.0).retire && s < 60) ++s;
+    EXPECT_EQ(s, 3);
+    // A proven track is never held to it.
+    Feed station{TrackJudge(1, 0.0, 0.0, 3.0), {}};
+    for (int t = 0; t < 25; ++t) EXPECT_FALSE(station.step(0.0, 0.0, "CQ CQ DE KQ2RP").retire) << t;
+}
+
 TEST(TrackJudge, TheFasterJudgeRefusesTimesItCannotKeep) {
     for (const double s : {-1.0, 0.5, 4.5, 32.0, 1e9}) {
         EXPECT_THROW(TrackJudge(1, s, 0.0), std::invalid_argument) << s;
         EXPECT_THROW(TrackJudge(1, 0.0, s), std::invalid_argument) << s;
+        EXPECT_THROW(TrackJudge(1, 0.0, 0.0, s), std::invalid_argument) << s;
     }
-    EXPECT_NO_THROW(TrackJudge(1, 1.0, 31.0));
+    EXPECT_NO_THROW(TrackJudge(1, 1.0, 31.0, 2.0));
 }
 
 TEST(TrackJudge, ACarrierGoesAfterAWindow) {

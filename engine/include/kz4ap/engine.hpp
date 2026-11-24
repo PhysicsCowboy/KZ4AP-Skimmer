@@ -150,6 +150,9 @@ struct EngineConfig {
     // window, s, and the longest such a track may stay, s, each a whole number of s from 1 to 31. 0 (the default) keeps 8 s and 14 s.
     double judge_quiet_new_s = 0.0;
     double judge_unproven_s = 0.0;
+    // An early test of a track with nothing plausible yet (TrackJudge's early_quiet_s; cpu-junk-1), s: from this age, retired as
+    // quiet when neither a Morse story nor a free key has earned 5 nats/s on any view over that time. 0 (the default): no such test.
+    double judge_early_quiet_s = 0.0;
 
     // FrontEnd::Segmental on the detector's path: a new channel's decoder first reads the last replay_s of the band, s, so that it
     // has the signal's start, which the detector was still making up its mind about. 0 for no replay. Heuristic: a keyed

@@ -122,8 +122,11 @@ public:
     // window (the widest always is); 0, the widest view's (KeyingEvidence::morse_nats, free_key_nats) only.
     // quiet_new_s, unproven_s (EngineConfig::judge_quiet_new_s, judge_unproven_s; cpu-junk-1): the quiet test's window for a track
     // with nothing plausible yet, s, its threshold still kQuietNewNatsPerS, and the longest such a track may stay, s; 0 for
-    // kQuietNewS and kUnprovenS. Each must be 0 or a whole number of s from 1 to kHistory - 1 (31); std::invalid_argument otherwise.
-    explicit TrackJudge(int streams = 1, double quiet_new_s = 0.0, double unproven_s = 0.0);
+    // kQuietNewS and kUnprovenS. early_quiet_s (EngineConfig::judge_early_quiet_s), s: a test added before those, from that age,
+    // on a track with nothing plausible yet and R below kKeyedRate: it is retired Quiet when over the last early_quiet_s neither the
+    // best story nor the free key has earned kQuietNewNatsPerS on any view (nothing keyed at all, not even without Morse's timing);
+    // 0, no such test. Each must be 0 or a whole number of s from 1 to kHistory - 1 (31); std::invalid_argument otherwise.
+    explicit TrackJudge(int streams = 1, double quiet_new_s = 0.0, double unproven_s = 0.0, double early_quiet_s = 0.0);
 
     // Once a second of stream, with the evidence as it stands and the text as published.
     Verdict update(const KeyingEvidence& evidence, std::span<const std::string> symbols);
@@ -140,6 +143,7 @@ private:
     int streams_ = 1;
     double quiet_new_s_ = kQuietNewS;
     double unproven_s_ = kUnprovenS;
+    double early_quiet_s_ = 0.0;  // 0: no early test
     double rate_ = 0.0;
     static constexpr std::size_t kHistory = 32;  // s: at least the longest window, at one entry a second
     std::array<KeyingEvidence, kHistory> history_{};

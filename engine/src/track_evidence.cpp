@@ -103,15 +103,16 @@ const TextEvidence& RunningTextEvidence::update(std::span<const std::string> sym
     return sum_;
 }
 
-TrackJudge::TrackJudge(int streams, double quiet_new_s, double unproven_s) : streams_(streams) {
+TrackJudge::TrackJudge(int streams, double quiet_new_s, double unproven_s, double early_quiet_s) : streams_(streams) {
     // The quiet test reads the evidence quiet_new_s ago from a history of kHistory entries a second apart: whole seconds.
     const auto valid = [](double s) {
         return s == 0.0 || (s >= 1.0 && s <= static_cast<double>(kHistory - 1) && s == std::floor(s));
     };
-    if (!valid(quiet_new_s) || !valid(unproven_s))
-        throw std::invalid_argument("TrackJudge: quiet_new_s and unproven_s must be 0 or a whole number of s from 1 to 31");
+    if (!valid(quiet_new_s) || !valid(unproven_s) || !valid(early_quiet_s))
+        throw std::invalid_argument("TrackJudge: quiet_new_s, unproven_s and early_quiet_s must be 0 or a whole number of s from 1 to 31");
     if (quiet_new_s > 0.0) quiet_new_s_ = quiet_new_s;
     if (unproven_s > 0.0) unproven_s_ = unproven_s;
+    early_quiet_s_ = early_quiet_s;
 }
 
 TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span<const std::string> symbols) {
@@ -164,6 +165,19 @@ TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span
     // A tone, FT8, a carrier: timing earns nothing, a whole window long.
     if (age_s >= kWindowS && rate < kNotKeyedRate && held_to_it(rate, earning)) return retire(TrackEnd::NotMorse, kHoldS);
     if (!proven_ && rate < kKeyedRate) {
+        // The early test (early_quiet_s > 0): nothing keyed at all, neither a Morse story nor a free key earning on any view.
+        if (early_quiet_s_ > 0.0 && age_s >= early_quiet_s_) {
+            const KeyingEvidence& then = ago(early_quiet_s_);
+            const double bar = kQuietNewNatsPerS * early_quiet_s_;
+            bool quiet = evidence.morse_nats - then.morse_nats < bar && evidence.free_key_nats - then.free_key_nats < bar;
+            for (std::size_t i = 0; quiet && i < KeyingEvidence::kOtherStreams; ++i) {
+                const double values[] = {evidence.other_morse_nats[i], evidence.other_free_key_nats[i], then.other_morse_nats[i],
+                                         then.other_free_key_nats[i]};
+                if (!std::all_of(std::begin(values), std::end(values), [](double v) { return std::isfinite(v); })) continue;
+                quiet = values[0] - values[2] < bar && values[1] - values[3] < bar;
+            }
+            if (quiet) return retire(TrackEnd::Quiet, kHoldS);
+        }
         if (age_s >= quiet_new_s_ && evidence.morse_nats - ago(quiet_new_s_).morse_nats < kQuietNewNatsPerS * quiet_new_s_)
             return retire(TrackEnd::Quiet, kHoldS);
         if (age_s >= unproven_s_) return retire(TrackEnd::NotMorse, kHoldS);
