@@ -577,7 +577,8 @@ void Engine::judge_channels(std::uint64_t first_index) {
     }
     for (const auto& [id, verdict] : retiring_) {
         detector_.retire(id, now_s, verdict.hold_s,
-                         config_.first_retirement_open == 2 || (config_.first_retirement_open == 1 && verdict.end == TrackEnd::Quiet),
+                         verdict.may_open && (config_.first_retirement_open == 2 ||
+                                              (config_.first_retirement_open == 1 && verdict.end == TrackEnd::Quiet)),
                          verdict.region);
         close_channel(id, verdict.end);
     }

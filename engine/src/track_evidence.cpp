@@ -177,10 +177,12 @@ TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span
                 quiet = values[0] - values[2] < bar && values[1] - values[3] < bar;
             }
             if (quiet) {
-                // Its place held as any quiet retirement's, but no region: its many short tracks on a wide signal would close the
+                // Its place held at once, the first time too (what the detector still sees there is the same signal, and a new
+                // track would only be retired again), but no region: its many short tracks on a wide signal would close the
                 // stations around it.
                 Verdict v = retire(TrackEnd::Quiet, kHoldS);
                 v.region = false;
+                v.may_open = false;
                 return v;
             }
         }

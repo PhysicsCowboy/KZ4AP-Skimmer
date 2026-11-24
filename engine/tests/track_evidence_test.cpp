@@ -144,6 +144,7 @@ TEST(TrackJudge, TheEarlyTestRetiresOnlyWhatNothingKeyedExplains) {
                 EXPECT_GT(v.hold_s, 0.0);
                 // The early test's retirement holds its place but counts toward no region; the quiet test's does, as before.
                 EXPECT_EQ(v.region, early_s == 0.0 || s != static_cast<int>(early_s)) << s;
+                EXPECT_EQ(v.may_open, v.region) << s;
                 return s;
             }
         }
