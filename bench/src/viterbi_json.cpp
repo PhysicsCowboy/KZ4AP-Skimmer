@@ -635,11 +635,6 @@ void apply_detector_setting(EngineConfig& config, const std::string& setting) {
         {"attribute_own_max", &config.attribute_own_max},
         {"attribute_min_s", &config.attribute_min_s},
         {"attribute_history_s", &config.attribute_history_s},
-        {"birth_screen_s", &config.birth_screen_s},
-        {"birth_screen_half_width_hz", &config.birth_screen_half_width_hz},
-        {"birth_screen_dark_db", &config.birth_screen_dark_db},
-        {"birth_screen_lit_s", &config.birth_screen_lit_s},
-        {"birth_screen_drop_db", &config.birth_screen_drop_db},
     };
     for (const auto& [field, target] : doubles) {
         if (name == field) {
@@ -659,7 +654,6 @@ void apply_detector_setting(EngineConfig& config, const std::string& setting) {
     else if (name == "one_track_per_peak") d.one_track_per_peak = value != 0.0;
     else if (name == "first_retirement_open") config.first_retirement_open = static_cast<int>(value);
     else if (name == "judge_streams") config.judge_streams = static_cast<int>(value);
-    else if (name == "birth_screen_changes") config.birth_screen_changes = static_cast<int>(value);
     else if (name == "copy_older_only") config.copy_older_only = value != 0.0;
     else if (name == "copy_source_proven") config.copy_source_proven = value != 0.0;
     else if (name == "attribute_source_proven") config.attribute_source_proven = value != 0.0;

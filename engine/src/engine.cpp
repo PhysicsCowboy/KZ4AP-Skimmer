@@ -223,17 +223,6 @@ Engine::Engine(const EngineConfig& config, EventBus& bus)
     } else if (!config_.viterbi_genie.empty()) {
         throw std::invalid_argument("viterbi_genie needs the new decoder (FrontEnd::Viterbi)");
     }
-    if (!(config_.birth_screen_s >= 0.0) || !std::isfinite(config_.birth_screen_s))
-        throw std::invalid_argument("birth_screen_s must be finite and not negative (s)");
-    if (config_.birth_screen_s > 0.0 && !oracle_ && config_.decoder.front_end == FrontEnd::Segmental) {
-        // The birth screen reads the band's frames and the hiss's N0 at the candidate (birth_screen.hpp).
-        birth_screen_.emplace(config_.sample_rate, config_.fft_size, hop_, config_.birth_screen_s, config_.birth_screen_half_width_hz,
-                              config_.birth_screen_dark_db, config_.birth_screen_changes, config_.birth_screen_lit_s,
-                              config_.birth_screen_drop_db);
-        detector_.set_birth_screen([this](double freq_hz) {
-            return birth_screen_->keyed(freq_hz, hiss_->noise_density_fs2_per_hz(channelizer_.hz_to_bin(freq_hz)));
-        });
-    }
     const bool following =
         config_.decoder.front_end == FrontEnd::Viterbi || config_.decoder.front_end == FrontEnd::Segmental;
     for (std::size_t i = 0; i < config_.oracle_frequencies_hz.size(); ++i) {
@@ -379,7 +368,6 @@ void Engine::process_hop(std::span<const Sample> hop) {
         if (!oracle_ && !detector_spectrum_) update = detector_.process(frame);
         lap(stages_.detector_s);
         if (hiss_) hiss_->push(frame);  // the new decoder's hiss, before the frame moves on
-        if (birth_screen_) birth_screen_->push(frame.power_fs2);
         if (segmental_shared_) band_power_fs2_ = frame.power_fs2;
         lap(stages_.hiss_s);
         if (blanker_ && frames.size() == 1)  // one frame a hop: the analyzer's last bins are this frame's

@@ -171,13 +171,8 @@ DetectorUpdate SignalDetector::process(const SpectrumFrame& frame) {
 
     // Promote candidates that have persisted long enough, strongest first.
     std::vector<Candidate> ready;
-    screened_ = 0;
     std::erase_if(candidates_, [&](const Candidate& c) {
         if (now - c.first_seen_s < config_.birth_s) return false;
-        if (birth_screen_ && !birth_screen_(refined_freq(c.bin))) {
-            ++screened_;  // a steady signal: still a candidate
-            return false;
-        }
         ready.push_back(c);
         return true;
     });

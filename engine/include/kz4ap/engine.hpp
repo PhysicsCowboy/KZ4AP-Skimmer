@@ -1,7 +1,6 @@
 ﻿#pragma once
 
 #include "kz4ap/bank/bank_config.hpp"
-#include "kz4ap/birth_screen.hpp"
 #include "kz4ap/channel_follower.hpp"
 #include "kz4ap/channelizer.hpp"
 #include "kz4ap/classical_decoder.hpp"
@@ -157,18 +156,6 @@ struct EngineConfig {
     // block. A track past that waits its turn without decoding and then reads the last replay_s all the same, so what it
     // loses is only the wait out of the start of its replay. See docs/signal-processing.md, section 10. Heuristic.
     double replay_tracks_per_s = 100.0;
-    // The birth screen (FrontEnd::Segmental on the detector's path; birth_screen.hpp; docs/signal-processing.md, section 6): over the
-    // last birth_screen_s, each band frame is lit when the power of the bins within birth_screen_half_width_hz of a candidate stands
-    // birth_screen_dark_db or more above the noise those bins hold (the hiss's N0) and within birth_screen_drop_db of the window's
-    // highest frame (0: no such condition), else dark; a candidate that changes between them
-    // at most birth_screen_changes times and is lit for birth_screen_lit_s at a stretch is steady (a carrier, an FT8 transmission) and
-    // stays a candidate. 0 (the default): no screen, every candidate born after DetectorConfig::birth_s.
-    double birth_screen_s = 0.0;               // s
-    double birth_screen_half_width_hz = 23.0;  // Hz: 1 bin either side at the engine's 23.4 Hz bins
-    double birth_screen_dark_db = 6.0;         // dB re the noise in those bins
-    int birth_screen_changes = 2;
-    double birth_screen_lit_s = 0.5;           // s
-    double birth_screen_drop_db = 10.0;        // dB re the window's highest frame
 
     // Copies (FrontEnd::Segmental on the detector's path, with judge_tracks; apply_path_defaults turns it on): a track W whose keying is a
     // stronger neighbor's is retired (TrackEnd::Copy, no hold; keying_coherence.hpp; docs/signal-processing.md, section 6). Once a second,
@@ -394,7 +381,6 @@ private:
     // FrontEnd::Viterbi only: the hiss estimator, fed every spectrum frame, whose N0 at each channel's center bin the
     // channel's decoder gets before every block; and the parts its decoders share.
     std::unique_ptr<viterbi::HissEstimator> hiss_;
-    std::optional<BirthScreen> birth_screen_;  // EngineConfig::birth_screen_s, FrontEnd::Segmental on the detector's path only
     std::vector<float> band_power_fs2_;  // FrontEnd::Segmental only: the latest spectrum frame's power, FS^2 per bin (Decoder::set_band_spectrum)
     std::shared_ptr<const ViterbiShared> viterbi_shared_;
     std::shared_ptr<const SegmentalShared> segmental_shared_;  // FrontEnd::Segmental only
