@@ -203,3 +203,44 @@ TEST(Report, ReadsTheAppsDecodedFileWithItsTimes) {
     EXPECT_EQ(d.tracks[1].id, 5u);
     EXPECT_EQ(d.tracks[1].text, "TU");
 }
+
+TEST(Report, ReadsAFormat3DecodedFileAndAFormat4OneTheSameWay) {
+    // A format_version 3 file as main 6065542 wrote it (a row trimmed of 256 symbols, its text the end only), and a format 4 one whose
+    // row comes whole, part of it from the row's store: the bench reads "text" from both, and the other keys not at all.
+    const std::string v3 =
+        R"({"format_version":3,"front_end":"segmental","lost_samples":0,"radio_resets":null,"recording":"x.wav","stream_s":9.0,)"
+        R"("stream_start_utc":null,"tracks":[{"born_s":0.4,"died_s":3.0,"end_s":3.0,"freq_hz":1001.0,"id":3,"last_freq_hz":1001.0,)"
+        R"("live":false,"start_s":0.4,"symbols":[["K",1.4,1.6],["1",1.7,1.9]],"text":"K1","track_ids":[3],"trimmed":256}],)"
+        R"("written_utc":"2026-11-23T21:00:00.000Z"})";
+    const DecodedTexts old = parse_decoded_texts(v3);
+    ASSERT_EQ(old.tracks.size(), 1u);
+    EXPECT_EQ(old.tracks[0].id, 3u);
+    EXPECT_EQ(old.tracks[0].text, "K1");
+    EXPECT_DOUBLE_EQ(old.tracks[0].last_freq_hz, 1001.0);
+
+    kz4ap::app::TrackRow a;
+    a.id = 3;
+    a.track_ids = {3};
+    a.freq_hz = 1001.0;
+    a.start_s = 0.4;
+    a.ended_at_s = 3.0;
+    a.stored.push("C", false, 0.5, 0.7);
+    a.stored.push("Q", false, 0.8, 1.0);
+    a.stored.push(" ", false, 1.1, 1.3);
+    a.trimmed = 3;
+    a.symbols = {"K", "1"};
+    a.left_out = {0, 0};
+    a.heard_from = {0, 0};
+    a.starts = {1.4, 1.7};
+    a.ends = {1.6, 1.9};
+    const std::string v4 = kz4ap::app::decoded_json(kz4ap::app::DecodedFileInfo{"segmental", "x.wav", std::nullopt, 9.0}, {}, {a});
+    const DecodedTexts now = parse_decoded_texts(v4);
+    ASSERT_EQ(now.tracks.size(), 1u);
+    EXPECT_EQ(now.tracks[0].id, 3u);
+    EXPECT_EQ(now.tracks[0].text, "CQ K1");
+    EXPECT_DOUBLE_EQ(now.tracks[0].freq_hz, old.tracks[0].freq_hz);
+    EXPECT_DOUBLE_EQ(now.tracks[0].last_freq_hz, old.tracks[0].last_freq_hz);
+    EXPECT_EQ(now.front_end, old.front_end);
+    EXPECT_EQ(now.recording, old.recording);
+    EXPECT_EQ(now.detector, old.detector);
+}

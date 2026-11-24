@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace kz4ap;
@@ -47,7 +49,7 @@ void expect_consistent(const nlohmann::json& j) {
         ASSERT_TRUE(j.contains(key)) << key;
     for (const auto& t : j.at("tracks")) {
         for (const char* key : {"id", "freq_hz", "last_freq_hz", "text", "track_ids", "born_s", "died_s", "start_s", "end_s", "live",
-                                "trimmed", "symbols"})
+                                "trimmed", "stored", "symbols"})
             ASSERT_TRUE(t.contains(key)) << key;
         const double start = t.at("start_s"), end = t.at("end_s");
         EXPECT_LE(start, end);
@@ -98,12 +100,13 @@ TEST(DecodedFile, CarriesTheStreamsStartAndEachTracksSpanAndCharacterTimes) {
     info.radio_resets = 1;
     const nlohmann::json j = nlohmann::json::parse(decoded_json(info, table.rows(), table.retired()));
     expect_consistent(j);
-    EXPECT_EQ(j.at("format_version"), 3);
+    EXPECT_EQ(j.at("format_version"), 4);
     EXPECT_EQ(j.at("stream_start_utc"), "2026-11-17T12:30:05.046Z");
     EXPECT_EQ(j.at("written_utc"), "2026-11-17T12:30:11.321Z");  // 6.275 s after the start: 25 ms behind stream_s
     EXPECT_EQ(j.at("lost_samples"), 4096);
     EXPECT_EQ(j.at("radio_resets"), 1);
     EXPECT_EQ(j.at("tracks")[0].at("trimmed"), 0);
+    EXPECT_EQ(j.at("tracks")[0].at("stored"), 0);
     EXPECT_DOUBLE_EQ(j.at("stream_s").get<double>(), 6.25);
     ASSERT_EQ(j.at("tracks").size(), 2u);
     // Rows in order of frequency: track 2 first, ended at 5 s; track 1 still live, its end the stream's time.
@@ -156,10 +159,86 @@ TEST(DecodedFile, TheTablesOwnWordSpacesHaveNoTimes) {
     expect_consistent(j);
     const auto& t = j.at("tracks")[0];
     EXPECT_EQ(t.at("text"), "AB C D");
-    EXPECT_EQ(t.at("trimmed"), 256);
+    EXPECT_EQ(t.at("trimmed"), 256);  // none stored: lost
+    EXPECT_EQ(t.at("stored"), 0);
     const auto& s = t.at("symbols");
     ASSERT_EQ(s.size(), 6u);
     EXPECT_EQ(s[2], nlohmann::json::array({" ", nullptr, nullptr}));  // in place of "XY"
     EXPECT_EQ(s[3], nlohmann::json::array({"C", 3.0, 3.2}));
     EXPECT_EQ(s[4], nlohmann::json::array({" ", nullptr, nullptr}));  // between tracks 6 and 7
+}
+
+TEST(DecodedFile, ARowLongerThanTheListKeepsRoundTripsWholeWithItsTimes) {
+    // A station sending 3 times TrackTable::kMaxRowSymbols symbols, with corrections, then gone: with whole rows kept the file holds
+    // every symbol at its time; without, only the list row's end, and says how many it lost.
+    const std::vector<std::string> words = {"W", "1", "A", "W", " ", "Q", "S", "T", " ", "<AR>", " ", "B", "K", " "};
+    TrackTable keep, drop;
+    keep.set_keep_whole(true);
+    for (TrackTable* t : {&keep, &drop}) {
+        t->set_keep_retired(true);
+        t->apply(born(4, 17500.0, 3.0));
+    }
+    std::vector<std::string> sent;
+    std::vector<std::pair<double, double>> times;
+    double t_s = 3.1;
+    std::size_t k = 0;
+    while (sent.size() < 3 * TrackTable::kMaxRowSymbols) {
+        std::vector<std::string> texts;
+        for (int i = 0; i < 9; ++i) texts.push_back(words[k++ % words.size()]);
+        DecodedTextEvent e = timed(4, 17500.0, texts, t_s);
+        t_s += 9 * 4 * 0.06;
+        for (const DecodedSymbol& c : e.chars) {
+            sent.push_back(c.text);
+            times.emplace_back(c.start_s, c.end_s);
+        }
+        if (k % 90 == 0) {
+            // The last two symbols read again as one.
+            e.corrections.push_back(TextCorrection{});
+            e.corrections.back().from_index = sent.size() - 2;
+            e.corrections.back().chars.push_back(DecodedSymbol{"<SK>", 1.0f, times[sent.size() - 2].first, times.back().second});
+            sent.resize(sent.size() - 2);
+            times.resize(times.size() - 2);
+            sent.push_back("<SK>");
+            times.emplace_back(e.corrections.back().chars.back().start_s, e.corrections.back().chars.back().end_s);
+        }
+        for (TrackTable* t : {&keep, &drop}) t->apply(e);
+    }
+    for (TrackTable* t : {&keep, &drop}) {
+        t->advance(t_s + 1.0);
+        t->apply(died(4));
+        t->advance(t_s + 100.0);
+        ASSERT_TRUE(t->rows().empty());
+        ASSERT_EQ(t->retired().size(), 1u);
+    }
+    std::string all;
+    for (const std::string& s : sent) all += s;
+
+    const DecodedFileInfo info{"segmental", "w1aw.wav", std::nullopt, t_s + 100.0};
+    const nlohmann::json whole = nlohmann::json::parse(decoded_json(info, keep.rows(), keep.retired()));
+    expect_consistent(whole);
+    const auto& w = whole.at("tracks")[0];
+    EXPECT_EQ(w.at("text"), all);
+    EXPECT_EQ(w.at("trimmed"), 0);
+    EXPECT_EQ(w.at("stored"), keep.retired()[0].stored.size());
+    EXPECT_GT(w.at("stored").get<std::size_t>(), 2 * TrackTable::kMaxRowSymbols - 256);
+    ASSERT_EQ(w.at("symbols").size(), sent.size());
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+        const auto& c = w.at("symbols")[i];
+        ASSERT_EQ(c[0], sent[i]) << i;
+        ASSERT_EQ(c[1].get<double>(), std::round(times[i].first * 1000.0) / 1000.0) << i;
+        ASSERT_EQ(c[2].get<double>(), std::round(times[i].second * 1000.0) / 1000.0) << i;
+    }
+    EXPECT_DOUBLE_EQ(w.at("start_s").get<double>(), 3.0);  // its birth, before its first character
+
+    const nlohmann::json tail = nlohmann::json::parse(decoded_json(info, drop.rows(), drop.retired()));
+    expect_consistent(tail);
+    const auto& d = tail.at("tracks")[0];
+    EXPECT_EQ(d.at("stored"), 0);
+    const std::string end = d.at("text");
+    EXPECT_EQ(d.at("trimmed").get<std::size_t>() + d.at("symbols").size(), sent.size());
+    EXPECT_EQ(all.substr(all.size() - end.size()), end);
+    // The same text and times where both hold them, and every other key the same.
+    for (const char* key : {"id", "freq_hz", "last_freq_hz", "track_ids", "born_s", "died_s", "end_s", "live"}) EXPECT_EQ(w.at(key), d.at(key)) << key;
+    const std::size_t lost = d.at("trimmed");
+    for (std::size_t i = 0; i < d.at("symbols").size(); ++i) ASSERT_EQ(d.at("symbols")[i], w.at("symbols")[lost + i]) << i;
 }

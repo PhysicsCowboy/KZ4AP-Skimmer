@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 #include <utility>
 
 namespace kz4ap::app {
@@ -19,55 +20,117 @@ bool lower(const TrackRow& a, const TrackRow& b) {
 
 namespace {
 
-// The symbols [first, end) a row shows, in order, into `add`: a stretch left out (heard from a listed neighbor) becomes one word space
-// between the row's own words, none at the start; a row with nothing left out shows every symbol as it is. `add` takes each with its
-// index in the row's symbols, or kAdded for a word space put in place of a stretch.
+// The rule of what a row shows, fed its symbols in order: a stretch left out (heard from a listed neighbor) becomes one word space
+// between the row's own words, none at the start; a row with nothing left out shows every symbol as it is. `add` takes each shown
+// symbol with the index it was fed with, or kAdded for a word space put in place of a stretch.
 template <typename Add>
-void shown(const TrackRow& row, std::size_t first, Add add) {
-    bool gap = false, any = false, after_space = false;
-    for (std::size_t i = first; i < row.symbols.size(); ++i) {
-        if (i < row.left_out.size() && row.left_out[i]) {
-            gap = true;
-            continue;
+class Shown {
+public:
+    explicit Shown(Add& add) : add_(add) {}
+    void feed(std::string_view s, bool left_out, std::size_t i) {
+        if (left_out) {
+            gap_ = true;
+            return;
         }
-        const std::string& s = row.symbols[i];
-        if (gap) {
-            gap = false;
-            const bool space_here = any && !after_space;
+        if (gap_) {
+            gap_ = false;
+            const bool space_here = any_ && !after_space_;
             if (s == " ") {
                 // The stretch and this word space: one space.
                 if (space_here) {
-                    add(s, i);
-                    after_space = true;
+                    add_(s, i);
+                    after_space_ = true;
                 }
-                continue;
+                return;
             }
-            if (space_here) add(std::string(" "), TrackRow::kAdded);
+            if (space_here) add_(std::string_view(" "), TrackRow::kAdded);
         }
-        add(s, i);
-        any = true;
-        after_space = s == " ";
+        add_(s, i);
+        any_ = true;
+        after_space_ = s == " ";
     }
+
+private:
+    Add& add_;
+    bool gap_ = false, any_ = false, after_space_ = false;
+};
+
+// The symbols [first, end) of a row's vectors that it shows, in order, into `add`, each with its index in the vectors.
+template <typename Add>
+void shown(const TrackRow& row, std::size_t first, Add add) {
+    Shown<Add> rule(add);
+    for (std::size_t i = first; i < row.symbols.size(); ++i) rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
 }
 
 }  // namespace
 
+void SymbolStore::push(std::string_view text, bool left_out, double start_s, double end_s) {
+    const auto ms = [](double s) { return static_cast<std::int32_t>(std::clamp(std::round(s * 1000.0), -2147483647.0, 2147483647.0)); };
+    const std::size_t n = std::min<std::size_t>(text.size(), 255);  // a decoder's symbol is a few bytes ("<SK>")
+    text_.append(text.substr(0, n));
+    length_.push_back(static_cast<std::uint8_t>(n));
+    flags_.push_back(static_cast<std::uint8_t>((left_out ? kLeftOut : 0) | (text == " " && start_s == 0.0 && end_s == 0.0 ? kUntimed : 0)));
+    start_ms_.push_back(ms(start_s));
+    end_ms_.push_back(ms(end_s));
+}
+
+void SymbolStore::truncate(std::size_t n) {
+    if (n >= length_.size()) return;
+    std::size_t at = 0;
+    for (std::size_t j = 0; j < n; ++j) at += length_[j];
+    text_.resize(at);
+    length_.resize(n);
+    flags_.resize(n);
+    start_ms_.resize(n);
+    end_ms_.resize(n);
+}
+
+std::size_t SymbolStore::bytes() const {
+    return text_.capacity() + length_.capacity() + flags_.capacity() + sizeof(std::int32_t) * (start_ms_.capacity() + end_ms_.capacity());
+}
+
 std::string TrackRow::text_tail(std::size_t max_symbols) const {
     const std::size_t first = symbols.size() - std::min(max_symbols, symbols.size());
     std::string out;
-    shown(*this, first, [&](const std::string& s, std::size_t) { out += s; });
+    shown(*this, first, [&](std::string_view s, std::size_t) { out += s; });
     return out;
 }
 
 std::vector<std::string> TrackRow::shown_symbols() const {
     std::vector<std::string> out;
-    shown(*this, 0, [&](const std::string& s, std::size_t) { out.push_back(s); });
+    shown(*this, 0, [&](std::string_view s, std::size_t) { out.emplace_back(s); });
     return out;
 }
 
 std::vector<std::pair<std::string, std::size_t>> TrackRow::shown_indexed() const {
     std::vector<std::pair<std::string, std::size_t>> out;
-    shown(*this, 0, [&](const std::string& s, std::size_t i) { out.emplace_back(s, i); });
+    shown(*this, 0, [&](std::string_view s, std::size_t i) { out.emplace_back(std::string(s), i); });
+    return out;
+}
+
+std::vector<TrackRow::Timed> TrackRow::whole_shown() const {
+    // One rule over the store's symbols, indexed 0 to n − 1, and then the vectors', indexed n + their own index.
+    const std::size_t n = stored.size();
+    std::vector<Timed> out;
+    const auto add = [&](std::string_view s, std::size_t w) {
+        Timed t{std::string(s), std::nullopt, std::nullopt};
+        if (w < n) {
+            if ((stored.flags(w) & SymbolStore::kUntimed) == 0) {
+                t.start_s = stored.start_s(w);
+                t.end_s = stored.end_s(w);
+            }
+        } else if (w != kAdded) {
+            const std::size_t i = w - n;
+            if (i < starts.size() && i < ends.size() && !(s == " " && starts[i] == 0.0 && ends[i] == 0.0)) {
+                t.start_s = starts[i];
+                t.end_s = ends[i];
+            }
+        }
+        out.push_back(std::move(t));
+    };
+    Shown<decltype(add)> rule(add);
+    stored.for_each([&](std::string_view s, std::size_t j) { rule.feed(s, (stored.flags(j) & SymbolStore::kLeftOut) != 0, j); });
+    for (std::size_t i = 0; i < symbols.size(); ++i) rule.feed(symbols[i], i < left_out.size() && left_out[i], n + i);
     return out;
 }
 
@@ -119,7 +182,10 @@ void TrackTable::apply(const TrackEvent& event) {
         for (std::size_t i = 0; i < h->symbols.size() && !own_text; ++i)
             own_text = h->symbols[i] != " " && (i >= h->heard_from.size() || h->heard_from[i] == 0);
         if (h->symbols.empty() || event.end == TrackEnd::Merged || (event.end == TrackEnd::Copy && !own_text)) {
-            if (keep_retired_) retired_hidden_.push_back(std::move(*h));
+            if (keep_retired_) {
+                retired_hidden_.push_back(std::move(*h));
+                retired_hidden_.back().stored = SymbolStore{};  // no file holds it
+            }
             hidden_.erase(h);
         } else {
             h->ended_at_s = now_s_;
@@ -159,8 +225,15 @@ void TrackTable::apply(const DecodedTextEvent& event) {
     };
     for (const DecodedSymbol& c : event.chars) push(c);
     for (const TextCorrection& k : event.corrections) {
-        // A correction reaching into what has been trimmed keeps what is left.
+        // A correction reaching into what has been trimmed keeps what comes before it: the store's symbols before the corrected one,
+        // and the vectors then start at it (the decoder's corrected text begins there), so that the next correction lands where the
+        // decoder means it.
         const std::size_t from = row->base + k.from_index;
+        if (from < row->trimmed) {
+            const std::size_t dropped = row->dropped();
+            row->stored.truncate(from > dropped ? from - dropped : 0);
+            row->trimmed = from;
+        }
         row->symbols.resize(std::min(from > row->trimmed ? from - row->trimmed : 0, row->symbols.size()));
         first_changed = std::min(first_changed, row->symbols.size());
         row->heard_from.resize(row->symbols.size());
@@ -172,6 +245,11 @@ void TrackTable::apply(const DecodedTextEvent& event) {
     // A step at a time, so that a row at its limit does not move all its symbols for each new one.
     if (row->symbols.size() >= kMaxRowSymbols + kTrimStep) {
         const auto step = static_cast<std::ptrdiff_t>(kTrimStep);
+        // Kept, or dropped with the store, which must end where the vectors start.
+        if (keep_whole_)
+            for (std::size_t i = 0; i < kTrimStep; ++i) row->stored.push(row->symbols[i], row->left_out[i] != 0, row->starts[i], row->ends[i]);
+        else
+            row->stored = SymbolStore{};
         row->symbols.erase(row->symbols.begin(), row->symbols.begin() + step);
         row->heard_from.erase(row->heard_from.begin(), row->heard_from.begin() + step);
         row->left_out.erase(row->left_out.begin(), row->left_out.begin() + step);
@@ -286,7 +364,10 @@ void TrackTable::advance(double now_s) {
     const auto expired = [&](const TrackRow& r) { return r.ended_at_s && now_s_ - *r.ended_at_s > kRetainEndedS; };
     if (keep_retired_) {
         for (TrackRow& r : hidden_) {
-            if (expired(r)) retired_hidden_.push_back(r);
+            if (expired(r)) {
+                retired_hidden_.push_back(r);
+                retired_hidden_.back().stored = SymbolStore{};  // no file holds it
+            }
         }
     }
     std::erase_if(hidden_, expired);
