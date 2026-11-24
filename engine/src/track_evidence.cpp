@@ -176,7 +176,13 @@ TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span
                 if (!std::all_of(std::begin(values), std::end(values), [](double v) { return std::isfinite(v); })) continue;
                 quiet = values[0] - values[2] < bar && values[1] - values[3] < bar;
             }
-            if (quiet) return retire(TrackEnd::Quiet, kHoldS);
+            if (quiet) {
+                // Its place held as any quiet retirement's, but no region: its many short tracks on a wide signal would close the
+                // stations around it.
+                Verdict v = retire(TrackEnd::Quiet, kHoldS);
+                v.region = false;
+                return v;
+            }
         }
         if (age_s >= quiet_new_s_ && evidence.morse_nats - ago(quiet_new_s_).morse_nats < kQuietNewNatsPerS * quiet_new_s_)
             return retire(TrackEnd::Quiet, kHoldS);

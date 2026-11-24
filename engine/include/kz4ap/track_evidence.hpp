@@ -91,6 +91,7 @@ public:
         bool retire = false;
         TrackEnd end = TrackEnd::Quiet;
         double hold_s = 0.0;  // how long the place stays closed to a new track, s, before repeats (SignalDetector::retire)
+        bool region = true;   // whether the retirement counts toward a region's hold (SignalDetector::retire); false for the early test
     };
 
     // s: the signal's window, and how long a track that has shown nothing may stay. All heuristics chosen by measurement.

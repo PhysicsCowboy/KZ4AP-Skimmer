@@ -122,7 +122,9 @@ public:
     //
     // first_open: the first such retirement at a place within kLongestHoldS leaves the place open and counts toward no region;
     // the next one there closes it for hold_s, as a first hold.
-    void retire(std::uint32_t id, double now_s, double hold_s, bool first_open = false);
+    // region false: this retirement holds its place as above but counts toward no region (the track judge's early test, cpu-junk-1,
+    // whose many short tracks on wide signals would otherwise close regions where stations are).
+    void retire(std::uint32_t id, double now_s, double hold_s, bool first_open = false, bool region = true);
     static constexpr double kLongestHoldS = 120.0;  // s: an FT8 frequency stays busy; a station there waits at most this.
     static constexpr double kRegionRadiusHz = 750.0;
     static constexpr int kRegionRetirements = 4;

@@ -338,6 +338,35 @@ TEST(SignalDetectorHolds, OneWideSignalClosesItsRegionFromTheFirstHoldNotTheLong
     EXPECT_LT(opened, SignalDetector::kRegionHoldS + 1.0);
 }
 
+TEST(SignalDetectorHolds, RetirementsThatCountTowardNoRegionHoldOnlyTheirPlaces) {
+    // cpu-junk-1: the track judge's early test retires with region false. The wide signal above, each track's place held, no region:
+    // a new peak among them opens after a place's hold at most, and a retired place itself stays closed for its hold.
+    DetectorConfig c = config();
+    c.peak_radius_hz = 100.0;
+    c.min_separation_bins = 1;
+    SignalDetector d(c);
+    std::vector<std::pair<int, float>> peaks;
+    for (const int bin : {100, 102, 104, 106, 108, 110}) peaks.push_back({bin, -70.0f});
+    int i = 0;
+    for (; i < 200; ++i) d.process(frame(frame_time(i), peaks));
+    const std::vector<Track> tracks = d.tracks();
+    ASSERT_EQ(tracks.size(), peaks.size());
+    const double at = frame_time(i);
+    for (const Track& t : tracks) d.retire(t.id, at, 1.0, false, false);
+    // Born after at most a place's hold (1 s) and its persistence, not the region's 30 s.
+    const double opened = seconds_until_born(d, i, 105, 40.0);
+    EXPECT_GE(opened, 0.0);
+    EXPECT_LT(opened, 2.0);
+    SignalDetector e(c);
+    int k = 0;
+    for (; k < 200; ++k) e.process(frame(frame_time(k), {{100, -70.0f}}));
+    ASSERT_EQ(e.tracks().size(), 1u);
+    e.retire(e.tracks().at(0).id, frame_time(k), 5.0, false, false);
+    const double reopened = seconds_until_born(e, k, 100, 20.0);
+    EXPECT_GE(reopened, 5.0 - 1e-6);
+    EXPECT_LT(reopened, 5.6);
+}
+
 namespace {
 
 // The distance rule, a peak the highest within +/-1 bin, and the prominence test over +/-5 bins (100 Hz bins).
