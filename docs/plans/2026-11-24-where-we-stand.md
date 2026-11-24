@@ -35,8 +35,7 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 **Where we drifted.**
 1. Callsign matching took checkpoints 3 and 4 before receiver-audio input, which the order put first.
 2. Recent branches were chosen from the previous branch's leftovers, not against the gap to CW Skimmer.
-3. I took missed stations within 20 Hz of another as a target. At 25 WPM a keying spreads over about ±21 Hz (derived) and
-   CW Skimmer's decoders are about 50 Hz wide (RBN, secondhand), so that class is not a target (inferred).
+3. I took stations within 20 Hz of another as a target (decision log, 2026-11-24).
 
 **Decided.**
 - **The plain decoder on receiver audio waits for the owner**, about a week (owner, 2026-11-24). It needs his hands: the
@@ -46,7 +45,7 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 - **CPU is parked at the goal.** The backlog lists masking the FT8 frequencies, untried. It would hide any CW sent there,
   so it would be an option for the owner.
 
-**Decoder milestone D** (the owner agreed D1 and D3 on 2026-11-24; D2's thresholds come after checkpoint 5). It
+**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24; D2's thresholds come after checkpoint 5). It
 supplements the design's order of work, which stands: D is the end point that milestone's first step, decoder robustness,
 lacked. When D is met, decoder work goes
 on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
@@ -58,18 +57,18 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     we read what CW Skimmer reads, never more (owner, 2026-11-24).
   - In total, confirmed calls at least CW Skimmer's. On each recording, at least 90% of its count.
   - In total, likely-false calls at most CW Skimmer's count. Likely false means a US-form call the FCC database says was
-    never issued, or a call one edit from a call the RBN spotted that day.
+    never issued, or a call one edit from a call the RBN spotted that day, as `rbn_judge.py` defines its misreadings.
 - **D1b, skimmer: truth not from CW Skimmer.** The generated call sets, with known truth, replayed by both programs, if CW
-  Skimmer accepts the files.
+  Skimmer accepts the files. If it does not, D1 rests on D1a alone, and that goes to the owner.
   - True calls at least CW Skimmer's.
   - False calls at most its count.
-  - Stations within 30 Hz of another are scored apart, since neither program can separate them.
+  - Stations within 30 Hz of another are scored apart (heuristic: about the ±21 Hz a 25 WPM keying spreads over, plus margin).
 - **D2, plain text: W1AW, 5 to 35 WPM.** The measure is CER with spaces, on the oracle path, over each passage's span,
   against W1AW's text.
   - The texts: the bulletins at 18 WPM, posted on arrl.org. The practice sessions use QST texts; the owner, an ARRL
-    member, will get them after the recordings (owner, 2026-11-24).
+    member, will choose and get them with us after the recordings (owner, 2026-11-24).
   - The thresholds are set with the owner after checkpoint 5 has measured the errors. They come from the measured
-    values and what the remaining errors are. The 1% and 3% first proposed were judgment, not derived.
+    values and the remaining errors' causes (the first proposal's 1% and 3% were judgment).
 - **D3, plain text: the owner's ear.** All ear clips in `build/ear-1/copy.txt`, oracle path, `score_ear3` with its
   `<HH>` rule.
   - Pooled CER at most 2%.
