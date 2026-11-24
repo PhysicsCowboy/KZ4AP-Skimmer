@@ -52,6 +52,7 @@ add_library(kz4ap_engine_core OBJECT
   src/channelizer.cpp
   src/channel_follower.cpp
   src/signal_detector.cpp
+  src/birth_screen.cpp
   src/classical_decoder.cpp
   src/engine.cpp
   src/cpu_time.cpp

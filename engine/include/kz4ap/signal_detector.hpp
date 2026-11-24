@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace kz4ap {
@@ -129,6 +130,13 @@ public:
     static constexpr double kRegionMemoryS = 60.0;
     static constexpr double kRegionHoldS = 30.0;
 
+    // A test a candidate must pass to be born, by its frequency (Hz from the span's center; EngineConfig::birth_screen_s): one that
+    // fails stays a candidate, followed as before, and is tested again on the next frame. None (the default): every candidate that
+    // has persisted birth_s is born.
+    void set_birth_screen(std::function<bool(double freq_hz)> keyed) { birth_screen_ = std::move(keyed); }
+    // Candidates the screen held on the latest frame.
+    std::size_t screened() const { return screened_; }
+
 private:
     struct Active {
         Track track;
@@ -184,6 +192,8 @@ private:
     std::vector<Active> active_;
     std::vector<Candidate> candidates_;
     std::uint32_t next_id_ = 1;
+    std::function<bool(double)> birth_screen_;
+    std::size_t screened_ = 0;
 };
 
 }  // namespace kz4ap
