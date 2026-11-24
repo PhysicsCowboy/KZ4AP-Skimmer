@@ -144,6 +144,7 @@ add_executable(kz4ap_engine_tests
   tests/channelizer_test.cpp
   tests/channel_follower_test.cpp
   tests/signal_detector_test.cpp
+  tests/birth_screen_test.cpp
   tests/classical_decoder_test.cpp
   tests/engine_test.cpp
   tests/stream_runner_test.cpp

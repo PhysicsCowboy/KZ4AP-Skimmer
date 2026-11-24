@@ -1032,6 +1032,83 @@ TEST(EngineDetector, AStrongFastStationMakesOneTrackNotOneForEachSideband) {
     EXPECT_EQ(births_near(born, 2000.0, 3.0), 1u);
 }
 
+namespace {
+
+// A steady carrier at freq_hz (48 kHz), amplitude a FS, from start_s to end_s, added to x.
+void add_carrier(std::vector<Sample>& x, double freq_hz, double a, double start_s = 0.0, double end_s = 1e9) {
+    for (std::size_t k = 0; k < x.size(); ++k) {
+        const double t = static_cast<double>(k) / 48000.0;
+        if (t < start_s || t >= end_s) continue;
+        const double phase = 2.0 * std::numbers::pi * freq_hz * t;
+        x[k] += Sample(static_cast<float>(a * std::cos(phase)), static_cast<float>(a * std::sin(phase)));
+    }
+}
+
+void birth_screen(EngineConfig& c) { c.birth_screen_s = 1.5; }
+
+}  // namespace
+
+TEST(EngineDetector, TheBirthScreenHoldsASteadyCarrierAndBearsAKeyedStation) {
+    // A carrier at +20 dB S500 (re its power) and a keyed station at +15 dB S500: without the screen both get a track; with it, the
+    // carrier none (its bins never fall to the noise) and the station its track as before.
+    std::vector<Sample> x = test::keyed_signal("CQ CQ DE W1AW W1AW K CQ CQ DE W1AW", 25.0, 48000.0, 12.0, 1000.0, amplitude_48k(15.0), kNoiseSigma, 7);
+    add_carrier(x, -3000.0, amplitude_48k(20.0));
+    const std::vector<Track> main = segmental_births(x);
+    EXPECT_GE(births_near(main, -3000.0, 6.0), 1u);
+    EXPECT_GE(births_near(main, 1000.0, 6.0), 1u);
+    const std::vector<Track> screened = segmental_births(x, birth_screen);
+    EXPECT_EQ(births_near(screened, -3000.0, 40.0), 0u);
+    EXPECT_EQ(births_near(screened, 1000.0, 6.0), births_near(main, 1000.0, 6.0));
+}
+
+TEST(EngineDetector, TheBirthScreenBearsACarrierOnceItKeys) {
+    // A tuning carrier for 6 s, then its station keys: held while steady, born within a second of the first key-up.
+    std::vector<Sample> x = test::keyed_signal("CQ CQ DE W1AW W1AW K", 25.0, 48000.0, 14.0, 2000.0, amplitude_48k(20.0), kNoiseSigma, 8, 6.5);
+    add_carrier(x, 2000.0, amplitude_48k(20.0), 0.0, 6.0);
+    EventBus bus;
+    std::vector<std::pair<double, Track>> born;  // (stream time of the birth, s; the track)
+    double now_s = 0.0;
+    bus.subscribe([&](const Event& e) {
+        if (const auto* f = std::get_if<SpectrumFrame>(&e)) now_s = f->time_s;
+        if (const auto* t = std::get_if<TrackEvent>(&e); t && t->kind == TrackEvent::Kind::Born) born.emplace_back(now_s, t->track);
+    });
+    EngineConfig config;
+    config.sample_rate = 48000;
+    config.decoder.front_end = FrontEnd::Segmental;
+    apply_path_defaults(config);
+    birth_screen(config);
+    config.as_given = true;
+    Engine engine(config, bus);
+    for (std::size_t i = 0; i < x.size(); i += 8192) engine.process(std::span<const Sample>(x).subspan(i, std::min<std::size_t>(8192, x.size() - i)));
+    engine.finish();
+    ASSERT_EQ(born.size(), 1u);
+    EXPECT_NEAR(born.front().second.freq_hz, 2000.0, 6.0);
+    EXPECT_GT(born.front().first, 6.0);
+    EXPECT_LT(born.front().first, 7.0);
+}
+
+TEST(EngineDetector, TheBirthScreenLeavesWeakStationsAlone) {
+    // Weak keyed stations (+6 and +10 dB S500) and a weak steady carrier (-6 dB S500 re its power: its three bins read about 7 dB re
+    // their noise, which the noise takes below 6 dB often): the same births with and without.
+    std::vector<Sample> x = test::keyed_signal("CQ CQ DE W1AW W1AW K CQ CQ DE W1AW", 18.0, 48000.0, 12.0, 1000.0, amplitude_48k(6.0), kNoiseSigma, 9);
+    add_to(x, test::keyed_signal("TEST K1ABC K1ABC TEST", 12.0, 48000.0, 12.0, -6000.0, amplitude_48k(10.0), 0.0, 10, 0.3));
+    add_carrier(x, 7000.0, amplitude_48k(-6.0));
+    const std::vector<Track> main = segmental_births(x), screened = segmental_births(x, birth_screen);
+    for (const double f : {1000.0, -6000.0, 7000.0}) EXPECT_EQ(births_near(screened, f, 10.0), births_near(main, f, 10.0)) << f << " Hz";
+    EXPECT_GE(births_near(main, 1000.0, 10.0), 1u);
+}
+
+TEST(EngineDetector, RefusesABirthScreenThatIsNotATime) {
+    EventBus bus;
+    EngineConfig config;
+    config.decoder.front_end = FrontEnd::Segmental;
+    config.birth_screen_s = -1.0;
+    EXPECT_THROW(Engine(config, bus), std::invalid_argument);
+    config.birth_screen_s = 1.5;
+    config.birth_screen_half_width_hz = -1.0;
+    EXPECT_THROW(Engine(config, bus), std::invalid_argument);
+}
+
 TEST(EngineDetector, TheSegmentalPathLeavesEveryFirstRetirementOpen) {
     // first_retirement_open 2: any retirement, not only a quiet one (SignalDetectorHolds' tests give the holds that follow).
     EngineConfig config;
