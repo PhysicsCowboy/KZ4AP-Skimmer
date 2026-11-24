@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <stdexcept>
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
@@ -102,6 +103,17 @@ const TextEvidence& RunningTextEvidence::update(std::span<const std::string> sym
     return sum_;
 }
 
+TrackJudge::TrackJudge(int streams, double quiet_new_s, double unproven_s) : streams_(streams) {
+    // The quiet test reads the evidence quiet_new_s ago from a history of kHistory entries a second apart: whole seconds.
+    const auto valid = [](double s) {
+        return s == 0.0 || (s >= 1.0 && s <= static_cast<double>(kHistory - 1) && s == std::floor(s));
+    };
+    if (!valid(quiet_new_s) || !valid(unproven_s))
+        throw std::invalid_argument("TrackJudge: quiet_new_s and unproven_s must be 0 or a whole number of s from 1 to 31");
+    if (quiet_new_s > 0.0) quiet_new_s_ = quiet_new_s;
+    if (unproven_s > 0.0) unproven_s_ = unproven_s;
+}
+
 TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span<const std::string> symbols) {
     history_[count_ % kHistory] = evidence;
     ++count_;
@@ -152,9 +164,9 @@ TrackJudge::Verdict TrackJudge::update(const KeyingEvidence& evidence, std::span
     // A tone, FT8, a carrier: timing earns nothing, a whole window long.
     if (age_s >= kWindowS && rate < kNotKeyedRate && held_to_it(rate, earning)) return retire(TrackEnd::NotMorse, kHoldS);
     if (!proven_ && rate < kKeyedRate) {
-        if (age_s >= kQuietNewS && evidence.morse_nats - ago(kQuietNewS).morse_nats < kQuietNewNatsPerS * kQuietNewS)
+        if (age_s >= quiet_new_s_ && evidence.morse_nats - ago(quiet_new_s_).morse_nats < kQuietNewNatsPerS * quiet_new_s_)
             return retire(TrackEnd::Quiet, kHoldS);
-        if (age_s >= kUnprovenS) return retire(TrackEnd::NotMorse, kHoldS);
+        if (age_s >= unproven_s_) return retire(TrackEnd::NotMorse, kHoldS);
     } else if (proven_ && age_s >= kQuietOldS && evidence.morse_nats - ago(kQuietOldS).morse_nats < kQuietOldNatsPerS * kQuietOldS) {
         return retire(TrackEnd::Quiet, 0.0);
     }
