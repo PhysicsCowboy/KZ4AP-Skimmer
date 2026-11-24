@@ -49,7 +49,8 @@ receiver audio. It no longer holds them back. Checkpoint 5 measures each item. A
   - RBN-window-confirmed calls in total at least CW Skimmer 2.1's, with no call list for either.
   - No recording below 90% of its count.
   - Unconfirmed calls in total at most 1.1 times its count.
-- **D2, plain text: W1AW.** Its published texts give an exact reference.
+- **D2, plain text: W1AW.** Its published texts give an exact reference: the bulletins at 18 WPM are posted on arrl.org.
+  The practice texts come from QST and are not posted, so they count only where a text can be had.
   - On the strong W1AW signals of the spare radio's hours: CER at most 1% at 10 to 25 WPM and at most 3% at 30 to 35 WPM.
 - **D3, plain text: the owner's ear.**
   - Pooled CER over all ear clips no worse than at checkpoint 5.
