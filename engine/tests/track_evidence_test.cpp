@@ -97,6 +97,46 @@ TEST(TrackJudge, NoiseThatEarnsNothingGoesAfterTheStatedTime) {
     EXPECT_GT(v.hold_s, 0.0);
 }
 
+TEST(TrackJudge, TheFasterJudgesTimesReplaceTheDefaultsAndZeroKeepsThem) {
+    // cpu-junk-1: the quiet window and the unproven limit as options; 0 is the default's 8 s and 14 s.
+    const auto quiet_after = [](TrackJudge judge) {
+        Feed f{judge, {}};
+        int seconds = 0;
+        TrackJudge::Verdict v;
+        while (!(v = f.step(1.0, -4.0)).retire && seconds < 60) ++seconds;
+        EXPECT_EQ(v.end, TrackEnd::Quiet);
+        return seconds;
+    };
+    const auto unproven_after = [](TrackJudge judge) {
+        Feed f{judge, {}};
+        int seconds = 0;
+        TrackJudge::Verdict v;
+        while (!(v = f.step(100.0, 100.0)).retire && seconds < 60) ++seconds;
+        EXPECT_EQ(v.end, TrackEnd::NotMorse);
+        return seconds;
+    };
+    EXPECT_EQ(quiet_after(TrackJudge(1, 0.0, 0.0)), static_cast<int>(TrackJudge::kQuietNewS));
+    EXPECT_EQ(unproven_after(TrackJudge(1, 0.0, 0.0)), static_cast<int>(TrackJudge::kUnprovenS));
+    EXPECT_EQ(quiet_after(TrackJudge(1, 4.0, 0.0)), 4);
+    EXPECT_EQ(unproven_after(TrackJudge(1, 4.0, 0.0)), static_cast<int>(TrackJudge::kUnprovenS));
+    EXPECT_EQ(unproven_after(TrackJudge(1, 0.0, 10.0)), 10);
+    EXPECT_EQ(quiet_after(TrackJudge(1, 0.0, 10.0)), static_cast<int>(TrackJudge::kQuietNewS));
+    // The quiet test keeps its rate: 5 nats/s over the shorter window.
+    Feed earning{TrackJudge(1, 4.0, 0.0), {}};
+    for (int s = 0; s < 8; ++s) EXPECT_FALSE(earning.step(6.0, 6.0).retire) << s;
+    // A proven track is not held to either.
+    Feed station{TrackJudge(1, 4.0, 6.0), {}};
+    for (int s = 0; s < 25; ++s) EXPECT_FALSE(station.step(100.0, 100.0, "CQ CQ DE KQ2RP").retire) << s;
+}
+
+TEST(TrackJudge, TheFasterJudgeRefusesTimesItCannotKeep) {
+    for (const double s : {-1.0, 0.5, 4.5, 32.0, 1e9}) {
+        EXPECT_THROW(TrackJudge(1, s, 0.0), std::invalid_argument) << s;
+        EXPECT_THROW(TrackJudge(1, 0.0, s), std::invalid_argument) << s;
+    }
+    EXPECT_NO_THROW(TrackJudge(1, 1.0, 31.0));
+}
+
 TEST(TrackJudge, ACarrierGoesAfterAWindow) {
     Feed f;
     int seconds = 0;
@@ -553,6 +593,54 @@ TEST(EngineJudge, RefusesAnUnknownChoiceOfViews) {
     config.judge_streams = 2;
     EventBus bus;
     EXPECT_THROW({ Engine engine(config, bus); }, std::invalid_argument);
+}
+
+TEST(EngineJudge, RefusesFasterJudgeTimesItCannotKeep) {
+    for (const double s : {-1.0, 0.5, 2.5, 32.0}) {
+        for (const bool quiet : {true, false}) {
+            EngineConfig config;
+            config.sample_rate = static_cast<int>(kEngineRate);
+            config.decoder.front_end = FrontEnd::Segmental;
+            (quiet ? config.judge_quiet_new_s : config.judge_unproven_s) = s;
+            EventBus bus;
+            EXPECT_THROW({ Engine engine(config, bus); }, std::invalid_argument) << s << (quiet ? " quiet" : " unproven");
+        }
+    }
+}
+
+TEST(EngineJudge, TheFasterJudgeRetiresACarrierSoonerAndItsDefaultsAreTheOldTimes) {
+    // The carrier of EngineJudge.ACarrierIsRetired: when its first track ends, with the judge's times at 0 (the default), at 8 and
+    // 14 s given (the same), and at 4 and 6 s (cpu-junk-1's faster judge).
+    const double duration_s = 30.0;
+    std::vector<Sample> x(static_cast<std::size_t>(duration_s * kEngineRate));
+    const double w = 2.0 * 3.14159265358979 * 3000.0 / kEngineRate;
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = std::polar(0.01f, static_cast<float>(w * static_cast<double>(i)));
+    test::add_portable_noise(x, std::sqrt(1e-9 * kEngineRate / 2.0), 1);
+    const auto first_retired_s = [&](double quiet_new_s, double unproven_s) {
+        EventBus bus;
+        double now_s = 0.0, retired_s = -1.0;
+        bus.subscribe([&](const Event& e) {
+            if (const auto* f = std::get_if<SpectrumFrame>(&e)) now_s = f->time_s;
+            if (const auto* t = std::get_if<TrackEvent>(&e); t && t->kind == TrackEvent::Kind::Died && retired_s < 0.0 &&
+                                                              (t->end == TrackEnd::NotMorse || t->end == TrackEnd::Quiet))
+                retired_s = now_s;
+        });
+        EngineConfig config;
+        config.sample_rate = static_cast<int>(kEngineRate);
+        config.decoder.front_end = FrontEnd::Segmental;
+        config.judge_quiet_new_s = quiet_new_s;
+        config.judge_unproven_s = unproven_s;
+        Engine engine(config, bus);
+        engine.process(x);
+        engine.finish();
+        return retired_s;
+    };
+    const double by_default = first_retired_s(0.0, 0.0);
+    ASSERT_GT(by_default, 0.0);
+    EXPECT_EQ(first_retired_s(TrackJudge::kQuietNewS, TrackJudge::kUnprovenS), by_default);
+    const double faster = first_retired_s(4.0, 6.0);
+    ASSERT_GT(faster, 0.0);
+    EXPECT_LT(faster, by_default - 1.0) << by_default;
 }
 
 TEST(EngineBudget, TheTracksWithLeastEvidenceGoFirst) {
