@@ -639,6 +639,7 @@ void apply_detector_setting(EngineConfig& config, const std::string& setting) {
         {"birth_screen_half_width_hz", &config.birth_screen_half_width_hz},
         {"birth_screen_dark_db", &config.birth_screen_dark_db},
         {"birth_screen_lit_s", &config.birth_screen_lit_s},
+        {"birth_screen_drop_db", &config.birth_screen_drop_db},
     };
     for (const auto& [field, target] : doubles) {
         if (name == field) {

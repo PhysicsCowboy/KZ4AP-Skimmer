@@ -228,7 +228,8 @@ Engine::Engine(const EngineConfig& config, EventBus& bus)
     if (config_.birth_screen_s > 0.0 && !oracle_ && config_.decoder.front_end == FrontEnd::Segmental) {
         // The birth screen reads the band's frames and the hiss's N0 at the candidate (birth_screen.hpp).
         birth_screen_.emplace(config_.sample_rate, config_.fft_size, hop_, config_.birth_screen_s, config_.birth_screen_half_width_hz,
-                              config_.birth_screen_dark_db, config_.birth_screen_changes, config_.birth_screen_lit_s);
+                              config_.birth_screen_dark_db, config_.birth_screen_changes, config_.birth_screen_lit_s,
+                              config_.birth_screen_drop_db);
         detector_.set_birth_screen([this](double freq_hz) {
             return birth_screen_->keyed(freq_hz, hiss_->noise_density_fs2_per_hz(channelizer_.hz_to_bin(freq_hz)));
         });

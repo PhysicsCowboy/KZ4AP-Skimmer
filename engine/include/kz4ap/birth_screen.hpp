@@ -8,7 +8,9 @@
 // The test, on the band's spectrum frames (section 4: Hann, bins of b = fs / N Hz, a frame every hop): P_k, the sum of the power of
 // the 2h + 1 bins within half_width_hz of the candidate (h = round(half_width_hz / b)), FS^2, for each of the last n = round(window_s
 // / hop_s) frames; Pn = (2h + 1) N0 ENBW, the noise those bins hold on average, N0 the hiss estimator's density (FS^2/Hz) and ENBW =
-// 1.5 b the bin's equivalent noise bandwidth (derived). A frame is lit when P_k >= Pn 10^(dark_db / 10), else dark. The candidate is
+// 1.5 b the bin's equivalent noise bandwidth (derived). A frame is lit when P_k >= Pn 10^(dark_db / 10) and, with drop_db > 0,
+// P_k >= max_k P_k 10^(-drop_db / 10) (within drop_db of the window's highest frame: a strong station's short gaps, where the
+// window's skirts still hold its marks, read dark; an FT8 signal's tones, 0 to -8 dB across the bins, do not), else dark. The candidate is
 // steady, and held, when over those frames it changes between lit and dark at most max_changes times and its longest lit run lasts
 // at least lit_s: an FT8 signal's end, start or gap changes it at most twice; a keyed station's elements and letters many times.
 //
@@ -30,9 +32,9 @@ class BirthScreen {
 public:
     // sample_rate, Hz; fft_size and hop, samples (the band's analyzer); window_s, s; half_width_hz, Hz; dark_db, dB re the noise in
     // those bins. keep_s, s: how much of the past the ring holds, at least window_s (a probe may ask for more).
-    // max_changes, changes between lit and dark; lit_s, s.
+    // max_changes, changes between lit and dark; lit_s, s; drop_db, dB re the window's highest frame (0: no such condition).
     BirthScreen(int sample_rate, int fft_size, int hop, double window_s, double half_width_hz, double dark_db, int max_changes,
-                double lit_s, double keep_s = 0.0);
+                double lit_s, double drop_db, double keep_s = 0.0);
 
     // A band frame: fft_size powers, FS^2 per bin, lowest frequency first (SpectrumFrame::power_fs2).
     void push(std::span<const float> power_fs2);
@@ -58,6 +60,7 @@ private:
     std::size_t window_frames_;
     int max_changes_;
     std::size_t lit_frames_;
+    double drop_ratio_;  // 0: no such condition
     std::size_t capacity_;
     std::vector<float> ring_;  // capacity_ frames of fft_size_ powers
     std::size_t next_ = 0;     // the slot the next frame goes to

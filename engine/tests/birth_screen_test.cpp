@@ -35,7 +35,7 @@ int bin_of(double freq_hz) { return static_cast<int>(std::lround(freq_hz / kBinH
 }  // namespace
 
 TEST(BirthScreen, NoiseAloneReadsKeyed) {
-    BirthScreen s(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5);
+    BirthScreen s(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5, 0.0);
     std::mt19937 rng(1);
     for (int k = 0; k < 200; ++k) {
         s.push(noise_frame(rng));
@@ -44,7 +44,7 @@ TEST(BirthScreen, NoiseAloneReadsKeyed) {
 }
 
 TEST(BirthScreen, ASteadyStrongSignalIsHeldAndAKeyedOneIsNot) {
-    BirthScreen s(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5);
+    BirthScreen s(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5, 0.0);
     EXPECT_EQ(s.half_bins(), 1);
     EXPECT_EQ(s.window_frames(), 70u);  // round(1.5 s / 21.33 ms)
     std::mt19937 rng(2);
@@ -66,7 +66,7 @@ TEST(BirthScreen, ASteadyStrongSignalIsHeldAndAKeyedOneIsNot) {
 }
 
 TEST(BirthScreen, OneGapLeavesASignalSteadyAndKeyingWithinTheWindowDoesNot) {
-    BirthScreen s(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 0.5);  // 47 frames, lit 23 frames at a stretch
+    BirthScreen s(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 0.5, 0.0);  // 47 frames, lit 23 frames at a stretch
     std::mt19937 rng(3);
     const double f_hz = 500.0;
     const auto frame = [&](bool on) {
@@ -96,7 +96,7 @@ TEST(BirthScreen, OneGapLeavesASignalSteadyAndKeyingWithinTheWindowDoesNot) {
 }
 
 TEST(BirthScreen, NoChangeAllowedHoldsOnlyASignalLitThroughout) {
-    BirthScreen s(kRate, kN, kHop, 1.0, 23.0, 6.0, 0, 1.0);
+    BirthScreen s(kRate, kN, kHop, 1.0, 23.0, 6.0, 0, 1.0, 0.0);
     std::mt19937 rng(6);
     const double f_hz = 500.0;
     for (int k = 0; k < 60; ++k) {
@@ -113,9 +113,33 @@ TEST(BirthScreen, NoChangeAllowedHoldsOnlyASignalLitThroughout) {
     EXPECT_FALSE(s.keyed(f_hz, kN0));
 }
 
+TEST(BirthScreen, AStrongStationsShortGapsReadDarkWithinTheDropOfItsMarks) {
+    // Marks at +36 dB re a bin's noise, gaps at +7 dB (a window's skirt still on a mark): above dark_db, so without the drop the gaps
+    // read lit and the station steady; 10 dB under its marks they read dark.
+    std::mt19937 rng(7);
+    BirthScreen without(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5, 0.0), with(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5, 10.0);
+    const double f_hz = 1500.0;
+    for (int k = 0; k < 100; ++k) {
+        std::vector<float> f(kN, static_cast<float>(kNoiseBin));
+        f[static_cast<std::size_t>(bin_of(f_hz))] = static_cast<float>(kNoiseBin * (k % 5 == 4 ? 15.0 : 4000.0));
+        without.push(f);
+        with.push(f);
+    }
+    EXPECT_FALSE(without.keyed(f_hz, kN0));
+    EXPECT_TRUE(with.keyed(f_hz, kN0));
+    // A steady signal whose bins move by 6 dB (an FT8 signal's tones across them) stays lit within 10 dB: held either way.
+    BirthScreen steady(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5, 10.0);
+    for (int k = 0; k < 100; ++k) {
+        std::vector<float> f = noise_frame(rng);
+        f[static_cast<std::size_t>(bin_of(f_hz))] += static_cast<float>(kNoiseBin * (k % 3 == 0 ? 250.0 : 1000.0));
+        steady.push(f);
+    }
+    EXPECT_FALSE(steady.keyed(f_hz, kN0));
+}
+
 TEST(BirthScreen, AWeakSteadySignalIsNotHeld) {
     // +1 dB re a bin's noise, steady: the noise brings the three bins' sum below 6 dB re their noise often.
-    BirthScreen s(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5);
+    BirthScreen s(kRate, kN, kHop, 1.5, 23.0, 6.0, 2, 0.5, 0.0);
     std::mt19937 rng(4);
     const double f_hz = -2000.0;
     for (int k = 0; k < 300; ++k) {
@@ -127,7 +151,7 @@ TEST(BirthScreen, AWeakSteadySignalIsNotHeld) {
 }
 
 TEST(BirthScreen, KeepsMoreThanTheWindowWhenAsked) {
-    BirthScreen s(kRate, kN, kHop, 0.5, 0.0, 6.0, 2, 0.5, 4.0);
+    BirthScreen s(kRate, kN, kHop, 0.5, 0.0, 6.0, 2, 0.5, 0.0, 4.0);
     std::mt19937 rng(5);
     for (int k = 0; k < 300; ++k) s.push(noise_frame(rng));
     EXPECT_EQ(s.frames_held(), 188u);  // round(4 s / 21.33 ms)
@@ -137,13 +161,14 @@ TEST(BirthScreen, KeepsMoreThanTheWindowWhenAsked) {
 }
 
 TEST(BirthScreen, RefusesValuesThatAreNotAMeasure) {
-    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 0.0, 23.0, 6.0, 2, 0.0), std::invalid_argument);
-    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, -1.0, 6.0, 2, 0.5), std::invalid_argument);
-    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, std::nan(""), 2, 0.5), std::invalid_argument);
-    EXPECT_THROW(BirthScreen(kRate, kN, 0, 1.0, 23.0, 6.0, 2, 0.5), std::invalid_argument);
-    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, 6.0, -1, 0.5), std::invalid_argument);
-    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 1.5), std::invalid_argument);
-    BirthScreen s(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 0.5);
+    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 0.0, 23.0, 6.0, 2, 0.0, 0.0), std::invalid_argument);
+    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, -1.0, 6.0, 2, 0.5, 0.0), std::invalid_argument);
+    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, std::nan(""), 2, 0.5, 0.0), std::invalid_argument);
+    EXPECT_THROW(BirthScreen(kRate, kN, 0, 1.0, 23.0, 6.0, 2, 0.5, 0.0), std::invalid_argument);
+    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, 6.0, -1, 0.5, 0.0), std::invalid_argument);
+    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 1.5, 0.0), std::invalid_argument);
+    EXPECT_THROW(BirthScreen(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 0.5, -1.0), std::invalid_argument);
+    BirthScreen s(kRate, kN, kHop, 1.0, 23.0, 6.0, 2, 0.5, 0.0);
     EXPECT_THROW(s.push(std::vector<float>(kN - 1)), std::invalid_argument);
 }
 
