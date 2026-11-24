@@ -1,0 +1,83 @@
+# Where the project stands, and a milestone for the decoder (2026-11-24)
+
+**Why.** On 2026-11-24 the owner asked me to step back: "look at the entire project, thinking about where we were,
+where we've come, and where we still want to go". He also asked for a decoder milestone: "or we'll just keep chasing
+smaller and smaller incremental gains (I'm not saying these small gains aren't worthwhile, just that at some point I'd
+like to pursue them in parallel with other improvements to the app which have nothing to do with decoding accuracy)".
+
+**Where we started** (design, 2026-09-25). The project is an open alternative to CW Skimmer. The order of work after the
+first pipeline was:
+1. decoder robustness;
+2. the live display;
+3. receiver-audio input;
+4. callsign matching;
+5. a telnet spot server.
+
+The design names three decoder modes: classical, neural and hybrid. GUI work was later put after the decoder's quality
+(owner, 2026-11-19; backlog section 4).
+
+**Where we are** (main 34c4ab7):
+- **Decoder.** A probabilistic decoder that works sample by sample is the default.
+  - The owner's ear clips: 21 errors in 517 characters (batch 1) and 3 in 270 (batch 2). These are on the oracle path,
+    scored by the scratch scorer `score_ear3` with its `<HH>` rule (decision log, `track-judge-1`).
+  - The auroral clips (W1AW at 35 WPM, 80 m, 2026-11-19), no-space CER on the 38 s cuts: 0.080 and 0.065, against
+    DeepCW's 0.398 and 0.338 (decision log, `track-judge-1`; backlog, "auroral").
+- **Skimmer.** The live app runs on the SDR.
+  - The four 2017 recordings: 200 RBN-confirmed calls against CW Skimmer 2.1's 206; on W3OA, 45 against 57
+    (checkpoint 4).
+  - The seven spare recordings of 2026-11-17: 159 against 187 at 98efb9f. The calls we lost were mostly joined across
+    word spaces (plan `2026-11-18-word-spaces.md`). Later branches changed this; it has not been measured whole since.
+- **CPU.** Generated set 3.6 to 3.8 ms per channel-second (Linux, 1 thread). Real recordings 5.0 to 11.9 ms per
+  channel-second, at or over the 8 ms goal. The 40 ms requirement is met.
+- **Not built:** receiver-audio input and the plain decoder's own window; the telnet spot server; the neural and hybrid
+  modes (outside neural decoders are benchmarks only).
+
+**Where we drifted.**
+1. Callsign matching took checkpoints 3 and 4 before receiver-audio input, which the order put first.
+2. Recent branches were chosen from the previous branch's leftovers, not against the gap to CW Skimmer.
+3. I took stations within 20 Hz of another as a target (decision log, 2026-11-24).
+
+**Decided.**
+- **The plain decoder on receiver audio waits for the owner**, about a week (owner, 2026-11-24). It needs his hands: the
+  sound card connected to the radio, a proper antenna, and a good portion of the band tuned.
+- **Neural and hybrid modes come after the first release** (owner's suggestion, 2026-11-24; written into the design with
+  D, below).
+- **CPU is parked at the goal.** The backlog lists masking the FT8 frequencies, untried. It would hide any CW sent there,
+  so it would be an option for the owner.
+
+**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24; D2's thresholds come after checkpoint 5). It
+supplements the design's order of work, which stands: D is the end point that milestone's first step, decoder robustness,
+lacked. When D is met, decoder work goes
+on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
+measured anything. Any that prove trivially met or out of reach go back to the owner.
+- **D1a, skimmer: CW Skimmer parity.** The set is every real recording CW Skimmer 2.1 has replayed, listed in checkpoint 5:
+  the four of 2017, the owner's of 2026-11-04, and the spare radio's of 2026-11-17 on.
+  - Both programs run with no call list, judged by `rbn_judge.py` (the RBN spots in the recording's UTC window and span).
+  - A floor only. RBN spots come from CW Skimmers, and only from stations calling CQ, so a confirmed call can show that
+    we read what CW Skimmer reads, never more (owner, 2026-11-24).
+  - In total, confirmed calls at least CW Skimmer's. On each recording, at least 90% of its count.
+  - In total, likely-false calls at most CW Skimmer's count. Likely false means a US-form call the FCC database says was
+    never issued, or a call one edit from a call the RBN spotted that day, as `rbn_judge.py` defines its misreadings.
+- **D1b, skimmer: truth not from CW Skimmer.** The generated call sets, with known truth, replayed by both programs, if CW
+  Skimmer accepts the files. If it does not, D1 rests on D1a alone, and that goes to the owner.
+  - True calls at least CW Skimmer's.
+  - False calls at most its count.
+  - Stations within 30 Hz of another are scored apart (heuristic: about the ±21 Hz a 25 WPM keying spreads over, plus margin).
+- **D2, plain text: W1AW, 5 to 35 WPM.** The measure is CER with spaces, on the oracle path, over each passage's span,
+  against W1AW's text.
+  - The texts: the bulletins at 18 WPM, posted on arrl.org. The practice sessions use QST texts; the owner, an ARRL
+    member, will choose and get them with us after the recordings (owner, 2026-11-24).
+  - The thresholds are set with the owner after checkpoint 5 has measured the errors. They come from the measured
+    values and the remaining errors' causes (the first proposal's 1% and 3% were judgment).
+- **D3, plain text: the owner's ear.** All ear clips in `build/ear-1/copy.txt`, oracle path, `score_ear3` with its
+  `<HH>` rule.
+  - Pooled CER at most 2%.
+  - Lower CER than DeepCW and nn-morse on each kind of clip (fist, fading, weak; by the clip's name).
+- **Timebox.** If D is not met by 2026-12-15, the owner and I review it then.
+
+**Next, in order.**
+1. Checkpoint 5: one scoreboard for D, with CW Skimmer replays of the new hours (the K3 is off, owner, 2026-11-18).
+2. Accuracy work picked by the largest gap D shows. The likely candidates are word spaces on real senders, fading, and
+   the carrier defect: a station 60 Hz from a carrier 8 dB stronger (re the station) reads nothing, because of our
+   noise estimate, not physics.
+3. App work in parallel once D is met. Receiver audio when the owner is free.
