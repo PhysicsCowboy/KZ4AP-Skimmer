@@ -199,7 +199,7 @@ DetectorUpdate SignalDetector::process(const SpectrumFrame& frame) {
     return update;
 }
 
-void SignalDetector::retire(std::uint32_t id, double now_s, double hold_s, bool first_open, bool region) {
+void SignalDetector::retire(std::uint32_t id, double now_s, double hold_s, bool first_open) {
     const auto it = std::find_if(active_.begin(), active_.end(), [&](const Active& a) { return a.track.id == id; });
     if (it == active_.end()) return;
     const double freq_hz = it->track.freq_hz;
@@ -219,7 +219,6 @@ void SignalDetector::retire(std::uint32_t id, double now_s, double hold_s, bool 
         }
     }
     close_place(freq_hz, config_.attribution_distance_hz, now_s, hold_s);
-    if (!region) return;
     std::erase_if(retirements_, [&](const Retirement& r) { return now_s - r.at_s > kRegionMemoryS; });
     retirements_.push_back({freq_hz, now_s});
     const auto nearby = std::count_if(retirements_.begin(), retirements_.end(),
