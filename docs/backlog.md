@@ -1966,7 +1966,7 @@ Real 40 m at 192 kHz from an RSP1A (7030 kHz center, 62 s, kept out of the repos
 - **A long recording:** the WAV form stops at 4 GiB (93 min at 192 kHz); rolling to a second file is not built.
 - **Retired rows' memory on a long run (found `decoded-whole-1`, 2026-11-23).** With `--report` or `--decoded` every row that leaves
   the list is kept whole for the files (`set_keep_retired`), in its vectors at about 53 bytes a symbol, and every hidden one for the
-  report. The live corpus (`build\livelog\`, 24 hourly files of `format_version` 3) holds 1 649 501 symbols of listed rows and about
+  report. The live corpus (`build\livelog\`, 27 hourly files when counted, 26 of `format_version` 3 and one of format 1) holds 1 649 501 symbols of listed rows and about
   1 156 834 characters of hidden rows' report text: one run of 24 h would keep about 2.8 million symbols, about 150 MB before the
   vectors' spare capacity (an estimate from those counts at 53 bytes, not measured). The hourly logger restarts each hour, so it
   holds about a 24th of that. Not built: a retired row's vectors moved into its store (11 bytes a symbol, `TrackRow::stored`) when
