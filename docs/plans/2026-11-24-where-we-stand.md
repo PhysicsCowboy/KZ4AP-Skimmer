@@ -35,10 +35,7 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 **Where we drifted.**
 1. Callsign matching took checkpoints 3 and 4 before receiver-audio input, which the order put first.
 2. Recent branches were chosen from the previous branch's leftovers, not against the gap to CW Skimmer.
-3. I took missed stations within 20 Hz of another as a target.
-   - At 25 WPM a keying spreads over about ±1/(48 ms) ≈ ±21 Hz (derived).
-   - CW Skimmer's decoders are about 50 Hz wide (RBN, secondhand).
-   - So within about 20 to 30 Hz no skimmer is likely to copy (inferred). Not a target.
+3. I took stations within 20 Hz of another as a target (decision log, 2026-11-24).
 
 **Decided.**
 - **The plain decoder on receiver audio waits for the owner**, about a week (owner, 2026-11-24). It needs his hands: the
@@ -48,20 +45,30 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 - **CPU is parked at the goal.** The backlog lists masking the FT8 frequencies, untried. It would hide any CW sent there,
   so it would be an option for the owner.
 
-**Proposed for the owner's approval: decoder milestone D.** It is a change to the goals. When D is met, decoder work goes
+**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24; D2's thresholds come after checkpoint 5). It
+supplements the design's order of work, which stands: D is the end point that milestone's first step, decoder robustness,
+lacked. When D is met, decoder work goes
 on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
 measured anything. Any that prove trivially met or out of reach go back to the owner.
-- **D1, skimmer: CW Skimmer parity.** The set is every real recording CW Skimmer 2.1 has replayed, listed in checkpoint 5:
+- **D1a, skimmer: CW Skimmer parity.** The set is every real recording CW Skimmer 2.1 has replayed, listed in checkpoint 5:
   the four of 2017, the owner's of 2026-11-04, and the spare radio's of 2026-11-17 on.
   - Both programs run with no call list, judged by `rbn_judge.py` (the RBN spots in the recording's UTC window and span).
-  - In total, confirmed calls at least CW Skimmer's.
-  - On each recording, at least 90% of CW Skimmer's count.
-  - In total, unconfirmed calls at most 1.1 times its count.
-- **D2, plain text: W1AW.**
-  - The measure is CER with spaces, on the oracle path, over the passage's span, against W1AW's text.
-  - At most 1% on the bulletins at 18 WPM (texts posted on arrl.org).
-  - At most 3% at 30 to 35 WPM on the 35 WPM passage of 2026-11-19, whose text the auroral clips are scored against.
-  - Practice texts come from QST and are not posted, so no other speed counts unless a text is found.
+  - A floor only. RBN spots come from CW Skimmers, and only from stations calling CQ, so a confirmed call can show that
+    we read what CW Skimmer reads, never more (owner, 2026-11-24).
+  - In total, confirmed calls at least CW Skimmer's. On each recording, at least 90% of its count.
+  - In total, likely-false calls at most CW Skimmer's count. Likely false means a US-form call the FCC database says was
+    never issued, or a call one edit from a call the RBN spotted that day, as `rbn_judge.py` defines its misreadings.
+- **D1b, skimmer: truth not from CW Skimmer.** The generated call sets, with known truth, replayed by both programs, if CW
+  Skimmer accepts the files. If it does not, D1 rests on D1a alone, and that goes to the owner.
+  - True calls at least CW Skimmer's.
+  - False calls at most its count.
+  - Stations within 30 Hz of another are scored apart (heuristic: about the ±21 Hz a 25 WPM keying spreads over, plus margin).
+- **D2, plain text: W1AW, 5 to 35 WPM.** The measure is CER with spaces, on the oracle path, over each passage's span,
+  against W1AW's text.
+  - The texts: the bulletins at 18 WPM, posted on arrl.org. The practice sessions use QST texts; the owner, an ARRL
+    member, will choose and get them with us after the recordings (owner, 2026-11-24).
+  - The thresholds are set with the owner after checkpoint 5 has measured the errors. They come from the measured
+    values and the remaining errors' causes (the first proposal's 1% and 3% were judgment).
 - **D3, plain text: the owner's ear.** All ear clips in `build/ear-1/copy.txt`, oracle path, `score_ear3` with its
   `<HH>` rule.
   - Pooled CER at most 2%.
