@@ -114,6 +114,7 @@ public:
         // (SegmentalConfig::gap_stretch_change_prior); -1 for none, and for both when the change is off.
         int stretch_down = -1;
         int stretch_up = -1;
+        int stretch_up_min = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }

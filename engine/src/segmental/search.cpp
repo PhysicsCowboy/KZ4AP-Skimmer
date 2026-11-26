@@ -293,6 +293,12 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.stretched = stretch_of(f) > 1.0;
         r.stretch_down = stretch_down[static_cast<std::size_t>(f)];
         r.stretch_up = stretch_up[static_cast<std::size_t>(f)];
+        if (r.stretch_up >= 0 && stretch_of(f) == 1.0 && config.gap_stretch_change_plain_min_z > 0.0) {
+            const double dot = dot_s(speed_of(f)) / model.sample_interval_s;
+            const double median = model.fist_medians_dots[kWordGap] * dot;
+            r.stretch_up_min = static_cast<int>(std::ceil(model.fist_shifts_dots[kWordGap] * dot +
+                                                          median * std::exp(config.gap_stretch_change_plain_min_z * model.fist_sigmas[kWordGap])));
+        }
     }
     open_hi_ = 0;
     for (int group = 0; group < group_count; ++group) open_hi_ = std::max(open_hi_, mark_hi_[static_cast<std::size_t>(group)]);
@@ -702,6 +708,7 @@ void Search::Impl::boundary(std::int64_t j) {
             for (const int f2 : {row.stretch_down, row.stretch_up}) {
                 if (f2 < 0) continue;
                 const ModelTables::FistRow& other = model.row(f2);
+                if (f2 == row.stretch_up && length < row.stretch_up_min) continue;
                 changes = changes || ends_at(other.ends[kLetterGap], length) || ends_at(other.ends[kWordGap], length);
             }
         }
@@ -721,7 +728,7 @@ void Search::Impl::boundary(std::int64_t j) {
             if (changes) {
                 const double letter = ended_gap + model.letter_end(node) + letter_start + model.log_stretch_change();
                 for (const int f2 : {row.stretch_down, row.stretch_up}) {
-                    if (f2 < 0) continue;
+                    if (f2 < 0 || (f2 == row.stretch_up && length < row.stretch_up_min)) continue;
                     const ModelTables::FistRow& other = model.row(f2);
                     const ModelTables::Range& lg2 = other.ends[kLetterGap];
                     const ModelTables::Range& wg2 = other.ends[kWordGap];

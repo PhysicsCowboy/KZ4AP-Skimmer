@@ -237,6 +237,10 @@ struct SegmentalConfig {
     // on or off: whether a story at standard spacing (g = 1) may change too; off, only a stretched story changes (down to g = 1
     // included), so a sender read as standard at the over's start keeps standard spacing to its end.
     bool gap_stretch_change_from_plain = true;
+    // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
+    // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
+    // ungated. With gap_stretch_change_from_plain off it is not read.
+    double gap_stretch_change_plain_min_z = 0.0;
 
     // --- A story's fist: the weight (search.hpp; text-weight-1) ---
 
