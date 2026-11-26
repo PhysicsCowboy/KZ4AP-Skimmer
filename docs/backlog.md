@@ -17,6 +17,21 @@ against the numbers. Several of these were found by review but are invisible
 to the current benchmark, which only has clean, well-separated signals of
 10–30 dB SNR (500 Hz, key-down).
 
+### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
+
+The segmental decoder's stretch now changes within an over, one step a gap (`docs/signal-processing.md`, A.8e, "Fists"), which
+read W1AW's slow practice (CER with spaces at 5 to 13 WPM 4.99% to 1.25% on 80 m 2026-11-24, 6.95% to 3.45% on 40 m 2026-11-24).
+Open:
+- **The 7/3 ratio.** A stretch scales letter and word gaps alike. VE3NEA's hand style (letter gaps 4.48 dots, word gaps 7.39 dots)
+  lies between g = 1 and 1.61: main reads it with extra spaces (10 481 of DEV2 seed 1's slice's 13 523 C2 space edits), and an
+  ungated change reads it with lost ones (1 728 more). Standard practice in threshold decoders is to estimate each gap class
+  from its own durations; here that would be a letter-gap stretch and a word-gap stretch apart (fists multiply: a word stretch at
+  most a step below the letter stretch doubles the stretched fists), or a stream-level estimate of both as a prior on the stretch.
+- **Out of g = 1** the change is gated at 12.8 dots. A sender who starts at standard spacing and slows his gaps by less stays
+  at g = 1; one at 1.3 (W1AW's 13 WPM) sits between g = 1 and 1.61 at the over's start.
+- **A finer stretch grid** (`gap_stretch_speed_steps` 2 or 3, a factor 1.21 or 1.33 in place of 1.61) was not tried: W1AW's
+  machine timing reads within a step, a hand Farnsworth sender may not. It costs fists and so CPU.
+
 ### The error sign's other forms (error-sign-1, 2026-11-23)
 
 The segmental decoder reads the error sign sent as slow dits when it is a row of 5 to 16 E's in one word (docs/signal-processing.md
@@ -311,7 +326,7 @@ fit and amplitude mid-transmission. Stage 2: make the over-start test aware of t
 spacing, for example from its fitted word gaps, rather than a fixed multiple of T_g.
 
 ### Farnsworth spacing in the new decoder (owner, 2026-10-21: removed from the first prototype)
-**Status (2026-10-31): done in the segmental decoder, a story's fist being a speed and a gap stretch (decision log); open in viterbi.** The new decoder's first prototype (viterbi) assumes standard spacing only.
+**Status (2026-10-31): done in the segmental decoder, a story's fist being a speed and a gap stretch (decision log); open in viterbi. From 2026-11-25 (`farnsworth-1`) the stretch may change within an over; what is left is in section 1, "Letter and word gaps apart".** The new decoder's first prototype (viterbi) assumes standard spacing only.
 - The Farnsworth factor is removed from its code: the factor in each reading's state, the 23-factor grid, and the
   open-factor tables and scan.
 - The removed code is in the branch's history, in the commits before the prototype's Task 4d.
