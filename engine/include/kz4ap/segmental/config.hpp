@@ -241,15 +241,13 @@ struct SegmentalConfig {
     // on or off: whether a story at standard spacing (g = 1) may change too; off (a variant), only a stretched story changes (down to
     // g = 1 included), so a sender read as standard at the over's start keeps standard spacing to its end: DEV2 as main, W1AW's 13 WPM
     // passage of 2026-11-25 on 80 m unread (its spacing moves from g = 1.3 to 2.2 within the passage).
-    bool gap_stretch_change_from_plain = true;
-    // on or off: a gap that may change keeps its own longest length and survival (lean), instead of its neighbors' too; for CPU: a
-    // gap a step up could otherwise outlive its own word gaps by the step. Lean, a change's end past the gap's own longest length
-    // is not offered and pruning reads the gap's own kinds only.
-    bool gap_stretch_change_lean = false;
+    bool gap_stretch_change_from_plain = false;
     // nats: a change is offered only at a gap whose length the neighbor's letter or word gap explains at least this much better
     // than the story's own letter or word gap does (ln P with the kind's cost, the change's cost aside); a local test, for CPU:
-    // a change no single gap argues for is not opened. 0 offers every change.
-    double gap_stretch_change_min_gain_nats = 0.0;
+    // a change no single gap argues for is not opened. 0 offers every change. A heuristic by measurement: 1 reads W1AW as 0 does
+    // (1.25% and 3.98% on the two slow sessions) for decoder CPU +7.1% against +10.4% re main (real 40 m and 80 m hours and N2GZ,
+    // the Linux machine, one thread); 2 loses 40 m 2026-11-24's 10 WPM passage (6.89%).
+    double gap_stretch_change_min_gain_nats = 1.0;
     // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
     // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
     // ungated. With gap_stretch_change_from_plain off it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}

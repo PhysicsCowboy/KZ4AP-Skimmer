@@ -701,10 +701,10 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
 }
 
 TEST(SegmentalSearch, AChangeNoGapArguesForIsNotOffered) {
-    // With a local gain no gap can reach, no change is offered: the search is the one without the change, score and text.
+    // With a local gain no gap can reach, no change is offered: the same text and score as without the change (a gap's longest
+    // length and survival take its neighbors' too, which can only keep more stories, none of which a change opens).
     SegmentalConfig never = weightless();
     never.gap_stretch_change_min_gain_nats = 1000.0;
-    never.gap_stretch_change_lean = true;  // and its gaps keep their own lengths and survival, as without the change
     SegmentalConfig off = weightless();
     off.gap_stretch_change_prior = 0.0;
     const ModelTables never_tables(never), off_tables(off);
