@@ -1437,7 +1437,10 @@ bool CallSearch::passes(const Candidate& c, const Support& s) const {
     if (only_tiny_pieces(c.base)) return counted >= config_.tiny_points;
     if (s.named && counted >= config_.points_named && (c.known || !known_ || config_.named_listed_only == 0.0)) return true;
     if (c.known) return points >= (s.framed || s.sure ? config_.points_known : config_.points_known_bare);
-    return counted >= (s.framed ? config_.points_framed : config_.points_bare);
+    if (s.framed) return counted >= config_.points_framed;
+    // A cheap call read bare needs more (CallSearchConfig::cheap_bare_nats).
+    const bool cheap = config_.cheap_bare_nats > 0.0 && noise_text_nats(c.base) < config_.cheap_bare_nats;
+    return counted >= (cheap ? std::max(config_.points_bare, config_.cheap_bare_points) : config_.points_bare);
 }
 
 bool CallSearch::stands_elsewhere(const Candidate& c, double freq_hz, double now_s) const {

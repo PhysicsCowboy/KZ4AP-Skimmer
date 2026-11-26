@@ -545,6 +545,12 @@ struct CallSearchConfig {
     // old and the judge retires an unproven track within 14 s (TrackJudge::kUnprovenS), so a reading is taken back within seconds of
     // its report. 0, the rule before. Heuristic (A.12).
     double unproven_takes_back = 0.0;
+    // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
+    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0. CW Skimmer asks more repeats of a
+    // less likely call (RBN 2021); here the likelihood is the noise text's, the cost short-busts-1's pooling rule reads. 0, the rule
+    // before. Heuristic, chosen on the tuning half of the 23 real recordings (A.12).
+    double cheap_bare_nats = 0.0;
+    double cheap_bare_points = 3.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
