@@ -3527,8 +3527,8 @@ TEST(ShortBusts2, AnUnprovenTrackTakesBackItsReadings) {
 }
 
 TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
-    // K5IU costs 14.65 nats as noise text, K1ABC 19.52. With cheap_bare_nats 16 K5IU read bare twice is not reported, three times
-    // it is, and signed twice it is (the framed bar); K1ABC read bare twice still is.
+    // K5IU costs 14.65 nats as noise text, K1ABC 19.52. With cheap_bare_nats 16 K5IU read bare twice (an unrelated word after it,
+    // so not sent twice) is not reported, three times it is, and signed twice it is (the framed bar); K1ABC read bare twice still is.
     EXPECT_NEAR(noise_text_nats("K5IU"), 14.65, 0.01);
     const auto run = [](double nats, const std::string& text, const std::string& call, int times) {
         CallSearchConfig config;
@@ -3539,9 +3539,9 @@ TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
         s.search.advance(20.0 * times + 30.0);
         return s.row(call) != nullptr;
     };
-    EXPECT_TRUE(run(0.0, "K5IU ", "K5IU", 2));
-    EXPECT_FALSE(run(16.0, "K5IU ", "K5IU", 2));
-    EXPECT_TRUE(run(16.0, "K5IU ", "K5IU", 3));
+    EXPECT_TRUE(run(0.0, "K5IU OK ", "K5IU", 2));
+    EXPECT_FALSE(run(16.0, "K5IU OK ", "K5IU", 2));
+    EXPECT_TRUE(run(16.0, "K5IU OK ", "K5IU", 3));
     EXPECT_TRUE(run(16.0, "DE K5IU ", "K5IU", 2));
-    EXPECT_TRUE(run(16.0, "K1ABC ", "K1ABC", 2));
+    EXPECT_TRUE(run(16.0, "K1ABC OK ", "K1ABC", 2));
 }
