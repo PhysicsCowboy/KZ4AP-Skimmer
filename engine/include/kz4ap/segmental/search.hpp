@@ -37,7 +37,12 @@
 // below is that fist. A story takes its fist at the end of its first mark, a birth's or a rescue's, paying
 // ln(1 / speed_count) as before, and ln(1 - pi) for g = 1 or ln(pi / (stretches - 1)) for any other (pi: gap_stretch_prior).
 // It keeps it to the over's end. So standard text pays ln(1 - pi) once per over, and a stretch a story has no use for falls
-// out of the beam within a few letters.
+// out of the beam within a few letters. With SegmentalConfig::gap_stretch_change_prior p above 0 (farnsworth-1), a letter or word
+// gap may also end at the neighboring stretch's length, one step down or up within the same speed and weight, paying ln p: the
+// story goes on at that stretch. That is a mark at the root opened at the other fist, the only place a story's fist changes
+// within an over. Out of g = 1 the step up is taken only at a gap of at least 7 T_s e^(z sigma) (gap_stretch_change_plain_min_z),
+// or not at all with gap_stretch_change_from_plain off, and costs at least what a stretch costs at birth (-8.0 nats): a story born
+// at g = 1 that steps up then never pays less for its stretch than one born stretched.
 //
 // A fist's weight w (text-weight-1): a keyer's weighting, VE3NEA's imbalance. Every mark lasts w T_s longer and the gap after it
 // w T_s shorter (the fist's shift, viterbi/fist.hpp): dots and dashes shift by +w, element gaps by -w, letter and word gaps by -w
@@ -54,6 +59,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -106,9 +112,28 @@ public:
         int gap_survival_last = 0;
         int mark_hi = 0;
         int gap_hi = 0;
+        // samples: the lengths at which some change of spacing can end (its neighbors' letter and word gaps and the story's own,
+        // the gate's minimum included), the one thing of the change the loop reads; empty (lo > hi) for none. The rest is in
+        // ChangeRow, read only where this holds, so the row stays near main's size (review of farnsworth-1, M2).
+        int change_lo = 1;
+        int change_hi = 0;
         bool stretched = false;  // g above 1
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
+    // A fist's change of spacing (SegmentalConfig::gap_stretch_change_prior; farnsworth-1).
+    struct ChangeRow {
+        // The same speed's and weight's fists one stretch below and above, which a letter or word gap may move to; -1 for none, and
+        // for both when the change is off.
+        int stretch_down = -1;
+        int stretch_up = -1;
+        double stretch_down_cost = 0.0;  // nats: ln p (SegmentalConfig::gap_stretch_change_prior)
+        double stretch_up_cost = 0.0;    // nats: ln p, or out of g = 1 the stretch's charge at birth when that is more (-8.0 nats)
+        int stretch_up_min = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
+        // nats: the most any neighbor's letter or word end can score at any length, its kind's cost included, so a gap whose own end
+        // already stands above it less the local test's gain is passed at once (exact: nothing that would pass is skipped).
+        double change_peak = -std::numeric_limits<double>::infinity();
+    };
+    const ChangeRow& change(int fist) const { return change_rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }
     const double* mark_survivals() const { return mark_survival_.data(); }
     const double* gap_survivals() const { return gap_survival_.data(); }
@@ -148,6 +173,8 @@ public:
     // nats: what taking g = 1 costs, and any other (see above)
     double log_plain() const { return log_plain_; }
     double log_stretched() const { return log_stretched_; }
+    // nats: ln p of a letter or word gap that moves the stretch one step (SegmentalConfig::gap_stretch_change_prior); 0 when off
+    double log_stretch_change() const { return log_stretch_change_; }
     int speeds() const { return speeds_; }
     int nodes() const { return nodes_; }
     const viterbi::MorseTree& tree() const { return tree_; }
@@ -178,6 +205,7 @@ private:
     std::vector<std::uint8_t> has_symbol_;    // by node
     std::vector<std::uint8_t> has_children_;  // by node
     std::vector<FistRow> rows_;               // by fist
+    std::vector<ChangeRow> change_rows_;      // by fist
     std::vector<OpenEnd> open_ends_;
     std::vector<int> open_end_first_;         // by length, and the count at the end
     std::vector<double> open_survival_;       // by length
@@ -202,6 +230,7 @@ private:
     std::vector<double> stretch_of_;         // by fist
     double log_plain_ = 0.0;
     double log_stretched_ = 0.0;
+    double log_stretch_change_ = 0.0;
     std::vector<double> letter_end_;
     double letter_start_ = 0.0;
     double letter_gap_cost_ = 0.0;
@@ -221,6 +250,7 @@ struct SearchStats {
     std::int64_t touches = 0;         // open elements touched, summed over the boundaries
     std::int64_t opened = 0;          // elements opened
     std::int64_t largest_live = 0;    // the most open elements after a boundary's pruning
+    std::int64_t changes_offered = 0;  // ends offered at a neighboring stretch (SegmentalConfig::gap_stretch_change_prior)
     friend bool operator==(const SearchStats&, const SearchStats&) = default;
 };
 

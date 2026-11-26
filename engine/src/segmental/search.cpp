@@ -19,6 +19,11 @@ namespace kz4ap::segmental {
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
+#if defined(_MSC_VER)
+#define KZ4AP_NOINLINE __declspec(noinline)
+#else
+#define KZ4AP_NOINLINE __attribute__((noinline))
+#endif
 constexpr int kDot = 0, kDash = 1, kElementGap = 2, kLetterGap = 3, kWordGap = 4;
 
 enum ElementKind : std::uint8_t { kMark, kGap, kOpenMark };
@@ -44,6 +49,12 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (config.gap_stretches > 1 && !(config.gap_stretch_prior > 0.0))
         throw std::invalid_argument("segmental: gap_stretches above 1 needs gap_stretch_prior above 0");
     if (!(config.gap_unit_max_s > 0.0)) throw std::invalid_argument("segmental: gap_unit_max_s must be positive (s)");
+    if (!(config.gap_stretch_change_prior >= 0.0 && config.gap_stretch_change_prior < 0.5))
+        throw std::invalid_argument("segmental: gap_stretch_change_prior must lie in [0, 0.5)");
+    if (!(config.gap_stretch_change_plain_min_z >= 0.0 && std::isfinite(config.gap_stretch_change_plain_min_z)))
+        throw std::invalid_argument("segmental: gap_stretch_change_plain_min_z must be finite and at least 0");
+    if (!(config.gap_stretch_change_min_gain_nats >= 0.0 && std::isfinite(config.gap_stretch_change_min_gain_nats)))
+        throw std::invalid_argument("segmental: gap_stretch_change_min_gain_nats must be finite and at least 0 (nats)");
     sample_interval_s_ = model.sample_interval_s;
     children_.resize(static_cast<std::size_t>(nodes_) * 2);
     for (int node = 0; node < nodes_; ++node) {
@@ -130,6 +141,24 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (fists_ > 65534) throw std::invalid_argument("segmental: at most 65 534 fists (speed x weight x gap stretch)");
     log_plain_ = config.gap_stretches > 1 ? std::log1p(-config.gap_stretch_prior) : 0.0;
     log_stretched_ = config.gap_stretches > 1 ? std::log(config.gap_stretch_prior / (config.gap_stretches - 1)) : 0.0;
+    // A letter or word gap may move the stretch one step within its group (farnsworth-1): the group's fists run by stretch, so the
+    // neighbors are f - 1 and f + 1 inside the group.
+    const bool change_on = config.gap_stretch_change_prior > 0.0 && config.gap_stretches > 1;
+    log_stretch_change_ = change_on ? std::log(config.gap_stretch_change_prior) : 0.0;
+    // Out of g = 1 a step costs at least what a stretch costs at birth, ln(pi / (stretches - 1)) - ln(1 - pi), so that a story born at
+    // g = 1 that steps up at its first long gap never pays less for its stretch than one born stretched, which reads the gaps
+    // before that one at the stretch too.
+    const double log_change_from_plain = std::min(log_stretch_change_, log_stretched_ - log_plain_);
+    const auto up_cost = [&](int f) { return stretch_of_[static_cast<std::size_t>(f)] == 1.0 ? log_change_from_plain : log_stretch_change_; };
+    std::vector<int> stretch_down(static_cast<std::size_t>(fists_), -1), stretch_up(static_cast<std::size_t>(fists_), -1);
+    if (change_on) {
+        for (int f = 0; f < fists_; ++f) {
+            const int group = group_of(f);
+            const bool plain = f == first_of_group(group);
+            if (!plain) stretch_down[static_cast<std::size_t>(f)] = f - 1;
+            if (f + 1 < first_of_group(group + 1) && (!plain || config.gap_stretch_change_from_plain)) stretch_up[static_cast<std::size_t>(f)] = f + 1;
+        }
+    }
     std::vector<double> log_weight(static_cast<std::size_t>(weight_count), 0.0);
     if (weight_count > 1) {
         log_weight[0] = std::log1p(-config.fist_weight_prior);
@@ -188,6 +217,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             longest_ = std::max(longest_, hi);
         }
     }
+    // A change is offered only where the story has a letter or word end of its own, so a gap's longest length stays its own.
 
     mark_survival_offset_.resize(static_cast<std::size_t>(group_count));
     mark_survival_length_.resize(static_cast<std::size_t>(group_count));
@@ -218,9 +248,20 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         for (int length = 0; length <= longest_length; ++length) {
             if (length >= kSurvivalFineLengths && ((length - kSurvivalFineLengths) & 15) != 0) continue;
             const int tau = std::max(length, 1);
-            gap_survival_.push_back(std::max({own.log_survival(viterbi::Kind::ElementGap, speed, tau),
-                                              gaps.log_survival(viterbi::Kind::LetterGap, stepped, tau) - letter_gap_cost_,
-                                              gaps.log_survival(viterbi::Kind::WordGap, stepped, tau) - word_gap_cost_}));
+            double survive = std::max({own.log_survival(viterbi::Kind::ElementGap, speed, tau),
+                                       gaps.log_survival(viterbi::Kind::LetterGap, stepped, tau) - letter_gap_cost_,
+                                       gaps.log_survival(viterbi::Kind::WordGap, stepped, tau) - word_gap_cost_});
+            // and its ends at a neighboring stretch, with the change's cost
+            for (const int f2 : {stretch_down[static_cast<std::size_t>(f)], stretch_up[static_cast<std::size_t>(f)]}) {
+                if (f2 < 0) continue;
+                const viterbi::Fist& other = fist_of[static_cast<std::size_t>(gap_variant(k, stretch_index[static_cast<std::size_t>(f2)]))];
+                const int other_speed = gap_speed[static_cast<std::size_t>(f2)];
+                const double cost = f2 > f ? up_cost(f) : log_stretch_change_;
+                survive = std::max({survive,
+                                    other.log_survival(viterbi::Kind::LetterGap, other_speed, tau) - letter_gap_cost_ + cost,
+                                    other.log_survival(viterbi::Kind::WordGap, other_speed, tau) - word_gap_cost_ + cost});
+            }
+            gap_survival_.push_back(survive);
         }
     }
 
@@ -248,6 +289,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         has_children_[static_cast<std::size_t>(node)] = child(node, 0) >= 0 || child(node, 1) >= 0 ? 1 : 0;
     }
     rows_.resize(static_cast<std::size_t>(fists_));
+    change_rows_.resize(static_cast<std::size_t>(fists_));
     for (int f = 0; f < fists_; ++f) {
         FistRow& r = rows_[static_cast<std::size_t>(f)];
         for (int kind = 0; kind < 5; ++kind) r.ends[static_cast<std::size_t>(kind)] = range(kind, f);
@@ -259,6 +301,38 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.mark_hi = mark_hi(f);
         r.gap_hi = gap_hi(f);
         r.stretched = stretch_of(f) > 1.0;
+        ChangeRow& c = change_rows_[static_cast<std::size_t>(f)];
+        c.stretch_down = stretch_down[static_cast<std::size_t>(f)];
+        c.stretch_up = stretch_up[static_cast<std::size_t>(f)];
+        c.stretch_down_cost = log_stretch_change_;
+        c.stretch_up_cost = up_cost(f);
+        if (c.stretch_up >= 0 && stretch_of(f) == 1.0 && config.gap_stretch_change_plain_min_z > 0.0) {
+            const double dot = dot_s(speed_of(f)) / model.sample_interval_s;
+            const double median = model.fist_medians_dots[kWordGap] * dot;
+            c.stretch_up_min = static_cast<int>(std::ceil(model.fist_shifts_dots[kWordGap] * dot +
+                                                          median * std::exp(config.gap_stretch_change_plain_min_z * model.fist_sigmas[kWordGap])));
+        }
+        for (const int f2 : {c.stretch_down, c.stretch_up}) {
+            if (f2 < 0) continue;
+            // where the neighbor's letter or word gap and the story's own can both end (the gate's minimum included)
+            int lo = std::max(std::min(range(kLetterGap, f2).lo, range(kWordGap, f2).lo), std::min(range(kLetterGap, f).lo, range(kWordGap, f).lo));
+            const int hi = std::min(std::max(range(kLetterGap, f2).hi, range(kWordGap, f2).hi), std::max(range(kLetterGap, f).hi, range(kWordGap, f).hi));
+            if (f2 == c.stretch_up) lo = std::max(lo, c.stretch_up_min);
+            for (int kind = kLetterGap; kind <= kWordGap; ++kind) {
+                const Range& k = range(kind, f2);
+                const double cost = kind == kLetterGap ? letter_gap_cost_ : word_gap_cost_;
+                for (int length = k.lo; length <= k.hi; ++length)
+                    c.change_peak = std::max(c.change_peak, -cost + log_end_[static_cast<std::size_t>(k.offset + length - k.lo)]);
+            }
+            if (lo > hi) continue;
+            if (r.change_lo > r.change_hi) {
+                r.change_lo = lo;
+                r.change_hi = hi;
+            } else {
+                r.change_lo = std::min(r.change_lo, lo);
+                r.change_hi = std::max(r.change_hi, hi);
+            }
+        }
     }
     open_hi_ = 0;
     for (int group = 0; group < group_count; ++group) open_hi_ = std::max(open_hi_, mark_hi_[static_cast<std::size_t>(group)]);
@@ -576,7 +650,41 @@ struct Search::Impl {
     }
 
     void boundary(std::int64_t j);
+
+    // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables, offered where
+    // the neighbor's end (its kind's cost included, the change's aside) stands at least min_gain above the story's own best letter or
+    // word end at this length, own_best (finite). letter: the ended gap's score with the letter's end and the next one's start. Kept
+    // out of boundary()'s gap loop, which then is main's but for one range test.
+    KZ4AP_NOINLINE void offer_changes(int fist, std::int32_t index, int length, double letter, double own_best,
+                                      std::uint32_t stamp);
 };
+
+void Search::Impl::offer_changes(int fist, std::int32_t index, int length, double letter, double own_best,
+                                 std::uint32_t stamp) {
+    // Only against an end of the story's own: a -inf own end (a positive shift past a range's first length, in a weighted-gap
+    // configuration the defaults do not use) would let every neighbor's end pass (re-review of farnsworth-1, n4).
+    if (!std::isfinite(own_best)) return;
+    const ModelTables::ChangeRow& change = model.change(fist);
+    const double need = own_best + config.gap_stretch_change_min_gain_nats;
+    if (!(need <= change.change_peak)) return;
+    const double* const log_ends = model.log_ends();
+    const std::size_t nodes = static_cast<std::size_t>(model.nodes());
+    for (int side = 0; side < 2; ++side) {
+        const int f2 = side == 0 ? change.stretch_down : change.stretch_up;
+        if (f2 < 0 || (side == 1 && length < change.stretch_up_min)) continue;
+        const ModelTables::FistRow& other = model.row(f2);
+        const double cost = side == 0 ? change.stretch_down_cost : change.stretch_up_cost;
+        const std::size_t slot = static_cast<std::size_t>(f2) * nodes;
+        for (int k = 0; k < 2; ++k) {
+            const ModelTables::Range& range = other.ends[static_cast<std::size_t>(kLetterGap + k)];
+            if (static_cast<unsigned>(length - range.lo) > static_cast<unsigned>(range.hi - range.lo)) continue;
+            const double v = -(k == 0 ? model.letter_gap_cost() : model.word_gap_cost()) + log_ends[range.offset + length - range.lo];
+            if (!(v >= need)) continue;
+            offer(mark_slots.get(), mark_seconds.get(), mark_touched, slot, letter + cost + v, index, k == 0 ? kEndLetter : kEndWord, stamp);
+            ++stats.changes_offered;
+        }
+    }
+}
 
 void Search::Impl::boundary(std::int64_t j) {
     const std::uint32_t stamp = stamp_of(j);
@@ -674,6 +782,12 @@ void Search::Impl::boundary(std::int64_t j) {
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
                 if (word_ends)
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
+                // A change of spacing (farnsworth-1), off the hot path: only where the story has a letter or word end of its own,
+                // which the local test reads against (review of farnsworth-1, M1). Never true with the change off (an empty range).
+                if (length >= row.change_lo && length <= row.change_hi)
+                    offer_changes(e.speed, index, length, letter,
+                                  std::max(letter_ends ? -letter_gap_cost + end_cost(lg, length) : -kInf,
+                                           word_ends ? -word_gap_cost + end_cost(wg, length) : -kInf), stamp);
             }
         }
         gap_partial[static_cast<std::size_t>(index)] = score;
@@ -882,7 +996,7 @@ void Search::Impl::boundary(std::int64_t j) {
         e.base = slot.score + rise - c11;
         e.start = j;
         e.kind = kMark;
-        e.speed = parent.speed;
+        e.speed = static_cast<std::uint16_t>(index / model.nodes());  // the parent's fist, or its neighbor's after a change of stretch
         e.node = static_cast<std::uint8_t>(index % model.nodes());
         e.space = 0;
         if ((slot.stamp_how & 3u) == kEndElement) {

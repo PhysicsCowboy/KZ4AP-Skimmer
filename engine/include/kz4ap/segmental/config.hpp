@@ -228,6 +228,40 @@ struct SegmentalConfig {
     // 0.01 0.064, 0.057, 0.063, 0.021; 0.002 0.062, 0.055, 0.058, 0.017; 0.0004 0.061, 0.055, 0.058, 0.039. And CPU, on a real
     // recording's near-threshold channels: 0.05 costs 14.0 ms per channel-second against 11.0 with no stretches, 0.01 costs 11.4.
     double gap_stretch_prior = 0.002;
+    // probability: that a letter or word gap moves the story's gap stretch one step, up or down (farnsworth-1): the gap ends at the
+    // neighboring stretch's letter or word length, paying ln p, and the story goes on at that stretch, within the over. A sender who
+    // changes his spacing without pausing (W1AW from one practice speed to the next, or within a passage) is followed; without it
+    // the stretch can change only at an over's end, which a story already 15 nats behind never reaches. The no-change term,
+    // ln(1 - 2p), is left out (at most 2p = 0.013 nats a gap). 0 leaves it out (main's behavior before farnsworth-1). A heuristic chosen
+    // by measurement (docs/decision-log.md, 2026-11-25): on W1AW's slow session of 2026-11-24 on 80 m (the tuning set) 0.05, 0.0067
+    // and 0.000335 read 1.01%, 1.25% and 1.25% CER with spaces (its 5 to 13 WPM passages) against main's 4.99%; with changes from g = 1 ungated every value cost
+    // DEV2's hand fists and QSOs word spaces (C2 with spaces 0.0627 to 0.0683, 0.0659 at 0.0067 and 0.000335); 0.000335 costs the
+    // same CPU as 0.0067.
+    double gap_stretch_change_prior = 0.0067;
+    // on or off: whether a story at standard spacing (g = 1) may change too. Off, the default, only a stretched story changes (down to
+    // g = 1 included), so a sender read as standard at the over's start keeps standard spacing to its end: W1AW's 13 WPM passage of
+    // 2026-11-25 on 80 m stays unread (its spacing moves from g = 1.3 to 2.2 within the passage). On (a variant, gated below) it is
+    // read, but seven real recordings report 5 more likely-false calls (143 against 138) and the decoder costs +16% CPU against
+    // +7% (docs/decision-log.md, 2026-11-25).
+    bool gap_stretch_change_from_plain = false;
+    // nats: a change is offered only at a gap whose length the neighbor's letter or word gap explains at least this much better
+    // than the story's own letter or word gap does (ln P with the kind's cost, the change's cost aside); a local test, for CPU:
+    // a change no single gap argues for is not opened. 0 offers every change where the story has a letter or word end of its own
+    // (none is offered where it has none: review of farnsworth-1). A heuristic by measurement: 1 reads W1AW as 0 does (1.25% and
+    // 3.98% CER with spaces over the 5 to 13 WPM passages of the two slow sessions; the 40 m one was in view, so not held out) for
+    // decoder CPU +7.1% against +10.4% re main (real 40 m and 80 m hours and N2GZ, the Linux machine, one thread; before the
+    // review's fix); 2 loses 40 m 2026-11-24's 10 WPM passage (6.89%). Must be finite and at least 0.
+    double gap_stretch_change_min_gain_nats = 1.0;
+    // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
+    // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
+    // ungated. With gap_stretch_change_from_plain off (the default) it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}
+    // that reads W1AW's 80 m 13 WPM passage of 2026-11-25 (73 edits to 4); on DEV2 seed 1's slice, CER with spaces, it reads B2 and S2
+    // 0.0021 and 0.0024 better than main, G2 0.0012 worse (17 edits of 753, one signal), the others within 0.0005. Ungated, VE3NEA's
+    // hand style (letter gaps e^1.5 = 4.48 dots, word gaps e^2 = 7.39 dots), which lies between two stretches, drifts up and loses
+    // its word spaces: 1 728 of C2's 1 763 more space edits at 0.0067 (measured; 69 at z = 2).
+    // A step out of g = 1 costs at least the stretch's charge at birth (-8.0 nats; search.cpp), with which this variant reads DEV2 seed
+    // 1's slice 110 514 edits against main's 110 745, every group the same or better but H2 (+7 of 13 658, one signal).
+    double gap_stretch_change_plain_min_z = 2.0;
 
     // --- A story's fist: the weight (search.hpp; text-weight-1) ---
 

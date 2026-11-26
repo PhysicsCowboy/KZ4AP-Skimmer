@@ -326,8 +326,11 @@ TEST(ModelTables, AWeightIsTheFistsShiftAndWeightZeroIsTheOldFist) {
     weighted.fist_weights_dots = {0.2, 0.0, -0.2, 0.4};
     weighted.fist_weight_prior = 0.05;
     weighted.fist_weight_stretched = true;
+    weighted.gap_stretch_change_prior = 0.0;  // the weights alone: a neighbor's -w / g differs from this stretch's
+    SegmentalConfig plain_config = weightless();
+    plain_config.gap_stretch_change_prior = 0.0;
     const ModelTables tables(weighted);
-    const ModelTables plain(weightless());
+    const ModelTables plain(plain_config);
     EXPECT_EQ(tables.fists(), 4 * plain.fists());
     EXPECT_EQ(tables.groups(), 4 * plain.speeds());
     for (int speed = 0; speed < plain.speeds(); ++speed) {
@@ -351,6 +354,7 @@ TEST(ModelTables, AWeightIsTheFistsShiftAndWeightZeroIsTheOldFist) {
       for (int stretch = 0; stretch < weighted.gap_stretches; ++stretch) {
         const double ratio = std::pow(model.speed_ratio, stretch * weighted.gap_stretch_speed_steps);
         SegmentalConfig shifted = weightless();
+        shifted.gap_stretch_change_prior = 0.0;
         shifted.model.fist_shifts_dots = {{w, w, -w, -w / ratio, -w / ratio}};
         const ModelTables own(shifted);
         for (const int speed : {0, 9, 20, 31}) {
@@ -602,6 +606,211 @@ TEST(SegmentalSearch, StandardSpacingPaysTheChargeOnceAndReadsTheSame) {
         EXPECT_EQ(text_of(without.best_text()), text);
         // One over: the fist's choice, once.
         EXPECT_NEAR(with.best_score() - without.best_score(), std::log(1.0 - config.gap_stretch_prior), 1e-6) << text;
+    }
+}
+
+TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretchesOnly) {
+    SegmentalConfig config;
+    config.gap_stretch_change_prior = 0.01;
+    config.gap_stretch_change_from_plain = true;
+    config.gap_stretch_change_plain_min_z = 0.0;  // ungated
+    const ModelTables tables(config);
+    EXPECT_NEAR(tables.log_stretch_change(), std::log(0.01), 1e-12);
+    int changes = 0;
+    for (int f = 0; f < tables.fists(); ++f) {
+        const ModelTables::ChangeRow& row = tables.change(f);
+        for (const int f2 : {row.stretch_down, row.stretch_up}) {
+            if (f2 < 0) continue;
+            ++changes;
+            EXPECT_EQ(tables.group_of(f2), tables.group_of(f));
+            EXPECT_EQ(tables.speed_of(f2), tables.speed_of(f));
+            const double step = std::pow(config.model.speed_ratio, config.gap_stretch_speed_steps);
+            EXPECT_NEAR(tables.stretch_of(f2) / tables.stretch_of(f), f2 > f ? step : 1.0 / step, 1e-9);
+            // a change ends only where the story's own letter or word gap can, so no gap outlives its own longest length
+            EXPECT_GE(tables.row(f).change_lo, std::min(tables.range(3, f).lo, tables.range(4, f).lo));
+            EXPECT_LE(tables.row(f).change_hi, std::max(tables.range(3, f).hi, tables.range(4, f).hi));
+        }
+        // a weight other than 0 has standard spacing only (fist_weight_stretched off), so nothing to change to
+        if (tables.weight_of(f) != 0.0) EXPECT_EQ(row.stretch_down + row.stretch_up, -2);
+        if (tables.stretch_of(f) == 1.0) EXPECT_EQ(row.stretch_down, -1);
+    }
+    EXPECT_GT(changes, 0);
+    // Out of standard spacing only at a gap z sigma above the word gap's median, 7 T_s e^(z sigma); a stretched fist at any length.
+    SegmentalConfig gated = config;
+    gated.gap_stretch_change_from_plain = true;
+    gated.gap_stretch_change_plain_min_z = 2.0;
+    const ModelTables gated_tables(gated);
+    const viterbi::ViterbiConfig& model = gated.model;
+    for (const int speed : {0, 10, 20}) {
+        const int plain = gated_tables.first_fist(speed);
+        const double dot = model.dot_min_ms * std::pow(model.speed_ratio, speed) / 1000.0 / model.sample_interval_s;
+        EXPECT_EQ(gated_tables.change(plain).stretch_up_min, static_cast<int>(std::ceil(7.0 * dot * std::exp(2.0 * 0.3))));
+        EXPECT_EQ(gated_tables.change(plain + 1).stretch_up_min, 0);
+        EXPECT_EQ(tables.change(plain).stretch_up_min, 0);
+    }
+    SegmentalConfig not_plain = config;
+    not_plain.gap_stretch_change_from_plain = false;
+    const ModelTables not_plain_tables(not_plain);
+    for (int speed = 0; speed < not_plain_tables.speeds(); ++speed) {
+        const int plain = not_plain_tables.first_fist(speed);
+        EXPECT_EQ(not_plain_tables.change(plain).stretch_up, -1);
+        if (not_plain_tables.stretch_of(plain + 1) > 1.0) EXPECT_EQ(not_plain_tables.change(plain + 1).stretch_down, plain);
+    }
+    // Off, main's behavior before farnsworth-1: no neighbors, no cost.
+    SegmentalConfig off;
+    off.gap_stretch_change_prior = 0.0;
+    const ModelTables off_tables(off);
+    for (int f = 0; f < off_tables.fists(); ++f) EXPECT_EQ(off_tables.change(f).stretch_down + off_tables.change(f).stretch_up, -2);
+    EXPECT_DOUBLE_EQ(off_tables.log_stretch_change(), 0.0);
+    SegmentalConfig bad;
+    bad.gap_stretch_change_prior = 0.5;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad.gap_stretch_change_prior = -0.1;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad = SegmentalConfig{};
+    bad.gap_stretch_change_plain_min_z = -1.0;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad = SegmentalConfig{};
+    bad.gap_stretch_change_min_gain_nats = -1.0;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad.gap_stretch_change_min_gain_nats = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad.gap_stretch_change_min_gain_nats = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+}
+
+TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
+    // 25 WPM characters (18 samples a dot), the gaps on a time base of 34 samples (g = 1.89), then, with no pause (a word gap of
+    // the first part's), of 60 (g = 3.33, a factor 1.76, about one step of 1.61, as W1AW's moves from one practice speed to the next,
+    // farnsworth-1): with the stretch change the whole text is read with its word spaces; without it the story keeps its first
+    // stretch through the over and reads the second part's letter gaps as word gaps (at one of the two gains at least). (A move of
+    // several steps at once reads its first gaps at the old spacing: one step a gap.) With the default local test (a step must
+    // explain a gap 1 nat better than the story's own reading) the change waits for the first word gap: a letter gap read as a word
+    // gap at the old stretch is only 0.8 nats worse, so the first word after the change may read letter by letter ("N O W").
+    SegmentalConfig defaults = weightless();
+    EXPECT_GT(defaults.gap_stretch_change_min_gain_nats, 0.0);
+    const ModelTables default_tables(defaults);
+    SegmentalConfig with_change = weightless();
+    with_change.gap_stretch_change_min_gain_nats = 0.0;  // every change where the story has a letter or word end of its own
+    SegmentalConfig without_change = weightless();
+    without_change.gap_stretch_change_prior = 0.0;
+    const ModelTables with_tables(with_change), without_tables(without_change);
+    const std::string first = "CQ DE W1AW PSE K TEST", second = "NOW SLOWER THE TEXT GOES ON";
+    int without_right = 0;
+    for (const double gain : {4.0, 100.0}) {
+        Keyed keyed = keyed_text(first, 18, 300, 0, 34);
+        const Keyed rest = keyed_text(second, 18, 7 * 34, 400, 60);
+        keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
+        RunningSums a, b, c;
+        Search with(with_change, with_tables, a), without(without_change, without_tables, b), by_default(defaults, default_tables, c);
+        feed(keyed, gain, a, &with);
+        feed(keyed, gain, b, &without);
+        feed(keyed, gain, c, &by_default);
+        EXPECT_EQ(text_of(with.best_text()), first + " " + second) << "gain " << gain;
+        const std::string read = text_of(by_default.best_text());
+        const std::string tail = " SLOWER THE TEXT GOES ON";
+        EXPECT_EQ(read.substr(0, first.size() + 1), first + " ") << "gain " << gain;
+        ASSERT_GE(read.size(), tail.size());
+        EXPECT_EQ(read.substr(read.size() - tail.size()), tail) << "gain " << gain;
+        // Without the change the story may still read this key right by luck of the stretch it was born at, or end its over at the
+        // junction where the evidence is strong; at one gain at least it does not.
+        without_right += text_of(without.best_text()) == first + " " + second ? 1 : 0;
+    }
+    EXPECT_LT(without_right, 2);
+}
+
+TEST(SegmentalSearch, AChangeNoGapArguesForIsNotOffered) {
+    // With a local gain no gap can reach, no change is offered at all (counted), and the text is that without the change. Before the
+    // review of farnsworth-1 (M1) a change was offered whatever the gain where the story had no letter or word end of its own:
+    // 27 643 offers on this key with the weights. The default's gain offers some. The score may differ from the one without the
+    // change in principle: a gap's survival takes its neighbors' ends too, and so the beam and the ceiling (an optimistic bound).
+    Keyed keyed = keyed_text("CQ DE W1AW PSE K TEST", 18, 300, 0, 34);
+    const Keyed rest = keyed_text("NOW SLOWER THE TEXT GOES ON", 18, 7 * 34, 400, 60);
+    keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
+    for (const bool weights : {false, true}) {
+        SegmentalConfig never = weights ? SegmentalConfig{} : weightless();
+        never.gap_stretch_change_min_gain_nats = 1000.0;
+        SegmentalConfig off = weights ? SegmentalConfig{} : weightless();
+        off.gap_stretch_change_prior = 0.0;
+        const SegmentalConfig defaults = weights ? SegmentalConfig{} : weightless();
+        const ModelTables never_tables(never), off_tables(off), default_tables(defaults);
+        for (const double gain : {4.0, 100.0}) {
+            RunningSums a, b, c;
+            Search with(never, never_tables, a), without(off, off_tables, b), by_default(defaults, default_tables, c);
+            feed(keyed, gain, a, &with);
+            feed(keyed, gain, b, &without);
+            feed(keyed, gain, c, &by_default);
+            EXPECT_EQ(with.stats().changes_offered, 0) << "weights " << weights << ", gain " << gain;
+            EXPECT_EQ(without.stats().changes_offered, 0);
+            EXPECT_GT(by_default.stats().changes_offered, 0) << "weights " << weights << ", gain " << gain;
+            EXPECT_EQ(text_of(with.best_text()), text_of(without.best_text())) << "weights " << weights << ", gain " << gain;
+        }
+    }
+}
+
+TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
+    // The change off (p = 0) is main 76dc826's search: its texts and best scores on these keys, printed by main's own build of this
+    // file's helpers with the default configuration (Linux, g++ 11.4; review of farnsworth-1, m3). The scores to a relative 1e-8:
+    // MSVC's rounding reads all three gain-4 keys off g++'s (by 5.7e-6, 4.9e-6 and 1.1e-5 nats; the gain-100 ones agree exactly); a
+    // change of reading moves a score by far more.
+    struct Pinned {
+        const char* name;
+        double gain;
+        const char* text;
+        double score;
+    };
+    const Pinned pinned[] = {
+        {"standard", 4.0, "CQ CQ DE W1AW W1AW K", 7141.6253846216277},
+        {"standard", 100.0, "CQ CQ DE W1AW W1AW K", 187848.18537997652},
+        {"farnsworth", 4.0, "PARIS PARIS PARIS", 4017.4522976243848},
+        {"farnsworth", 100.0, "PARIS PARIS PARIS", 108549.93229364255},
+        {"sender", 4.0, "CQ DE W1AW PSE K TEST NOW SLOWER THE TEXT GOES ON", 12040.667595858835},
+        {"sender", 100.0, "CQDEW1AWPSEKTESTNOW SLOWER THE TEXT GOES ON", 320567.94883118413},
+    };
+    SegmentalConfig off;
+    off.gap_stretch_change_prior = 0.0;
+    const ModelTables tables(off);
+    for (const Pinned& p : pinned) {
+        Keyed keyed;
+        const std::string name = p.name;
+        if (name == "standard") keyed = keyed_text("CQ CQ DE W1AW W1AW K", 18, 300, 400);
+        if (name == "farnsworth") keyed = keyed_text("PARIS PARIS PARIS", 18, 300, 400, 34);
+        if (name == "sender") {
+            keyed = keyed_text("CQ DE W1AW PSE K TEST", 18, 300, 0, 34);
+            const Keyed rest = keyed_text("NOW SLOWER THE TEXT GOES ON", 18, 7 * 34, 400, 60);
+            keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
+        }
+        RunningSums sums;
+        Search search(off, tables, sums);
+        feed(keyed, p.gain, sums, &search);
+        EXPECT_EQ(text_of(search.best_text()), p.text) << name << ", gain " << p.gain;
+        EXPECT_NEAR(search.best_score(), p.score, 1e-8 * std::abs(p.score)) << name << ", gain " << p.gain;
+        EXPECT_EQ(search.stats().changes_offered, 0);
+    }
+}
+
+TEST(SegmentalSearch, StandardAndFarnsworthSpacingReadTheSameWithTheStretchChange) {
+    // Where the spacing does not change, the same text as without the change.
+    SegmentalConfig with_change = weightless();
+    EXPECT_GT(with_change.gap_stretch_change_prior, 0.0);  // the defaults: p = 0.0067, z = 2
+    SegmentalConfig without_change = weightless();
+    without_change.gap_stretch_change_prior = 0.0;
+    const ModelTables with_tables(with_change), without_tables(without_change);
+    for (const int gap_dot : {0, 34, 96}) {
+        for (const std::string text : {"CQ CQ DE W1AW W1AW K", "TEST TEST", "PARIS PARIS PARIS"}) {
+            const Keyed keyed = keyed_text(text, 18, 300, 400, gap_dot);
+            RunningSums a, b;
+            Search with(with_change, with_tables, a), without(without_change, without_tables, b);
+            feed(keyed, 8.0, a, &with);
+            feed(keyed, 8.0, b, &without);
+            EXPECT_EQ(text_of(with.best_text()), text_of(without.best_text())) << text << ", gap dot " << gap_dot;
+            // (a short Farnsworth over, "TEST TEST", reads letter by letter either way: one stretch at birth is not worth 8 nats there)
+            if (gap_dot == 0) EXPECT_EQ(text_of(with.best_text()), text) << text;
+            // Standard spacing takes no change: the same score. A stretched sender's story may step to a neighboring stretch
+            // that fits its gaps better (the grid is a factor 1.61 apart), so it scores at least as high.
+            if (gap_dot == 0) EXPECT_NEAR(with.best_score(), without.best_score(), 1e-6) << text;
+            else EXPECT_GE(with.best_score(), without.best_score() - 1e-6) << text << ", gap dot " << gap_dot;
+        }
     }
 }
 
