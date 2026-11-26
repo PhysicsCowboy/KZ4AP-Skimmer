@@ -3545,3 +3545,31 @@ TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
     EXPECT_TRUE(run(16.0, "DE K5IU ", "K5IU", 2));
     EXPECT_TRUE(run(16.0, "K1ABC OK ", "K1ABC", 2));
 }
+
+TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
+    // The arbitration's rivals come from an index, not a scan: a prefix any number of characters shorter (K5N in K5NXY, prefix_held)
+    // and a call two edits away (DL1AXY beside DL1ABC, far_variant_ratio) are still found, each way round.
+    const auto prefix = [](double held) {
+        CallSearchConfig config;
+        config.prefix_held = held;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE K5NXY DE K5NXY DE K5NXY DE K5NXY ", 0.0);
+        s.text(1, 1000.0, "K5N OK K5N OK K5N OK ", 40.0);
+        s.search.advance(90.0);
+        EXPECT_NE(s.row("K5NXY"), nullptr);
+        return s.row("K5N") != nullptr;
+    };
+    EXPECT_TRUE(prefix(0.0));
+    EXPECT_FALSE(prefix(1.0));
+    const auto far = [](int strong) {
+        Stage s;
+        s.born(1, 1000.0);
+        for (int k = 0; k < strong; ++k) s.text(1, 1000.0, "DE DL1ABC ", 10.0 * k);
+        s.text(1, 1000.0, "DL1AXY OK DL1AXY OK ", 10.0 * strong);
+        s.search.advance(10.0 * strong + 60.0);
+        return s.row("DL1AXY") != nullptr;
+    };
+    EXPECT_TRUE(far(4));    // 4 against 2: not more than twice
+    EXPECT_FALSE(far(5));   // 5 against 2
+}
