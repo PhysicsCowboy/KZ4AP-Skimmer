@@ -3557,9 +3557,9 @@ TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
         config.truncation_evidence = 0.0;  // else K5NXY weighs K5N down by containment, whatever the rivals
         Stage s(config);
         s.born(1, 1000.0);
-        s.text(1, 1000.0, "DE K5NXY DE K5NXY DE K5NXY DE K5NXY ", 0.0);
-        s.text(1, 1000.0, "K5N OK K5N OK K5N OK ", 40.0);
-        s.search.advance(90.0);
+        s.text(1, 1000.0, "DE K5NXY DE K5NXY DE K5NXY DE K5NXY DE K5NXY DE K5NXY DE K5NXY ", 0.0);  // 7 > 2 x 3
+        s.text(1, 1000.0, "K5N OK K5N OK K5N OK ", 70.0);
+        s.search.advance(120.0);
         EXPECT_NE(s.row("K5NXY"), nullptr);
         return s.row("K5N") != nullptr;
     };
