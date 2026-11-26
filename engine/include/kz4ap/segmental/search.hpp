@@ -119,7 +119,7 @@ public:
         int stretch_up = -1;
         double stretch_down_cost = 0.0;  // nats: ln p (SegmentalConfig::gap_stretch_change_prior)
         double stretch_up_cost = 0.0;    // nats: ln p, or out of g = 1 the stretch's charge at birth when that is more (-8.0 nats)
-        int stretch_up_min = 0;
+        int stretch_up_min = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
         // samples: the lengths at which some change's end can be offered (its neighbors' letter and word gaps, the gate's minimum
         // included), so the search's loop reads the neighbors' rows only there; empty (lo > hi) for none.
         int change_lo = 1;
@@ -127,7 +127,7 @@ public:
         // nats: the most any neighbor's letter or word end can score at any length, its kind's cost included, so the loop skips the
         // neighbors' tables where the story's own end already stands above it less the local test's gain (exact: nothing that
         // would pass is skipped).
-        double change_peak = -std::numeric_limits<double>::infinity();  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
+        double change_peak = -std::numeric_limits<double>::infinity();
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }
@@ -245,6 +245,7 @@ struct SearchStats {
     std::int64_t touches = 0;         // open elements touched, summed over the boundaries
     std::int64_t opened = 0;          // elements opened
     std::int64_t largest_live = 0;    // the most open elements after a boundary's pruning
+    std::int64_t changes_offered = 0;  // ends offered at a neighboring stretch (SegmentalConfig::gap_stretch_change_prior)
     friend bool operator==(const SearchStats&, const SearchStats&) = default;
 };
 
