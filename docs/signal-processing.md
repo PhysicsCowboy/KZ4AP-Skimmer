@@ -60,10 +60,9 @@ I/Q (fs) ─┬─► spectrum analyzer ─┬─► signal detector ─► trac
                                                 callsign stage ─► list of calls
 ```
 
-The input is the radio's whole band, 192 kHz wide, or a receiver's audio made analytic (section 1),
-its DC removed on segmental's path. The **spectrum analyzer and detector** look at it every 21.33 ms
-(segmental's detector: 85.3 ms) and make each station a *track* with a frequency; for each track the
-**channelizer** cuts a stream about ±150 Hz wide at 1500 samples/s, and a **decoder** per channel
+The input is the radio's 192 kHz band or a receiver's audio made analytic (section 1). The **spectrum
+analyzer and detector** (every 21.33 ms; segmental's, 85.3 ms) make each station a *track*; the
+**channelizer** cuts it a stream about ±150 Hz wide at 1500 samples/s, and a **decoder** per channel
 turns it into characters (five decoders, section 8).
 
 ## 1. Input
@@ -71,8 +70,7 @@ turns it into characters (five decoders, section 8).
 A stereo WAV, I left, Q right: b-bit integers (b = 16, 24, 32) over
 2^(b−1), in [−1, 1) FS, or 32-bit floats. Outside the bench
 other rates go exactly to the largest decoder rate below (250 to
-192 kHz: × 96/125, flat to ±86 kHz); `--mirror` conjugates a mirrored receiver's samples. On
-segmental's path a 10 s DC blocker comes first (section 6). Frequencies are offsets from the
+192 kHz: × 96/125, flat to ±86 kHz); `--mirror` conjugates a mirrored receiver's samples. Frequencies are offsets from the
 center (Hz); the center (`--center-khz`, header or file
 name) only labels them (A.1).
 `kz4ap-listen` makes one frequency audible (A.13); `kz4ap-fading` measures a station's fading (A.14).
@@ -81,14 +79,13 @@ name) only labels them (A.1).
 48 kHz (derived: the decoders' lowest rate) as above, is filtered to its analytic signal, h(t) = w(t)[sinc t + j(1 − cos πt)/(πt)]
 (Kaiser; A.1): a cos 2πft becomes a e^(j2πft). Frequencies are audio tones (Hz); a
 full-scale sine reads 0 dBFS. The receiver's **passband**, default **300–3000 Hz** (heuristic),
-bounds the detector's floor and peaks and the hiss estimator's bins: outside it lie near-silence and
-no station. With dial F and pitch p (600 Hz, heuristic), RF = F + (f − p) on the upper sideband;
+bounds the detector's floor and peaks and the hiss estimator's bins. With dial F and pitch p (600 Hz, heuristic), RF = F + (f − p) on the upper sideband;
 on the lower, the signal conjugated and the passband negated, F − (f − p). SNRs are receiver-audio values (A.1).
 
 ## 2. The FFT size N and bin width Δf
 
 N is the largest power of two that keeps the bins at least 20 Hz wide:
-8192 at 192 kHz, so Δf = 23.44 Hz and each transform spans 42.7 ms.
+8192 at 192 kHz: Δf = 23.44 Hz, a transform 42.7 ms.
 Heuristic: stations tens of Hz apart separate, and a keyed signal's energy
 falls in one to three bins up to about 40 WPM (derived).
 
@@ -103,8 +100,7 @@ Appendix: A.3.
 
 ## 4. Spectrum analyzer
 
-Every hop the analyzer takes the FFT of the last N samples under a Hann
-window; bin k's power, a complex tone of amplitude A on a bin reading A² FS², is
+Each hop's FFT (section 3) is Hann-windowed; bin k's power, a complex tone of amplitude A on a bin reading A² FS², is
 
   P[k] = |X[k]|² / (Σw)²  (FS²),
 
@@ -167,7 +163,7 @@ A peak within **D = 30 Hz** of a track belongs to it. Its frequency: a
 parabola through the peak bin and its neighbors (dB).
 
 **Following a station.** Each frame a track moves to the strongest
-qualifying peak within 12 Hz of where it is, or stays. It does not move to a peak within D of an older track; of two that
+qualifying peak within 12 Hz, or stays. It does not move to a peak within D of an older track; of two that
 close the younger dies. So a station 30 Hz or more from another has its
 own channel, and an answering station closer shares one. A track stays
 active while its level, the highest bin within ±6 Hz, is at most 3 dB
@@ -207,12 +203,11 @@ shifts the station to 0 Hz, low-pass filters and keeps one sample in 128: **r = 
   Envelope, Matched and the bank it never moves, nor reads the time before.
 - **Filter.** A linear-phase low-pass of 4097 taps (21.3 ms; the longest
   the shared FFT allows, derived), cut off at **±150 Hz** (−6 dB relative to
-  the passband; heuristic, sized for keying up to about 60 WPM). Its noise bandwidth is 252 Hz;
-  its delay 10.7 ms.
+  the passband; heuristic, sized for keying up to about 60 WPM). Noise bandwidth 252 Hz,
+  delay 10.7 ms.
 - **Computation.** One FFT of the band per hop serves all channels; each
   takes its 64 bins, applies the filter's response and inverts them
-  (overlap-save): shifting, filtering and decimating, up to rounding
-  (derived).
+  (overlap-save), equal to those three steps up to rounding (derived).
 
 **Re-centering (Matched only):** within ±12 Hz of the detector's frequency
 (A.8b).
@@ -481,77 +476,74 @@ Other decoders: A.9.
 
 ## 10. Live operation
 
-The app, `kz4ap-skimmer`, runs segmental by default; below is its detector path (other decoders
-keep theirs). Values heuristic unless marked; A.9b.
+The app (`kz4ap-skimmer`) runs segmental by default, on the detector's path; others keep theirs.
+Values heuristic unless marked; A.9b.
 
-**Pipeline.** A source fills a ring of at least 4 s, 5.46 s at every radio rate
-(power-of-two capacity, derived). On overflow the ring empties at once: one gap.
-One thread runs spectrum, detector and blocks; `worker_threads` (half the machine's)
-run the channels; output does not depend on their number (A.9b).
+**Pipeline.** A source fills a ring of ≥ 4 s (5.46 s at every radio rate, a power of two:
+derived), emptied at once on overflow (one gap). One thread runs spectrum, detector and
+blocks, and `worker_threads` (half the machine's) run the channels; output does not depend on their number (A.9b).
 
-**Replay.** A new channel's decoder first reads the band's last 2 s of kept blocks (94),
-then goes live, its symbols at their true times. At most 100 replays start per second of stream (2.13 per block), by track id;
-the rest wait undecoded. With a track budget in force, none replays.
+**Replay.** A new channel's decoder first reads the last 2 s of kept blocks (94), then goes
+live, symbols at their true times; at most 100 replays start per second of stream (2.13 per
+block), by track id, the rest waiting undecoded; none under a track budget.
 
 **Judge,** once per second of stream, on the decoder's evidence over W = 12 s, each filter
 scale's own: best story's score S and a free key's F (two-state chain, 5 switches/s):
-R = (ΔS − max(0, ΔF)) / W (nats/s), E = ΔS / W, read on the scale of largest R (heuristic, a filter
-bank's maximum): the widest also hears a stronger neighbor's keying,
-which an on-off key explains and one Morse story cannot (`judge_streams` 0: the widest only). Text sums, each symbol ln(q/p) against
-the on-air prior p, floored at −12 nats: *tiny* (q fitted to real junk) and *garbage*
-(q = 1/62). *Proven*: tiny has reached −6 nats and garbage never +6 nats. Rules in order:
-from 4 s, R < 3 nats/s and tiny ≥ +8 nats or garbage ≥ +6 nats: retire; from 12 s, R < −8 nats/s
-and (unproven, or E ≥ 1000 nats/s with −R > 0.1% of E): retire; unproven with R < 3 nats/s: retire if under
-5 nats/s over 8 s, or at 14 s; proven: under 1 nat/s over 30 s retires, place left open.
-A copy (section 6) retires first, its place left open.
+R = (ΔS − max(0, ΔF)) / W (nats/s), E = ΔS / W, on the scale of largest R (heuristic, a filter
+bank's maximum; `judge_streams` 0: the widest only). Text sums ln(q/p) against the on-air prior p,
+floored at −12 nats: *tiny* (q fitted to real junk) and *garbage* (q = 1/62); *proven*: tiny has
+reached −6 nats and garbage never +6. Rules in order: from 4 s, R < 3 nats/s and tiny ≥ +8 nats or
+garbage ≥ +6 nats: retire; from 12 s, R < −8 nats/s and (unproven, or E ≥ 1 000 nats/s with −R > 0.1%
+of E): retire; unproven with R < 3 nats/s: retire if under 5 nats/s over 8 s, or at 14 s; proven: under
+1 nat/s over 30 s retires, its place left open (A.9b). A copy (section 6) retires first, its place left open.
 
-**Holds.** A retired place (±D) closes 8 s, doubling to 120 s; 4 such retirements
-within 750 Hz in 60 s close ±750 Hz from 30 s, likewise. A repeat is a retirement after
-the hold before it ended. A place's first retirement leaves it open: a station
-read badly at first, or listening, gets a second track.
+**Holds.** A place retired by the first three rules (±D) closes 8 s, doubling to 120 s on repeats (a retirement after the
+hold before it ended); 4 retirements within 750 Hz in 60 s close ±750 Hz from 30 s, likewise. A place's
+first retirement leaves it open (A.9b).
 
-**List.** A row is listed once proven by the same test; a new track within 30 Hz of a
-row ended under 60 s ago goes on with it. Rows keep about 4 000 symbols, `--decoded` all. A row leaves out
-what it heard from a listed neighbor's row (section 6), a word space in its place (A.9b).
+**List.** A row is listed once proven; a new track within 30 Hz of a row ended under 60 s ago
+continues it. Rows keep about 4 000 symbols (`--decoded` all), less what a listed neighbor's row
+heard (section 6), a word space in its place (A.9b).
 
-**Overload.** A pipeline more than 1 s behind keeps ¾ of its tracks, at least 8, those
-with the least evidence closing first (A.9b). A radio silent 5 s is flagged.
+**Overload.** A pipeline over 1 s behind keeps ¾ of its tracks (at least 8), the least evidence
+closing first (A.9b); a radio silent 5 s is flagged.
 
 ## 11. Callsign stage
 
-`CallSearch` reads any decoder's text; values heuristic unless marked (A.12).
+`CallSearch` reads any decoder's text; values heuristic unless marked (A.12, A.10).
 
-**Words.** Each second it reads text 10 s old (changes: 200 s back, keeping old readings). Words end at a
-space, prosign, BK run together (its own word) or punctuation; neighbors' symbols count.
+**Words.** Each second, text 10 s old (rereads 200 s back, old readings kept). Words end at a space, prosign, BK (its
+own word) or punctuation; neighbors' symbols count.
 
-**Readings.** Form (RR 19.68; sourced): an allocated prefix of 1–2 characters (3DA0: 3), a
-digit, 1–4 letters (US: 1–3), or a letter-digit prefix and letters (C6AGU). 1 point: a word alone or glued to a
-keyword or itself. 0.75: short words joined (N 5 JJ), unless periodic. 0.5: a stray E, T, I
-before or E, T, K after, or an X before (TU run on: XW3RJ). A Viterbi cuts unsplit words
-(DEK8DXK8DXK8DXK); a call there (1 point) needs a repeat, DE before, or DE after and K; an
-unplaceable last E, I, K: both (0.5).
+**Readings.** Form (RR 19.68; sourced): an allocated prefix of 1–2 characters (3DA0: 3), a digit, 1–4 letters (US:
+1–3), or a letter-digit prefix and letters (C6AGU). 1 point: a word alone or glued to a keyword or itself; 0.75: short
+words joined (N 5 JJ), unless periodic; 0.5: a stray E, T, I before, E, T, K after, or an X before (TU run on). A
+Viterbi cuts unsplit words (DEK8DXK8DXK); a call there needs a repeat, DE before, or DE after and K; an unplaceable
+last E, I, K: both (0.5).
 
-**Role.** Before DE or 5NN: *named*. After DE, CQ, CQ and an event word (A.12), TEST, or before K: *signed*. Else *bare*.
+**Role.** Before DE or 5NN: *named*. After DE, CQ (and an event word), TEST, or before K: *signed*. Else *bare*.
 
-**Evidence.** Readings overlapping within 300 Hz are one. *Counted* points add
-band-wide over 30 min, a transmission once, none where a variant holds it. Reported at 2 points, named
-too; listed, 1 framed (signed, named, doubled), else 2
-(variant: 1, a high-margin word). ETISHANMU5 alone: 2 words.
-Unlisted, bare (signed): 1x1 (N4A) 3 (2); cut number (2T7A) 5 (2); four letters after the
-digit, lone prefix digit, two digits (W100AW), 5NN word (DJ5NN) 4 (3; variant: list only), whole or glued only;
-keyword+5NN (UR5NN) signed. Half toward these bars (heuristic), unsigned: 1x1s and lone prefix digits within 10 Hz
-(measured), 120 s (heuristic) of a reported call's own reading containing them (DL3I), unless already reported signed. A 5NN word also passes framed (DE either
-side; doubled) in two overs (heuristic). Listed calls skip bars.
+**Evidence.** Readings overlapping within 300 Hz are one. Points add band-wide over 30 min, a transmission once, none
+where a variant holds it. Reported at 2 points, a named word too; listed, 1 framed (signed, named, doubled), else 2.
+ETISHANMU5 alone: 2 whole words. Unlisted, bare (signed): 1x1 3 (2); cut number 5 (2); four letters after the digit,
+lone prefix digit, two digits (W100AW), 5NN word (DJ5NN), dit run (E5E) 4 (3; variant: list only), whole or glued
+only (dit runs, tiny pieces: whole only); keyword+5NN (UR5NN) signed; a 5NN word also passes framed in two overs. Half toward the 1x1, prefix-digit and
+general bars: an unlisted call's occurrences within 10 Hz (measured) and 120 s of a reported call's own reading
+containing it (DL3I; other forms: starting or ending it, WB4HR), unless reported signed. Listed calls skip bars.
 
-**Variants.** A call one edit from, prefix of or extension of a better-supported
-call within 150 Hz is held there; two edits (4+ characters, or K1T and K1BX) need over twice the points. One-edit
-ties: the earlier, or within 1 s the later. Listed calls weigh triple
-(not X-stripped); unlisted, the four forms hold nothing unreported. A word joined to letters after it (K4VR T) counts
-for the longer given 1.5 points besides (variants: always, neither). Rows
-leave when points fail.
+**Short calls** (`short-busts-1`). An unlisted call whose characters cost under 12.5 nats as noise text (Σ(e ln 2 +
+1.41), e a character's elements: E5E 9.08) is judged at one place, never pooled: its readings within 300 Hz of one
+of them (up to 600 Hz across). Chance text reads such a string about e^(8.23 − cost) times per 30 min over a band
+(measured; slope −1 per nat derived); 12.5 chosen in-sample. Dit runs never pool.
 
-**List.** A row per base call, placed where last signed, else bare, else named;
-*signed* if any reading was (listable alone).
+**Variants.** A call one edit from, prefix of or extension of a better-supported call within 150 Hz is held there; two
+edits (4+ characters, or K1T and K1BX) need over twice the points. One-edit ties: the earlier, or within 1 s the later.
+Listed calls weigh triple (not X-stripped); the five forms hold nothing unreported. A word joined to letters after it
+(K4VR T) counts for the longer given 1.5 points besides (variants: always, neither). Rows leave when the points their
+report used (pooled, or at one place) fail. Off, variants: a reported Morse-near rival heard within 30 Hz with twice
+the points holds a garble; a sure listed word passes alone.
+
+**List.** A row per base call, placed where last signed, else bare, else named; *signed* if any reading was.
 
 # A. Appendix: derivations, provenance, limitations, parameters, definitions
 
@@ -5415,6 +5407,10 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Callsign stage: a 1x1's bar | an unlisted call of three characters (N4A, W6S, G2M) needs at least this many points, whatever else it passes on; signed means a counted occurrence (in the pooled window, not held by a variant) signed, not the List's *Signed* | `short_points` 3, `short_points_signed` 2 | heuristic, chosen by measurement; 3 characters are 0.63% to 0.73% of the calls the RBN spots, measured (A.12) |
 | Callsign stage: a cut number's shape | a digit 2 to 9, A, N or T, then the digit, outside 9A, 7N, 8N (2T7A, 3N4D): unlisted, it needs at least this many points, fewer when a counted occurrence signed, as a 1x1 (2; 1: from a list only; 0: as any call) | `cut_number_form` 2, `cut_number_points` 5, `cut_number_points_signed` 2 | heuristic, the bar chosen by measurement; 4 of 11 370 spotted calls have the shape, measured; not 1 or 0 first, derived: a number's 1 and 0 are sent cut themselves (A.12) |
 | Callsign stage: signed | some reading had the role signed, at any place and time; never undone | `is_signed` (`CallRow::framed`) | heuristic (A.12) |
+| Callsign stage: pooling only for rare strings | an unlisted call pools over the band only with at least this many characters and this noise cost (Σ ν(c) over its characters, `noise_text_nats`: E5E 9.08 nats, K1A 11.16, KR8L 16.04); any other is judged at one place at a time (the unheld occurrences within `same_place_hz`, 300 Hz, of one of them: up to 600 Hz across), and a listed call always pools (0: every call pools) | `pool_min_chars` 0, `pool_min_nats` 12.5 nats | heuristic, chosen by measurement in-sample on the 23 real recordings, no held-out set (A.12); the chance rate it bounds measured: e^(8.92 − 0.993 c) readings per string per recording-hour, about e^(8.23 − c) per 30 min over a band, slope −0.993 per nat against the model's −1 (derived) |
+| Callsign stage: a dit run | a call of E, I, S, H and 5 alone (E5E, S55S), unlisted: at least this many points, fewer when a counted occurrence signed, at one place, never pooled; holds no rival back unreported (2; 1: from a list only; 0: as any call of tiny pieces) | `dit_run_form` 2, `dit_run_points` 4, `dit_run_points_signed` 3, `is_dit_run` | heuristic, the forms' bars (A.12); no such call confirmed on the 23 real recordings, ours or CW Skimmer's, measured |
+| Callsign stage: an established rival | a reported call one edit away (or a prefix or extension), heard (an own occurrence) within this many Hz of the place and `window_s` of now, with at least this many times the call's best points at one place, holds an unlisted call there, whatever their points within `variant_hz`; with kinds 1 only for edits Morse makes likely (`morse_near`; 0: any) (ratio 0, the default: off; a variant) | `established_ratio` 0 (measured at 2 and 3), `established_hz` 30 Hz, `established_kinds` 1 | heuristic, chosen by measurement (A.12); 30 Hz lf-1's co-location radius |
+| Callsign stage: truncation for every form | with truncation evidence on, an unlisted call that a reported longer call starts or ends with (WB4HR in WB4HRL) counts its contained occurrences at `contained_weight` toward the general bars (framed, bare, named, tiny), as a 1x1's do toward its own; not toward the cut-number, unusual, CW-word, special or dit-run bars (0: the 1x1 and prefix-digit forms only) | `truncation_all` 1 | heuristic, the 1x1's rule extended; chosen by measurement (A.12) |
 | App: decoder-only mode | off by default; on, no stage runs | `UserChoices::decoder_only`, `--decoder-only` | owner (2026-11-18) |
 | App: call list | every call by default; signed calls only an option | `UserChoices::signed_only`, `--signed-only` | owner (2026-11-18) |
 | App: known-call download | on the button only; file 16 MiB at most, listing 1 MiB; fails after 30 s without data | `kMaxListBytes`, `kMaxListingBytes`, `kTransferTimeoutMs` | owner (the button); limits heuristic |
@@ -6196,6 +6192,16 @@ always; with 2 both sides lose theirs, unless both are then at 0, when neither d
 `joined_points`. The report test is unchanged, but the pooled points change with the comparison: `pooled_support` leaves out the
 places where `held_at` holds the call, so a fragment held there under the covers loses those occurrences from its pooled points. A held call is not reported. Pooled (the default): a reported call held here, or beaten here by a call being reported, leaves when its pooled points no longer pass, judged at the earlier of now and its own last reading: its occurrences within `window_s` before it, against rivals' occurrences within `window_s` of it on either side (so a rival's later readings count up to `window_s` after it). At the stream's present the two-sided window is the one-sided one: occurrences ahead of a reading's end lie within `history_s` (200 s, re-read corrections) or a second (other tracks), inside `window_s`. Unreported candidates are pruned `window_s` + `variant_s` (3 600 s) after their last reading, the longest a rival can count for a judgment (derived). Heuristic, motivated by the evidence rule (a reported call stood on readings that have since aged out of the window, and a rival heard over `window_s` after them is not evidence against them); chosen by measurement. Judged at the present, the 2026-11-17 80 m recording's WK0B (five signed readings to 1 045 s) was taken off at 2 647 s by W5FB's three at its place (stage-aging, 2026-11-18: on the seven 2026-11-17 recordings one confirmed call more, no other change). With `pool_places` 0: if it was reported, it leaves when the rival's best at one place is above its own best, or when its readings more than `variant_hz` from this place, taken at any one place of their own, do not pass the test above, a word named not counting there (`withdraw_own_place`); else it stays. A reported call withdraws the reported calls it beats by the same test, its best at one place against theirs.
 
+**Short busts** (`short-busts-1`). Four rules for an unlisted call, each with its own setting; at 0 each is the rule before.
+
+(a) *Pooling only for calls chance text makes rarely* (`pool_min_chars`, `pool_min_nats`). A call's *noise cost* is `noise_text_nats`(b) = Σ ν(c) over its base's characters, ν(c) = e(c) ln 2 + ln 4.09375 nats, e(c) the character's count of dots and dashes (`noise_char_nats`, the segmentation's model of noise text): E5E 9.08 nats, W8T 10.47, K1A 11.16, KR8L 16.04. `pools`(c) is true for a listed call, and for an unlisted one when it has at least `pool_min_chars` characters and a noise cost of at least `pool_min_nats`. Such a call is judged as before, on its pooled points. Any other is judged *at one place at a time* (`stands`): its occurrences within `window_s`, each tested once for whether a variant holds the call there (`held_at`), then for each place f an unheld occurrence gives (one within 1 Hz of a place already tried is not tried again: a track's occurrences share its frequency), the pooled points of the unheld occurrences within `same_place_hz` of f, 300 Hz either side, so a place can gather readings up to 600 Hz apart (W8T read once each at 1 000, 1 300 and 1 600 Hz passes at the 1 300 Hz place; at 1 000, 1 301 and 1 602 Hz it does not: the review's probe), wider than the arbitration's `variant_hz` (150 Hz) and than one decoder's signal (transmissions grouped as for the pooled points, each form's counted points and signed occurrence among them); the call passes when it passes at some such place, and that support is the one the report test, the withdrawal (`leaves`), the fragments' withdrawal (`withdraw_fragments`) and `reported_signed` use. A listed call always pools. At `pool_places` 0 nothing pools, as before.
+
+(b) *A dit run* (`dit_run_form`). `is_dit_run`(b): every character of the base is E, I, S, H or 5, letters of dits only (E5E, E5I, EE5E, S55S). At 2 an unlisted such call needs `dit_run_points` (4), or `dit_run_points_signed` (3) with a counted signed occurrence, as the forms with their own bar do (report test), and it never pools (a); at 1 it is reported from a known-call list only, as the other forms' 1 (`listed_only`); at 0 it is any call of tiny pieces; as a form with its own bar it holds no rival back until reported (`holds_nothing`, `form_rival_reported`). It is also a call of tiny pieces (`only_tiny_pieces`), read only as a whole word, and a 1x1 or prefix-digit call of this shape needs that bar too (the highest bar).
+
+(c) *An established rival* (`established_ratio`, `established_hz`, `established_kinds`). In the arbitration (`held_at`), before the comparison of supports within `variant_hz`: a rival a at distance d = 1 (a prefix or extension counting as d = 1, `prefix_held`) beats an unlisted call b at the place f when a is reported, a has an own occurrence (`Occurrence::own`) within `established_hz` of f and `window_s` of the judgment time (`heard_near`), and best_a ≥ `established_ratio` × max(best_b, 1), best being `Candidate::best_points`, the best support either has had at one place. With `established_kinds` 1 only for the edits Morse makes likely (`morse_near`): one call starting the other (a letter or more dropped at the end; prefix, as `prefix_held`), a letter added or dropped at either end, or one letter for another whose code differs by one element added or dropped at its start or end (W .-- for M --, V ...- for U ..-, S ... for H ....) or by one element turned (R .-. for W .--); not a letter added or dropped inside, nor two letters' codes far apart (A for X). When a beats b so, b does not beat a there whatever their points. The rest of the comparison is unchanged.
+
+(d) *Truncation for every form* (`truncation_all`). With `truncation_evidence` 1, `containers` gives, for an unlisted call that is neither a 1x1 nor a prefix-digit call, the reported longer calls that start or end with its base (WB4HR in WB4HRL, K0FUX in IK0FUX; for those two forms, any longer call containing it, as before), and the general bars of the report test (`points_framed`, `points_bare`, `points_named`, `tiny_points`) are tested on the points truncation weighs (`Support::truncation_points`: a contained occurrence at `contained_weight`), as the 1x1's and the prefix-digit form's bars already were. The bars of the cut-number, unusual, CW-word, special and dit-run forms are not: they count every occurrence in full, and a contained signed occurrence lowers them (limitations below). The withdrawal of fragments and their rechecking (`withdraw_fragments`, `recheck_fragments`) reach these calls too.
+
 **Order and clock.** Tracks are read in the order of their ids, so the result does not depend on a library's hash. The app's stage gets the clock among the events: `DisplayFeed` puts a `StreamClock` in the updates at the first spectrum frame of each whole second, and `MainWindow` applies them in order, so the stage reads at the same place in the events as `kz4ap-calls` whatever the display's pace.
 
 **Row.** The place is that of the reading of the highest rank, latest on a tie: rank = 2 x (signed 2, bare 1, named 0) + (a whole or glued
@@ -6749,6 +6755,8 @@ cases (N5ZC, GM3YOR, W7QC) are among those the rules were made from. Numbers: ca
   N5ZC, W0ECC, WA3AER on KC2LRC-2 and AB9CA on W3OA, and some rows placed at their signed reading); on the 2026-11-18 CWT W8K
   gained (above), nothing lost. Adopted by the ruling's test: no window-confirmed call lost, no generated false call added. It
   changes every call's signed flag where the words are CQ and an event word, the 1x1's and the cut number's bars among them.
+- Short busts (`short-busts-1`, 2026-11-26). *The problem* (checkpoint 5, D1a): 611 likely-false calls against CW Skimmer's 217 on the 23 real recordings, of which a capture–recapture estimate (lf-1's review: per call length L, the share c(L) of our calls the RBN spotted that day but not in the window that CW Skimmer reported too; real misreadings = misreadings both reported / c(L)) puts about 316 busts, 103 of them every three-character misreading (none of which CW Skimmer reported, against 9 of the 17 confirmed). *What the decoder read* around them (the event logs, git-ignored): noise tracks' runs of dits (E5E in 13 recordings, read at up to 18 places in an hour, 10 of 12 readings on 30 m from tracks the judge never proved), a rig's name (K3S, "IM RUNNING A K3S"), a member's number in cut digits (N7N, 979, from an S&P caller at 89 places in the CWT), fragments of longer calls (K2H T, W1Q of W1QK, N4 E of N4KL), pileup garbles (T8Q beside W8BG, K0H beside K0II); the four-character ones mostly ordinary QSO text (K5IU K5IU <AR>, DEKE0N GM), stations the RBN never spots.
+  *The pooling rule's mechanism, measured:* 47 of the 103 three-character misreadings and 86 of the 359 four-character ones passed only on readings pooled from several places (their best support at one place below their bar), against 3 of 17 and 27 of 707 confirmed calls. Chance text makes a string at a rate that falls with its noise cost as the model says: over the 23 recordings' unreported three- and four-character candidates (20.95 recording-hours), readings per possible string per recording-hour, binned by Σ ν(c), fit e^(8.92 − 0.993 c) (18 bins, 9 to 18 nats; the model's slope is −1, derived), so λ(c) = e^(8.92 − 0.993 c) / 2 per string per 30 min (`window_s`) over a band, from the fit: 0.49 at 9 nats (E5E's), 0.068 at 11, 0.015 at 12.5, 0.0034 at 14 (about e^(8.23 − c), which gives 0.46, 0.063, 0.014 and 0.0031). Pooled over the band a cheap string reaches a bar of 2 or 3 by chance; at one place, with a band's readings spread over its places, it rarely does. Hence (a): a call judged where it was read, unless its string is rare enough that chance does not pool it. *Measured*, judged by `rbn_judge`: replays of checkpoint 5's logs (34c4ab7's decoder; `build/sb1/`, git-ignored), confirmed / likely false (main's D1a definition) against 1 442 / 611: `pool_min_nats` 11 1 439 / 572, 12.5 1 438 / 535, 13.5 lost SE4E (76 RBN skimmers) and N0TA as well; `dit_run_form` 2 alone 1 442 / 588; `truncation_all` 1 alone 1 442 / 603; `established_ratio` 2 alone 1 442 / 603 (IE5T lost, K1ESE gained), 3 one likely-false call fewer and IE5T still lost; `short_points` 4 (a bar raise, not taken) 1 440 / 584. The defaults together: 1 438 / 523, the confirmed calls lost N2E, W8T, EE5T and M7M (1, 2, 1 and 1 RBN skimmers; none in CW Skimmer's list), still 3 recordings under 90% of CW Skimmer's confirmed calls, the capture–recapture busts 316 to 241 (bootstrap over recordings 95% 108 to 414); the generated sets (D1b) unchanged, 1 053 true and 6 false calls of 1 216. On logs decoded again at 04e058e (the farnsworth-1 decoder), main 1 443 / 615 to 1 439 / 518, the same four confirmed calls lost, still 3 recordings under 90%, busts 321 (95% 154 to 532) to 233 (104 to 404). The stage's time (wall time inside its calls, replays side by side on the Linux machine, one thread a process, the 23 real recordings' 4 443 062 channel-seconds): 0.366 to 0.370 ms per channel-second, 0.0007 to 1.53 by recording (the CWT hours highest), against the bar's 40 ms and the goal's 8 ms; the decoder is untouched. Removed on the 04e058e logs: 62 three-character, 36 four-character and 1 five-character likely-false calls (99; E5E on 13 recordings, N7N, K3S, W4A, W4N, W4R, W4T; AC5X, EA6B, KG5VN, WA2S, WD5E, W0MI by truncation), 2 gained (EE0EE, G5VN); 36 other unconfirmed calls removed (EE5E, SE5E, and calls the RBN spotted that day: N9EE, PA3A, K4D, W7A, N4T) and 2 gained. On the 34c4ab7 logs: 59, 29 and 1 removed, 1 gained, 40 other removed. Chosen by those numbers: each rule's likely-false calls removed against the confirmed calls it loses (the coordinator's criteria, with the 90% test and D1b not worse); `established_ratio` does not pay for its lost confirmed call. The thresholds are heuristics, and `pool_min_nats` 12.5 was chosen *in-sample*: on the same 23 recordings, decoded twice, that the results above are reported on, with no held-out recording; the dit run's evidence and the chance-rate fit come from them too. D1b, the only independent set, cannot show the rule's cost (limitations).
 - A call read only once, anywhere in the band, is not reported without a list: that is the rule (since `rob-1` named or not; before it, named words passed alone). On W3OA, of the 13 calls CW Skimmer lists that the RBN confirms and `main` (d44c7d6) did not, 5 were read as one transmission (K5LN after a fragment 5LN, N4KGL and NZ9Z signing, VE3KP bare, KQ2M on two tracks at once), W0OPW twice as joined letters (1.5 points), K9BGL glued to itself (two readings since `rob-1`), and 5 were never read whole (weak or garbled text: N0AIS as N0AI and 0AIS); CW Skimmer read both repeats where our decoder read one. Reading a fragment beside a whole call (5LN K5LN) as a repeat was tried and dropped (A.12, `rob-1`). On the generated contest it is not the largest loss of callers: of the 78 lost before the rules below (review 5), 45 were never decoded, every one overlapped by a keying station within 150 Hz over at least 30% of its bursts, and 33 were read: 28 once, 1 at 1.5 points, 4 refused before the evidence (SM5NU; N9AZ, EA7UPZ, KB8AKK glued inside a word). The generator's callers key at random over the runner and each other, where a real caller waits his turn, so this overlap is likely overstated (conjecture).
 - Since `rob-1` a word named once does not pass without a list: a caller whose own signal is never read loses his row (the contest 221 to 210 true calls; on the four 2017 recordings 18 confirmed calls and 36 the RBN spotted elsewhere that day, nearly all real callers). With `points_named` 1, as before, a misread call before 5NN was listed: most of the false calls the rules gained on the contest (6 of 7), and about half the misreadings on the 2017 recordings without a list. A row reached by naming shows the namer's frequency. With a list an unlisted caller named once is lost, as is one not on the list at all (the contest with a list of none of its callers: 206 true calls against 216).
 - Withdrawal judged at a loser's last reading (stage-aging): a misreading reported early stays when its true call comes more than `window_s` after its last reading, and a reported call that survives a defeat once cannot leave later, since a rival's support at that time only falls as its old occurrences age out.
@@ -6843,6 +6851,7 @@ cases (N5ZC, GM3YOR, W7QC) are among those the rules were made from. Numbers: ca
   1 000 rounds after a reading, and what is still queued waits for the next reading's rechecks. The re-review found no case of either;
   the replays do not count them apart. No rule lowers a bar below `main`'s but the frame rule: no lower bar was measured safe
   (provenance).
+- Short busts (`short-busts-1`): judged at one place, a real call whose characters are cheap as noise text and that is heard once at each of several places (a 1x1 calling several runners) is lost; the threshold is one number for every band and hour, its chance rate an average over the 23 recordings, not measured hour by hour. That recall cost, on search-and-pounce callers read once or twice at each of several places, is not measured: the RBN spots only stations calling CQ, so a caller who never calls CQ is confirmed nowhere (W8T, read whole 7 times at 7 places on the 20 m CWT and confirmed only because it also called CQ, is one of the four lost), and D1b's generated callers each stay at one runner's place (its 46 lists are unchanged call for call). One place can be up to 600 Hz wide (Exact form, (a)), so in a crowded sub-band the rule is weaker than per-signal counting. Many of the 99 likely-false calls removed on the 04e058e logs have outside evidence of being real, which D1a's measure counts as false: by lf-1's verdicts 47 were spotted by the RBN on another day (though a dit run's other-day spots are themselves often RBN skimmers' busts), 6 are in MASTER.SCP (M4J, B5A, W0MI, EE4E twice, EE7E), and M4J, W0W and N4E were spotted by 100, 61 and 41 RBN skimmers on other days; so the gain in true precision is smaller than 97 calls. The capture–recapture estimate is itself a model: for three-character calls it counts every misreading a bust only because CW Skimmer reported none, which assumes CW Skimmer treats 1x1s as other calls. Truncation for every form does not reach the forms' own bars: EE5E read four times, every reading contained by a reported EE5ET, is still reported on its dit-run bar (the review's probe; backlog). A dit run is barred, not refused: one read four times at one place (E5E on 30 m 2026-11-17) is still reported. The established rival (a variant) reaches a garble only where its true call is reported; of lf-1's 63 likely-false calls read at their RBN partner's place, 36 have a partner we never report (MA2SON beside WA2SON on W3OA). Truncation for every form weighs a real call that starts another reported station's call on the same carrier (a caller zero-beat on a runner whose call extends his).
 - Who sent a call is known only from the words around it: a DX naming a caller twice with no 5NN read next to it counts as *bare*, at the DX's frequency. *Named*
   is only as good as the decoder's reading of those words.
 - A misreading read twice, with its true call read less, is reported: on real 40 m IK0S beside IK0HBN (too many edits apart for the arbitration); IK6QOP, read exactly once, shows as K6QOP and IK6QO, the stray-letter reading of a word giving half a point to the shorter call. The arbitration cannot know which of two near calls is the true one without a list, and with one a misreading that lies on the list beats the true call.

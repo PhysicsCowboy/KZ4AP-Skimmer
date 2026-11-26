@@ -494,7 +494,54 @@ struct CallSearchConfig {
     double cw_word_evidence = 1.0;
     double cw_word_frame_overs = 2.0;
     double over_gap_s = 10.0;
+    // ---- Short busts (short-busts-1).
+    //
+    // Pooling across places (pool_places) only for a call that chance text makes rarely: at least pool_min_chars characters, and
+    // characters costing at least pool_min_nats as noise text (noise_text_nats: E5E 9.08 nats, K1A 11.16, KR8L 16.04). Any other
+    // unlisted call is judged on its support at one place at a time (the occurrences within same_place_hz, 300 Hz, of one of its
+    // occurrences, those a variant holds left out: a place reaches 300 Hz either side of that occurrence, so readings up to 600 Hz
+    // apart can count together), as CW Skimmer counts a call's repeats per decoder in kind; a listed call always pools. 0
+    // pools every call, the rule before. Pooling assumes the readings at different places are one station; for a string that
+    // noise tracks and misread text give at scattered places across the band (E5E read at 18 places in an hour, never confirmed),
+    // they are not. Heuristic thresholds, chosen by measurement (A.12).
+    double pool_min_chars = 0.0;
+    double pool_min_nats = 12.5;
+    // An established rival: an unlisted call is held at a place by a reported call one edit from it, or its prefix or extension,
+    // whose own reading lies within established_hz of the place and window_s of now, when the rival's best points at one place
+    // are at least established_ratio times the call's, whatever the two have within variant_hz: a garble read twice where the
+    // station was read once is still the station's garble when the station is reported strongly elsewhere. With
+    // established_kinds 1, only for the edits that Morse makes likely (morse_near: an element added, dropped or turned at a
+    // letter's start or end, a letter's one element flipped, a letter added or dropped at the call's start or end); 0 any.
+    // 0 off. Heuristic, chosen by measurement (A.12).
+    double established_ratio = 0.0;
+    double established_hz = 30.0;
+    double established_kinds = 1.0;
+    // Truncation (truncation_evidence) for every unlisted call, when not 0: an occurrence that a reported call starting or ending
+    // with it (WB4HR in WB4HRL, K0FUX in IK0FUX) has an own occurrence within truncation_hz and truncation_s of counts at
+    // contained_weight toward the general bars (points_framed, points_bare, points_named, tiny_points), as it already does toward
+    // the 1x1's and the prefix-digit form's (which keep any substring). The bars of the cut-number, unusual, CW-word, special and
+    // dit-run forms still count every occurrence in full, a contained signed one lowering them (a limitation, A.12). 0: the 1x1
+    // and prefix-digit forms only, the rule before. Heuristic (A.12).
+    double truncation_all = 1.0;
+    // A call made only of letters of dits (is_dit_run: E, I, S, H and 5; E5E, E5I, EE5E, S55S): what noise tracks and the error sign
+    // (eight or more dits, sent in runs the decoder splits at its gaps) read as. At 2, unlisted, it needs dit_run_points, or
+    // dit_run_points_signed with a counted signed occurrence, and it is judged at one place, never pooled; at 1 it is reported from a
+    // known-call list only, as the other forms' 1; at 0 it is as any call of tiny pieces (tiny_points). Measured (A.12): no such call
+    // was confirmed on the 23 real recordings, ours or CW Skimmer's, while the RBN spots real ones (S55S, EI5HE); the bars are the
+    // other forms' (unusual_points), heuristics.
+    double dit_run_form = 2.0;
+    double dit_run_points = 4.0;
+    double dit_run_points_signed = 3.0;
 };
+
+// A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
+bool is_dit_run(std::string_view base);
+// nats: the cost of a call's characters as noise text, the sum of noise_char_nats over them (CallSearchConfig::pool_min_nats).
+double noise_text_nats(std::string_view base);
+// Whether two calls one edit apart differ as Morse makes likely (CallSearchConfig::established_kinds): one starts with the other
+// (an edge), or one letter for another whose code differs by one element at its start or end (E for I, W for M, V for U) or by one
+// element flipped (A for N), or a letter added or dropped at either end.
+bool morse_near(std::string_view a, std::string_view b);
 
 // One line of the list.
 struct CallRow {
@@ -657,7 +704,17 @@ private:
     // The call's support over the whole band (CallSearchConfig::pool_places): its occurrences within window_s of now_s, one per
     // transmission, leaving out those at places where it is held.
     // weigh: a contained occurrence weighed down (truncation_evidence); false, as if no call contained it.
-    Support pooled_support(const Candidate& candidate, double now_s, bool weigh = true);
+    // place_hz: only occurrences within same_place_hz of it (CallSearchConfig::pool_min_nats); held: whether each of recent is held,
+    // when already known.
+    Support pooled_support(const Candidate& candidate, double now_s, bool weigh = true, std::optional<double> place_hz = std::nullopt,
+                           const std::vector<char>* held = nullptr);
+    // Whether the call pools across places (CallSearchConfig::pool_min_chars, pool_min_nats).
+    bool pools(const Candidate& candidate) const;
+    // Whether the call passes on the support its tests use: pooled, or for a call that does not pool, at some one place; the
+    // support that passed in out.
+    bool stands(const Candidate& candidate, double now_s, bool weigh = true, Support* out = nullptr);
+    // Whether the candidate has a reading of its own within established_hz of this place and window_s of now_s.
+    bool heard_near(const Candidate& candidate, double freq_hz, double now_s) const;
     // Whether the call's readings more than variant_hz from this place pass by themselves, at any one place.
     bool stands_elsewhere(const Candidate& candidate, double freq_hz, double now_s) const;
     void report(Candidate& candidate, double now_s);

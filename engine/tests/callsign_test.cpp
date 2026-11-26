@@ -2203,6 +2203,7 @@ TEST(CallSearch, ASignedReadingHeldByAVariantDoesNotSignAOneByOne) {
     const auto run = [](double short_points, bool held) {
         CallSearchConfig config;
         config.short_points = short_points;
+        config.pool_min_nats = 0.0;  // N4A (10.47 nats) pooled, the rule this tests (pool_min_nats: judged at one place by default)
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->born(2, 5000.0);
@@ -2235,6 +2236,7 @@ TEST(CallSearch, TheOneByOnesBarAppliesOnWithdrawal) {
     for (const double short_points : {CallSearchConfig{}.short_points, 0.0}) {
         CallSearchConfig config;
         config.short_points = short_points;
+        config.pool_min_nats = 0.0;  // N4A pooled, the rule this tests
         Stage s(config);
         s.born(1, 1000.0);
         s.born(2, 5000.0);
@@ -3113,4 +3115,334 @@ TEST(FormEvidence, OversAreToldByTheirPauseInEitherTrackOrder) {
     };
     EXPECT_TRUE(one_over("DE DJ5NN UR RST 599 599 NAME HANS HANS QTH BONN BONN RIG IC7300 ES ANT DIPOLE UP 10M WX CLOUDY TEMP 5C HW CPY DE DJ5NN K "));
     EXPECT_FALSE(one_over("DE DJ5NN UR RST 599 599 NAME HANS QTH BONN RIG IC7300 ES ANT DIPOLE HW CPY DE DJ5NN K "));
+}
+
+// ---- short-busts-1
+
+TEST(ShortBusts, NoiseTextCostAndMorseNearness) {
+    // E 2.10 nats, a digit 4.88, a letter of three elements 3.49, of four 4.18 (noise_char_nats).
+    EXPECT_NEAR(noise_text_nats("E5E"), 9.08, 0.01);
+    EXPECT_NEAR(noise_text_nats("K1A"), 11.16, 0.01);
+    EXPECT_NEAR(noise_text_nats("KR8L"), 16.04, 0.01);
+    EXPECT_TRUE(morse_near("MA2SON", "WA2SON"));   // W (.--) for M (--): the leading dit lost
+    EXPECT_TRUE(morse_near("UA3KSF", "VA3KSF"));   // V (...-) for U (..-)
+    EXPECT_FALSE(morse_near("K1ABC", "K1NBC"));    // A (.-) for N (-.): two elements differ
+    EXPECT_FALSE(morse_near("K1ABC", "K1XBC"));    // A for X: far apart
+    EXPECT_TRUE(morse_near("WB4HR", "WB4HRL"));    // a letter dropped at the end
+    EXPECT_TRUE(morse_near("K0FUX", "IK0FUX"));    // at the start
+    EXPECT_FALSE(morse_near("N0AC", "N0C"));       // inside
+    EXPECT_TRUE(morse_near("K1ABS", "K1ABH"));     // S (...) for H (....)
+    EXPECT_TRUE(morse_near("K1ABR", "K1ABW"));     // R (.-.) for W (.--): one element flipped
+    EXPECT_FALSE(morse_near("K1ABR", "K1ABK"));    // R (.-.) for K (-.-): all three differ
+}
+
+TEST(ShortBusts, ACallChanceTextMakesOftenIsJudgedAtOnePlace) {
+    // W8T (10.47 nats) read bare once at each of four places far apart: pooled, a 1x1's three points; with pool_min_nats 12 it is
+    // judged at one place at a time and needs its three there. K1ABC (19.5 nats) pools as before.
+    const auto run = [](double min_nats, const std::string& call, int places) {
+        CallSearchConfig config;
+        config.pool_min_nats = min_nats;
+        Stage s(config);
+        for (int k = 0; k < places; ++k) {
+            const double f = 1000.0 + 5000.0 * k;
+            s.born(static_cast<std::uint32_t>(k + 1), f);
+            s.text(static_cast<std::uint32_t>(k + 1), f, call + " ", 60.0 * k);
+        }
+        s.search.advance(60.0 * places + 30.0);
+        return s.row(call) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, "W8T", 4));
+    EXPECT_FALSE(run(12.0, "W8T", 4));
+    EXPECT_TRUE(run(12.0, "K1ABC", 2));
+    const auto at_one_place = [](int readings) {
+        CallSearchConfig config;
+        config.pool_min_nats = 12.0;
+        Stage s(config);
+        s.born(1, 1000.0);
+        for (int k = 0; k < readings; ++k) s.text(1, 1000.0, "W8T ", 20.0 * k);
+        s.search.advance(20.0 * readings + 30.0);
+        return s.row("W8T") != nullptr;
+    };
+    EXPECT_FALSE(at_one_place(2));
+    EXPECT_TRUE(at_one_place(3));
+}
+
+TEST(ShortBusts, ALocalCallLeavesWhenNoOnePlacePasses) {
+    // Reported at one place on three readings, then read once at each of three far places; a better variant takes the first place.
+    // Pooled, the three far readings keep it; judged at one place at a time, no place passes and it leaves.
+    const auto run = [](double min_nats) {
+        CallSearchConfig config;
+        config.pool_min_nats = min_nats;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "W8T W8T W8T ", 0.0);
+        s.search.advance(30.0);
+        EXPECT_NE(s.row("W8T"), nullptr);
+        for (int k = 0; k < 3; ++k) {
+            const double f = 5000.0 + 4000.0 * k;
+            s.born(static_cast<std::uint32_t>(k + 2), f);
+            s.text(static_cast<std::uint32_t>(k + 2), f, "W8T ", 40.0 + 10.0 * k);
+        }
+        s.text(1, 1000.0, "DE W8TA DE W8TA DE W8TA DE W8TA DE W8TA ", 80.0);
+        s.search.advance(140.0);
+        EXPECT_NE(s.row("W8TA"), nullptr);
+        return s.row("W8T") != nullptr;
+    };
+    EXPECT_TRUE(run(0.0));
+    EXPECT_FALSE(run(12.0));
+}
+
+TEST(ShortBusts, AnEstablishedRivalHeardHereHoldsAGarbleReadMoreOftenHere) {
+    // W1ABC signs six times at 1 kHz; at 5 kHz it is read once, and M1ABC (its W's leading dit lost) twice. Locally M1ABC wins, 2
+    // against 1; an established rival (6 >= 2 x 2, heard within 30 Hz) holds it. A far edit (W1XBC) is held only with any kind.
+    const auto run = [](double ratio, double kinds, const std::string& garble) {
+        CallSearchConfig config;
+        config.established_ratio = ratio;
+        config.established_kinds = kinds;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
+        s.search.advance(30.0);
+        EXPECT_NE(s.row("W1ABC"), nullptr);
+        s.born(2, 5000.0);
+        s.text(2, 5000.0, "W1ABC ", 40.0);
+        s.text(2, 5010.0, garble + " ", 60.0);
+        s.text(2, 5010.0, garble + " ", 80.0);
+        s.search.advance(120.0);
+        return s.row(garble) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, 1.0, "M1ABC"));
+    EXPECT_FALSE(run(2.0, 1.0, "M1ABC"));
+    EXPECT_TRUE(run(4.0, 1.0, "M1ABC"));   // 6 < 4 x 2
+    EXPECT_TRUE(run(2.0, 1.0, "W1XBC"));
+    EXPECT_FALSE(run(2.0, 0.0, "W1XBC"));
+}
+
+TEST(ShortBusts, AnEstablishedRivalNotHeardHereHoldsNothing) {
+    CallSearchConfig config;
+    config.established_ratio = 2.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
+    s.born(2, 5000.0);
+    s.text(2, 5000.0, "M1ABC M1ABC ", 40.0);
+    s.search.advance(120.0);
+    EXPECT_NE(s.row("M1ABC"), nullptr);
+}
+
+TEST(ShortBusts, ATruncationOfAnyFormWeighsHalfBesideItsReportedLongerCall) {
+    // WB4HRL signs three times at 5 kHz; at 1 kHz it is read once, and WB4HR (its L lost) twice within 120 s: 2 points, a call's bar.
+    // With truncation_all those two count half (contained_weight) and WB4HR is not reported; read twice far from WB4HRL, it is.
+    const auto run = [](double all, double place_hz) {
+        CallSearchConfig config;
+        config.truncation_all = all;
+        Stage s(config);
+        s.born(1, 5000.0);
+        s.text(1, 5000.0, "DE WB4HRL DE WB4HRL DE WB4HRL ", 0.0);
+        s.born(2, place_hz);
+        if (place_hz < 2000.0) s.text(2, place_hz, "TU WB4HRL ", 40.0);
+        s.text(2, place_hz, "WB4HR ", 60.0);
+        s.text(2, place_hz, "WB4HR ", 80.0);
+        s.search.advance(140.0);
+        EXPECT_NE(s.row("WB4HRL"), nullptr);
+        return s.row("WB4HR") != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, 1000.0));
+    EXPECT_FALSE(run(1.0, 1000.0));
+    EXPECT_TRUE(run(1.0, 20000.0));
+}
+
+TEST(ShortBusts, ADitRunNeedsItsFormsBarAtOnePlace) {
+    EXPECT_TRUE(is_dit_run("E5E"));
+    EXPECT_TRUE(is_dit_run("S55S"));
+    EXPECT_FALSE(is_dit_run("E5T"));
+    EXPECT_FALSE(is_dit_run("EA5E"));
+    // E5E read once at each of five places: as a 1x1 of tiny pieces, pooled, five points; as a dit run, judged at one place.
+    const auto scattered = [](double form) {
+        CallSearchConfig config;
+        config.dit_run_form = form;
+        config.pool_min_nats = 0.0;  // E5E (9.08 nats) pools only when every call does
+        Stage s(config);
+        for (int k = 0; k < 5; ++k) {
+            const double f = 1000.0 + 5000.0 * k;
+            s.born(static_cast<std::uint32_t>(k + 1), f);
+            s.text(static_cast<std::uint32_t>(k + 1), f, "E5E ", 50.0 * k);
+        }
+        s.search.advance(300.0);
+        return s.row("E5E") != nullptr;
+    };
+    EXPECT_TRUE(scattered(0.0));
+    EXPECT_FALSE(scattered(2.0));
+    // At one place: four bare readings, or three with one signed.
+    const auto one_place = [](const std::string& text) {
+        CallSearchConfig config;
+        config.dit_run_form = 2.0;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, text, 0.0);
+        s.search.advance(200.0);
+        return s.row("S55S") != nullptr;
+    };
+    EXPECT_FALSE(one_place("S55S OK S55S OK S55S "));
+    EXPECT_TRUE(one_place("S55S OK S55S OK S55S OK S55S "));
+    EXPECT_TRUE(one_place("TEST S55S OK S55S OK S55S "));
+}
+
+// ---- short-busts-1, the review's cases
+
+TEST(ShortBusts, AtTheDefaultsACheapCallScatteredIsNotReportedAndADearOneIs) {
+    // The defaults (pool_min_nats 12.5): K1A (11.16 nats) read once at each of four far places is judged at one place and fails its
+    // three points; B5Q (13.24 nats) pools and passes. Listed, K1A pools too.
+    const auto scattered = [](const std::string& call, bool listed) {
+        std::shared_ptr<const KnownCalls> known;
+        if (listed) {
+            auto k = std::make_shared<KnownCalls>();
+            k->add(call);
+            known = k;
+        }
+        Stage s(CallSearchConfig{}, known);
+        for (int k = 0; k < 4; ++k) {
+            const double f = 1000.0 + 5000.0 * k;
+            s.born(static_cast<std::uint32_t>(k + 1), f);
+            s.text(static_cast<std::uint32_t>(k + 1), f, call + " ", 60.0 * k);
+        }
+        s.search.advance(300.0);
+        return s.row(call) != nullptr;
+    };
+    EXPECT_FALSE(scattered("K1A", false));
+    EXPECT_TRUE(scattered("B5Q", false));
+    EXPECT_TRUE(scattered("K1A", true));
+}
+
+TEST(ShortBusts, AnUnreportedDitRunHoldsNoRival) {
+    // EE5E read three times at one place (under its bar of 4) and EE5T twice beside it: EE5E, not reported, holds nothing, so EE5T
+    // passes on its two readings.
+    Stage s;
+    s.born(1, 1000.0);
+    for (int k = 0; k < 3; ++k) s.text(1, 1000.0, "EE5E ", 20.0 * k);
+    for (int k = 0; k < 2; ++k) s.text(1, 1000.0, "EE5T ", 70.0 + 20.0 * k);
+    s.search.advance(200.0);
+    EXPECT_EQ(s.row("EE5E"), nullptr);
+    EXPECT_NE(s.row("EE5T"), nullptr);
+}
+
+TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
+    // N4EE (11.88 nats) reported on two readings at 1 kHz, then read once at 5 and once at 9 kHz; N4EA (one edit, no call containing
+    // N4EE) then takes 1 kHz. Judged at one place N4EE leaves; pooled, its two far readings would have kept it.
+    const auto run = [](double min_nats) {
+        CallSearchConfig config;
+        config.pool_min_nats = min_nats;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "N4EE ", 0.0);
+        s.text(1, 1000.0, "N4EE ", 20.0);
+        s.search.advance(40.0);
+        EXPECT_NE(s.row("N4EE"), nullptr);
+        s.born(2, 5000.0);
+        s.text(2, 5000.0, "N4EE ", 50.0);
+        s.born(3, 9000.0);
+        s.text(3, 9000.0, "N4EE ", 60.0);
+        s.search.advance(75.0);  // the far readings read before N4EA's, so that the withdrawal, not the report, is judged
+        for (int k = 0; k < 4; ++k) s.text(1, 1000.0, "DE N4EA ", 80.0 + 15.0 * k);
+        s.search.advance(200.0);
+        EXPECT_NE(s.row("N4EA"), nullptr);
+        return s.row("N4EE") != nullptr;
+    };
+    EXPECT_TRUE(run(0.0));
+    EXPECT_FALSE(run(12.5));
+}
+
+TEST(ShortBusts, AContainedLocalFragmentIsWithdrawnWhenItsContainerReadsBesideIt) {
+    // W8T reported on three readings at 1 kHz, then read once at each of three far places. W8TA, reported at 20 kHz, is read once at
+    // 1 kHz: W8T's readings there now count half (1.5 points), no single place passes, and it is withdrawn, though pooled (1.5 + 3)
+    // it would pass. W8TA, with one reading at 1 kHz, does not hold W8T there.
+    Stage s;
+    s.born(1, 1000.0);
+    for (int k = 0; k < 3; ++k) s.text(1, 1000.0, "W8T ", 10.0 * k);
+    s.search.advance(40.0);
+    ASSERT_NE(s.row("W8T"), nullptr);
+    for (int k = 0; k < 3; ++k) {
+        const double f = 5000.0 + 4000.0 * k;
+        s.born(static_cast<std::uint32_t>(k + 2), f);
+        s.text(static_cast<std::uint32_t>(k + 2), f, "W8T ", 40.0 + 5.0 * k);
+    }
+    s.born(9, 20000.0);
+    for (int k = 0; k < 3; ++k) s.text(9, 20000.0, "DE W8TA ", 60.0 + 10.0 * k);
+    s.search.advance(100.0);
+    ASSERT_NE(s.row("W8TA"), nullptr);
+    ASSERT_NE(s.row("W8T"), nullptr);
+    s.text(1, 1000.0, "W8TA ", 100.0);
+    s.search.advance(140.0);
+    EXPECT_EQ(s.row("W8T"), nullptr);
+    EXPECT_NE(s.row("W8TA"), nullptr);
+}
+
+TEST(ShortBusts, AFragmentOfAnyFormIsJudgedAgainWhenItsContainerLeaves) {
+    // WB4HRL reported at 5 kHz and read once at 1 kHz; WB4HR, read twice at 1 kHz, counts half there and is not reported. WB4ARL then
+    // takes 5 kHz and WB4HRL leaves the list: WB4HR is judged again with nothing containing it, and reported without a new reading.
+    Stage s;
+    s.born(1, 5000.0);
+    s.text(1, 5000.0, "DE WB4HRL ", 0.0);
+    s.text(1, 5000.0, "DE WB4HRL ", 10.0);
+    s.born(2, 1000.0);
+    s.text(2, 1000.0, "WB4HRL ", 30.0);
+    s.text(2, 1000.0, "WB4HR ", 40.0);
+    s.text(2, 1000.0, "WB4HR ", 50.0);
+    s.search.advance(70.0);
+    ASSERT_NE(s.row("WB4HRL"), nullptr);
+    ASSERT_EQ(s.row("WB4HR"), nullptr);
+    for (int k = 0; k < 5; ++k) s.text(1, 5000.0, "DE WB4ARL ", 80.0 + 10.0 * k);
+    s.search.advance(160.0);
+    EXPECT_NE(s.row("WB4ARL"), nullptr);
+    EXPECT_EQ(s.row("WB4HRL"), nullptr);
+    EXPECT_NE(s.row("WB4HR"), nullptr);
+}
+
+TEST(ShortBusts, AnEstablishedRivalHeardBeyondItsRadiusButWithinTheVariantsHoldsNothing) {
+    // W1ABC heard 90 Hz from M1ABC's place: within variant_hz (150 Hz), beyond established_hz (30 Hz). The local comparison decides.
+    CallSearchConfig config;
+    config.established_ratio = 2.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
+    s.born(2, 5100.0);
+    s.text(2, 5100.0, "W1ABC ", 40.0);
+    s.born(3, 5010.0);
+    s.text(3, 5010.0, "M1ABC ", 60.0);
+    s.text(3, 5010.0, "M1ABC ", 80.0);
+    s.search.advance(120.0);
+    EXPECT_NE(s.row("M1ABC"), nullptr);
+}
+
+TEST(ShortBusts, TruncationOfAnyFormIsAStartOrAnEndNotAnInnerPiece) {
+    // B4HR lies inside WB4HRL, neither its start nor its end: read twice at 1 kHz beside WB4HRL's own reading, it counts in full.
+    Stage s;
+    s.born(1, 5000.0);
+    s.text(1, 5000.0, "DE WB4HRL DE WB4HRL DE WB4HRL ", 0.0);
+    s.born(2, 1000.0);
+    s.text(2, 1000.0, "WB4HRL ", 40.0);
+    s.text(2, 1000.0, "B4HR ", 60.0);
+    s.text(2, 1000.0, "B4HR ", 80.0);
+    s.search.advance(140.0);
+    EXPECT_NE(s.row("B4HR"), nullptr);
+}
+
+TEST(ShortBusts, ADitRunAtOneIsFromAListOnly) {
+    const auto run = [](bool listed) {
+        CallSearchConfig config;
+        config.dit_run_form = 1.0;
+        std::shared_ptr<const KnownCalls> known;
+        if (listed) {
+            auto k = std::make_shared<KnownCalls>();
+            k->add("S55S");
+            known = k;
+        }
+        Stage s(config, known);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "TEST S55S OK S55S OK S55S OK S55S OK S55S ", 0.0);
+        s.search.advance(200.0);
+        return s.row("S55S") != nullptr;
+    };
+    EXPECT_FALSE(run(false));
+    EXPECT_TRUE(run(true));
 }

@@ -1,5 +1,7 @@
 #include "kz4ap/callsign.hpp"
 
+#include "kz4ap/morse.hpp"
+
 #include "kz4ap/utc_time.hpp"
 
 #include <algorithm>
@@ -259,6 +261,34 @@ double noise_char_nats(char c) {
     else if (three.find(c) != std::string_view::npos) e = 3;
     else if (four.find(c) != std::string_view::npos) e = 4;
     return static_cast<double>(e) * std::log(2.0) + std::log(4.09375);
+}
+
+bool is_dit_run(std::string_view base) {
+    return !base.empty() && std::all_of(base.begin(), base.end(), [](char c) { return std::string_view("EISH5").find(c) != std::string_view::npos; });
+}
+
+double noise_text_nats(std::string_view base) {
+    double nats = 0.0;
+    for (const char c : base) nats += noise_char_nats(c);
+    return nats;
+}
+
+bool morse_near(std::string_view a, std::string_view b) {
+    if (a.size() > b.size()) std::swap(a, b);
+    if (b.starts_with(a) || b.ends_with(a)) return a.size() + 1 == b.size();  // a letter added or dropped at an end
+    if (a.size() != b.size()) return false;  // an inner letter added or dropped
+    std::size_t i = 0;
+    while (i < a.size() && a[i] == b[i]) ++i;
+    if (i == a.size() || a.substr(i + 1) != b.substr(i + 1)) return false;  // not one letter for another
+    const std::string_view x = morse::encode(a.substr(i, 1)), y = morse::encode(b.substr(i, 1));
+    if (x.empty() || y.empty()) return false;
+    if (x.size() == y.size()) {
+        int differ = 0;
+        for (std::size_t k = 0; k < x.size(); ++k) differ += x[k] != y[k];
+        return differ == 1;
+    }
+    const std::string_view s = x.size() < y.size() ? x : y, l = x.size() < y.size() ? y : x;
+    return l.size() == s.size() + 1 && (l.starts_with(s) || l.ends_with(s));
 }
 
 double call_form_nats(std::size_t n) {
@@ -1257,9 +1287,12 @@ std::vector<const CallSearch::Candidate*> CallSearch::containers(const Candidate
     std::vector<const Candidate*> out;
     if (c.known || config_.truncation_evidence == 0.0) return out;
     if (c.reported && c.reported_signed) return out;  // reported on a signed reading: containment no longer weighs it
-    if (!is_short_call(c.base) && !(c.prefix_digit && config_.prefix_digit_form == 2.0)) return out;
+    // The 1x1 and the prefix-digit form: any reported call containing it; with truncation_all, any other: one starting or ending with it.
+    const bool form = is_short_call(c.base) || (c.prefix_digit && config_.prefix_digit_form == 2.0);
+    if (!form && config_.truncation_all == 0.0) return out;
     for (const CallRow& row : rows_) {
-        if (row.base.size() <= c.base.size() || row.base.find(c.base) == std::string::npos) continue;
+        if (row.base.size() <= c.base.size()) continue;
+        if (form ? row.base.find(c.base) == std::string::npos : !(row.base.starts_with(c.base) || row.base.ends_with(c.base))) continue;
         const auto it = candidates_.find(row.base);
         if (it != candidates_.end()) out.push_back(&it->second);
     }
@@ -1301,7 +1334,7 @@ void CallSearch::withdraw_fragments(const Candidate& longer, const Occurrence* t
             if (!near) continue;
             // Withdrawn only when the containment makes it fail: a fragment that fails for other reasons is the arbitration's.
             const double at = std::min(now_s, f.last_s);
-            if (!passes(f, pooled_support(f, at)) && passes(f, pooled_support(f, at, false))) withdraw(f);
+            if (!stands(f, at) && stands(f, at, false)) withdraw(f);
         }
     }
 }
@@ -1319,7 +1352,7 @@ void CallSearch::recheck_fragments(double now_s) {
                 if (it == candidates_.end()) continue;
                 Candidate& f = it->second;
                 if (f.reported || f.known || f.recent.empty()) continue;
-                if (!is_short_call(f.base) && !(f.prefix_digit && config_.prefix_digit_form == 2.0)) continue;
+                if (!is_short_call(f.base) && !(f.prefix_digit && config_.prefix_digit_form == 2.0) && config_.truncation_all == 0.0) continue;
                 const bool was_contained = std::any_of(f.recent.begin(), f.recent.end(), [&](const Occurrence& o) { return contained(o, by); });
                 if (was_contained) evaluate(f, f.freq_hz, now_s);
             }
@@ -1330,13 +1363,14 @@ void CallSearch::recheck_fragments(double now_s) {
 bool CallSearch::listed_only(std::string_view base, bool special, bool unusual, bool prefix_digit, bool cw_word) const {
     return (special && config_.special_form == 1.0) || (unusual && config_.unusual_form == 1.0) ||
            (prefix_digit && config_.prefix_digit_form == 1.0) || (cw_word && config_.cw_word_form == 1.0) ||
-           (config_.cut_number_form == 1.0 && is_cut_number_form(base));
+           (config_.cut_number_form == 1.0 && is_cut_number_form(base)) || (config_.dit_run_form == 1.0 && is_dit_run(base));
 }
 
 bool CallSearch::holds_nothing(const Candidate& c) const {
     if (c.known || c.reported || config_.form_rival_reported == 0.0) return false;
     return (c.unusual && config_.unusual_form == 2.0) || (c.prefix_digit && config_.prefix_digit_form == 2.0) ||
-           (c.cw_word && config_.cw_word_form == 2.0) || (c.special && config_.special_form == 2.0);
+           (c.cw_word && config_.cw_word_form == 2.0) || (c.special && config_.special_form == 2.0) ||
+           (config_.dit_run_form == 2.0 && is_dit_run(c.base));
 }
 
 bool CallSearch::passes(const Candidate& c, const Support& s) const {
@@ -1371,14 +1405,18 @@ bool CallSearch::passes(const Candidate& c, const Support& s) const {
             below = true;
         if (c.special && config_.special_form == 2.0 && !reaches(points, s.sender, config_.special_points, config_.special_points_signed))
             below = true;
+        if (config_.dit_run_form == 2.0 && is_dit_run(c.base) && !reaches(points, s.sender, config_.dit_run_points, config_.dit_run_points_signed))
+            below = true;
         if (below) return false;
         if (c.cw_word && config_.cw_word_form == 2.0 && config_.keyword_report_signed != 0.0 && !s.sender && is_keyword_report(c.base))
             return false;
     }
-    if (only_tiny_pieces(c.base)) return points >= config_.tiny_points;
-    if (s.named && points >= config_.points_named && (c.known || !known_ || config_.named_listed_only == 0.0)) return true;
+    // With truncation_all, an unlisted call's every bar on the points truncation weighs (containers: none, they are its points).
+    const double counted = !c.known && config_.truncation_all != 0.0 && config_.truncation_evidence != 0.0 ? s.truncation_points : points;
+    if (only_tiny_pieces(c.base)) return counted >= config_.tiny_points;
+    if (s.named && counted >= config_.points_named && (c.known || !known_ || config_.named_listed_only == 0.0)) return true;
     if (c.known) return points >= (s.framed || s.sure ? config_.points_known : config_.points_known_bare);
-    return points >= (s.framed ? config_.points_framed : config_.points_bare);
+    return counted >= (s.framed ? config_.points_framed : config_.points_bare);
 }
 
 bool CallSearch::stands_elsewhere(const Candidate& c, double freq_hz, double now_s) const {
@@ -1401,14 +1439,17 @@ bool CallSearch::stands_elsewhere(const Candidate& c, double freq_hz, double now
     return false;
 }
 
-CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s, bool weigh) {
+CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s, bool weigh, std::optional<double> place_hz,
+                                               const std::vector<char>* held) {
     Support s;
     std::vector<const Occurrence*> counted;
     const std::vector<const Candidate*> by = weigh ? containers(c) : std::vector<const Candidate*>();
     std::vector<char> clean;  // per counted occurrence: no reported longer call contains it (truncation_evidence)
-    for (const Occurrence& o : c.recent) {
+    for (std::size_t k = 0; k < c.recent.size(); ++k) {
+        const Occurrence& o = c.recent[k];
         if (std::abs(now_s - o.end_s) > config_.window_s) continue;
-        if (held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
+        if (place_hz && std::abs(o.freq_hz - *place_hz) > config_.same_place_hz) continue;
+        if (held ? (*held)[k] != 0 : held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
         counted.push_back(&o);
         s.framed = s.framed || o.framed;
         s.sender = s.sender || o.sender;
@@ -1446,6 +1487,48 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
     return s;
 }
 
+bool CallSearch::pools(const Candidate& c) const {
+    if (config_.pool_places == 0.0) return false;
+    if (c.known) return true;
+    if (config_.dit_run_form == 2.0 && is_dit_run(c.base)) return false;
+    return static_cast<double>(c.base.size()) >= config_.pool_min_chars && noise_text_nats(c.base) >= config_.pool_min_nats;
+}
+
+bool CallSearch::stands(const Candidate& c, double now_s, bool weigh, Support* out) {
+    if (pools(c)) {
+        const Support s = pooled_support(c, now_s, weigh);
+        if (out) *out = s;
+        return passes(c, s);
+    }
+    // At one place at a time: each place an occurrence within the window gives, the held occurrences found once.
+    std::vector<char> held(c.recent.size(), 0);
+    std::vector<double> places;
+    for (std::size_t k = 0; k < c.recent.size(); ++k) {
+        const Occurrence& o = c.recent[k];
+        if (std::abs(now_s - o.end_s) > config_.window_s) continue;
+        held[k] = held_at(c, o.freq_hz, now_s, nullptr, nullptr) ? 1 : 0;
+        // A place once: a track's occurrences share its frequency (within 1 Hz, the same support).
+        if (!held[k] && std::none_of(places.begin(), places.end(), [&](double f) { return std::abs(f - o.freq_hz) < 1.0; }))
+            places.push_back(o.freq_hz);
+    }
+    for (const double place : places) {
+        const Support s = pooled_support(c, now_s, weigh, place, &held);
+        if (passes(c, s)) {
+            if (out) *out = s;
+            return true;
+        }
+    }
+    if (out) *out = Support{};
+    return false;
+}
+
+bool CallSearch::heard_near(const Candidate& c, double freq_hz, double now_s) const {
+    for (const Occurrence& o : c.recent) {
+        if (o.own && std::abs(o.freq_hz - freq_hz) <= config_.established_hz && std::abs(now_s - o.end_s) <= config_.window_s) return true;
+    }
+    return false;
+}
+
 bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, double* rival_best, std::vector<Candidate*>* beaten) {
     const auto limit_for = [](std::size_t n) { return n >= 4 ? 2 : 1; };
     bool held = false;
@@ -1469,7 +1552,7 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         if (distance > limit && !prefix) continue;
         const Support theirs_s = support(other, freq_hz, now_s, config_.variant_hz);
         const double theirs = theirs_s.points;
-        if (theirs <= 0) continue;
+        if (theirs <= 0) continue;  // an established rival heard here has points here too (heard_near)
         const int d = prefix ? 1 : distance;
         // A transmission read as a fragment and as a joined reading that starts with it (CallSearchConfig::joined_covers).
         double mine_vs = mine, theirs_vs = theirs;
@@ -1493,7 +1576,15 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         const double need = d >= 2 ? (short_pair ? config_.short_variant_ratio : config_.far_variant_ratio) : 1.0;
         // A listed call's points count known_rival_factor times against an unlisted call's, but for its flat ones (flat_stripped).
         const auto listed = [&](double p, double flat) { return config_.known_rival_factor * std::max(0.0, p - flat) + std::min(p, flat); };
+        // An established rival (CallSearchConfig::established_ratio): reported, heard here, far better at its best.
+        const auto established = [&](const Candidate& a, const Candidate& b) {
+            return config_.established_ratio > 0.0 && d == 1 && a.reported && !b.known &&
+                   a.best_points >= config_.established_ratio * std::max(b.best_points, 1.0) &&
+                   (config_.established_kinds == 0.0 || prefix || morse_near(c.base, other.base)) && heard_near(a, freq_hz, now_s);
+        };
         const auto beats = [&](const Candidate& a, double pa, double fa, const Candidate& b, double pb, double fb) {
+            if (established(a, b)) return true;
+            if (established(b, a)) return false;
             if (a.known && !b.known) return listed(pa, fa) >= pb;
             if (b.known && !a.known) return pa >= listed(pb, fb);
             if (pa > need * pb) return true;
@@ -1558,7 +1649,7 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     // readings does not leave because they aged out of the window before a rival came (the 2026-11-17 80 m recording's WK0B, five signed
     // readings, taken off at 2 647 s by W5FB's three at its place, when only its reading at 1 042 s was still within 30 min).
     const auto leaves = [&](Candidate& loser, double winner_best) {
-        if (pool) return !passes(loser, pooled_support(loser, std::min(now_s, loser.last_s)));
+        if (pool) return !stands(loser, std::min(now_s, loser.last_s));
         return !own_place || winner_best > loser.best_points || !stands_elsewhere(loser, freq_hz, now_s);
     };
     if (held) {
@@ -1571,8 +1662,8 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     if (c.reported) {
         update_row(c);
     } else {
-        const Support at_report = pool ? pooled_support(c, now_s) : s;
-        if (passes(c, at_report)) {
+        Support at_report = s;
+        if (pool ? stands(c, now_s, true, &at_report) : passes(c, s)) {
             // Pooled, the test that reports is the test that withdraws (local points can exceed pooled ones: they keep held occurrences
             // within same_place_hz), so a row does not come and go.
             report(c, now_s);
