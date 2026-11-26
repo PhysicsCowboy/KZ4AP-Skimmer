@@ -234,7 +234,7 @@ struct SegmentalConfig {
     // the stretch can change only at an over's end, which a story already 15 nats behind never reaches. The no-change term,
     // ln(1 - 2p), is left out (at most 2p = 0.013 nats a gap). 0 leaves it out (main's behavior before farnsworth-1). A heuristic chosen
     // by measurement (docs/decision-log.md, 2026-11-25): on W1AW's slow session of 2026-11-24 on 80 m (the tuning set) 0.05, 0.0067
-    // and 0.000335 read 1.01%, 1.25% and 1.25% CER with spaces against main's 4.99%; with changes from g = 1 ungated every value cost
+    // and 0.000335 read 1.01%, 1.25% and 1.25% CER with spaces (its 5 to 13 WPM passages) against main's 4.99%; with changes from g = 1 ungated every value cost
     // DEV2's hand fists and QSOs word spaces (C2 with spaces 0.0627 to 0.0683, 0.0659 at 0.0067 and 0.000335); 0.000335 costs the
     // same CPU as 0.0067.
     double gap_stretch_change_prior = 0.0067;
@@ -246,9 +246,11 @@ struct SegmentalConfig {
     bool gap_stretch_change_from_plain = false;
     // nats: a change is offered only at a gap whose length the neighbor's letter or word gap explains at least this much better
     // than the story's own letter or word gap does (ln P with the kind's cost, the change's cost aside); a local test, for CPU:
-    // a change no single gap argues for is not opened. 0 offers every change. A heuristic by measurement: 1 reads W1AW as 0 does
-    // (1.25% and 3.98% on the two slow sessions) for decoder CPU +7.1% against +10.4% re main (real 40 m and 80 m hours and N2GZ,
-    // the Linux machine, one thread); 2 loses 40 m 2026-11-24's 10 WPM passage (6.89%).
+    // a change no single gap argues for is not opened. 0 offers every change where the story has a letter or word end of its own
+    // (none is offered where it has none: review of farnsworth-1). A heuristic by measurement: 1 reads W1AW as 0 does (1.25% and
+    // 3.98% CER with spaces over the 5 to 13 WPM passages of the two slow sessions; the 40 m one was in view, so not held out) for
+    // decoder CPU +7.1% against +10.4% re main (real 40 m and 80 m hours and N2GZ, the Linux machine, one thread; before the
+    // review's fix); 2 loses 40 m 2026-11-24's 10 WPM passage (6.89%). Must be finite and at least 0.
     double gap_stretch_change_min_gain_nats = 1.0;
     // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
     // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it

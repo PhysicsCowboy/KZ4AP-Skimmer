@@ -20,8 +20,9 @@ to the current benchmark, which only has clean, well-separated signals of
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
 The segmental decoder's stretch now changes within an over, one step a gap, for a stretched story where a gap argues for it
-(`docs/signal-processing.md`, A.8e, "Fists"), which read W1AW's slow practice (CER with spaces at 5 to 15 WPM 4.99% to 1.25% on
-80 m 2026-11-24, 6.95% to 3.98% on 40 m 2026-11-24), for about 7% more decoder CPU on real recordings. Open:
+(`docs/signal-processing.md`, A.8e, "Fists"), which read W1AW's slow practice (CER with spaces at 5 to 13 WPM 4.99% to 1.25% on
+80 m 2026-11-24 and 6.95% to 3.98% on 40 m 2026-11-24; at 5 to 15 WPM 3.87% to 1.25% and 5.04% to 2.97%), each session's gain
+resting mostly on one passage, for 6.8% more decoder CPU on real recordings (7.52 against 7.04 ms per channel-second). Open:
 - **The 7/3 ratio.** A stretch scales letter and word gaps alike. VE3NEA's hand style (letter gaps 4.48 dots, word gaps 7.39 dots)
   lies between g = 1 and 1.61: main reads it with extra spaces (10 481 of DEV2 seed 1's slice's 13 523 C2 space edits), and a
   change from g = 1 reads it with lost ones (1 728 more). Standard practice in threshold decoders is to estimate each gap class
@@ -30,10 +31,15 @@ The segmental decoder's stretch now changes within an over, one step a gap, for 
 - **From g = 1.** A story read at standard spacing keeps it to the over's end. The variant that lets it step up (gated at a gap
   of 12.8 dots, −8.0 nats) reads W1AW's 80 m 13 WPM passage of 2026-11-25 (73 edits to 4) but costs real recordings 5 likely-false
   calls in 143 and decoder CPU +16%; the 7/3 ratio above is the likelier way in.
-- **The change's CPU.** About +7% decoder CPU with the local test (+10% without), and the per-gap checks are not what costs it:
-  with the test set so that no change is ever offered it still costs about +5.6%, and an exact bound that skips the neighbors'
-  tables, keeping the gap's own lengths and survival, and the lengths kept in the row each saved nothing measurable. Not traced
-  (no profiler on the Linux machine for us: `perf_event_paranoid` 4).
+- **The change's CPU, split** (review of farnsworth-1, M2; seven real recordings, the Linux machine, one thread a process, side by
+  side, decoder ms per channel-second, after the review's fix that a change needs the story's own end): main 7.06, the branch at
+  p = 0 7.23 (+2.4%; the same call lists as main, byte for byte), at a gain no gap reaches (no change offered, counted) 7.35
+  (+1.7% more), the default 7.53 (+2.4% more). So the code alone, the change on but never taken, and the changes taken cost
+  about a third each. With the change's fields moved out of the loop's row (`ModelTables::ChangeRow`) the code alone fell to +1.6%
+  on three of the recordings (6.92 to 7.03; the default 7.37, +6.5% in all, against +6.7% before), but on all seven the default still costs +6.8% (7.04 to 7.52), within run-to-run of the +6.7% before it. What is left at p = 0 is the one
+  range test and the code's size and layout (not traced further: no profiler for us on the Linux machine, `perf_event_paranoid`
+  4); the never-taken cost is the gap's survival taking its neighbors' ends (more stories within the beam) and the function call
+  where the range holds. Earlier figures (+5.6% "never offered") measured a setting that did offer changes.
 - **A finer stretch grid** (`gap_stretch_speed_steps` 2 or 3, a factor 1.21 or 1.33 in place of 1.61) was not tried: W1AW's
   machine timing reads within a step, a hand Farnsworth sender may not. It costs fists and so CPU.
 
