@@ -1,0 +1,47 @@
+recording,role,program,calls,confirmed,unconfirmed,rbn_day,misread,unknown,us_never,likely_false
+owner,"owner's, read by rob-1's diagnosis",ours,43,22,21,11,3,7,0,3
+owner,"owner's, read by rob-1's diagnosis",cwskimmer,33,20,13,6,3,4,1,3
+W3OA,tuning,ours,92,45,47,22,14,11,0,14
+W3OA,tuning,cwskimmer,101,57,44,23,15,6,0,15
+KC2LRC-1,tuning,ours,122,47,75,38,13,24,1,13
+KC2LRC-1,tuning,cwskimmer,95,45,50,27,8,15,0,8
+KC2LRC-2,"tuning (held out by call-2, accepted on since)",ours,89,49,40,22,7,11,1,8
+KC2LRC-2,"tuning (held out by call-2, accepted on since)",cwskimmer,94,49,45,22,12,11,0,12
+N2GZ,"tuning (held out by call-2, accepted on since)",ours,108,59,49,22,16,11,1,16
+N2GZ,"tuning (held out by call-2, accepted on since)",cwskimmer,116,55,61,29,18,14,0,18
+15m_20261117_1700Z_21050kHz,tuning,ours,16,10,6,4,1,1,0,1
+15m_20261117_1700Z_21050kHz,tuning,cwskimmer,17,9,8,3,3,2,0,3
+20m_20261117_1400Z_14050kHz,tuning,ours,44,22,22,6,6,10,0,6
+20m_20261117_1400Z_14050kHz,tuning,cwskimmer,60,28,32,9,14,9,0,14
+20m_20261117_1900Z_14050kHz,tuning,ours,120,47,73,22,24,27,0,24
+20m_20261117_1900Z_14050kHz,tuning,cwskimmer,145,49,96,23,41,32,0,41
+30m_20261117_1529Z_10120kHz,tuning,ours,10,5,5,1,2,2,0,2
+30m_20261117_1529Z_10120kHz,tuning,cwskimmer,13,6,7,3,4,0,0,4
+40m_20261117_1230Z_7030kHz,tuning,ours,162,50,112,28,38,46,2,40
+40m_20261117_1230Z_7030kHz,tuning,cwskimmer,132,51,81,17,39,25,0,39
+40m_20261117_2229Z_7030kHz,tuning,ours,43,27,16,6,4,6,0,4
+40m_20261117_2229Z_7030kHz,tuning,cwskimmer,75,27,48,11,26,11,2,26
+80m_20261117_1013Z_3550kHz,tuning,ours,27,17,10,3,4,3,0,4
+80m_20261117_1013Z_3550kHz,tuning,cwskimmer,31,17,14,4,7,3,0,7
+80m_20261118_0059Z_3550kHz,tuning,ours,68,18,50,15,14,21,0,14
+80m_20261118_0059Z_3550kHz,tuning,cwskimmer,77,16,61,16,32,13,0,32
+40m_20261118_1254Z_7030kHz,tuning,ours,471,229,242,72,98,72,5,100
+40m_20261118_1254Z_7030kHz,tuning,cwskimmer,339,196,143,41,74,28,0,74
+20m_20261118_1855Z_14050kHz,tuning,ours,647,333,314,92,132,90,6,134
+20m_20261118_1855Z_14050kHz,tuning,cwskimmer,440,262,178,53,65,60,0,65
+80m_20261119_0255Z_3550kHz,"held out once (calls-list-1), used since",ours,334,151,183,53,74,56,3,75
+80m_20261119_0255Z_3550kHz,"held out once (calls-list-1), used since",cwskimmer,287,138,149,38,65,46,2,66
+40m_20261119_0654Z_7030kHz,"held out once (calls-list-1), used since",ours,154,110,44,13,21,10,2,23
+40m_20261119_0654Z_7030kHz,"held out once (calls-list-1), used since",cwskimmer,133,86,47,11,28,8,0,28
+40m_20261122_1600Z_7030kHz,new,ours,44,12,32,14,7,11,0,7
+40m_20261122_1600Z_7030kHz,new,cwskimmer,54,14,40,20,10,10,0,10
+80m_20261123_1053Z_3550kHz,new,ours,56,28,28,18,7,3,2,8
+80m_20261123_1053Z_3550kHz,new,cwskimmer,88,27,61,21,33,7,1,33
+40m_20261123_1500Z_7030kHz,new,ours,67,24,43,17,15,11,0,15
+40m_20261123_1500Z_7030kHz,new,cwskimmer,87,29,58,15,32,11,1,33
+40m_20261123_2100Z_7030kHz,new,ours,146,66,80,28,28,24,1,28
+40m_20261123_2100Z_7030kHz,new,cwskimmer,188,69,119,36,52,31,1,52
+80m_20261124_0000Z_3610kHz,new,ours,156,37,119,29,53,37,0,53
+80m_20261124_0000Z_3610kHz,new,cwskimmer,196,35,161,40,88,33,0,88
+20m_20261124_1700Z_14050kHz,new,ours,90,34,56,18,18,20,1,18
+20m_20261124_1700Z_14050kHz,new,cwskimmer,135,37,98,23,43,32,0,43

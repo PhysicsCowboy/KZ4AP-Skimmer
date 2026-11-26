@@ -1,0 +1,31 @@
+set,call,change,why
+100 stations,AA0YGO,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+100 stations,AA1QXO,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+G2-01-s2,AC8BFY,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+G2-08-s2,AB7YDF,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+H2-02-s1,AE7TEX,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+H2-04-s2,AB6FTV,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+contest,AA3IQY,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+contest,AA7PAC,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+contest,AA8NWN,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+contest,G6I,lost,three characters (call-short-1's 3-point bar)
+contest,I1J,lost,three characters (call-short-1's 3-point bar)
+contest,I8Z,lost,three characters (call-short-1's 3-point bar)
+contest,W5K,lost,three characters (call-short-1's 3-point bar)
+contest,W7XW,lost,"misread: W7XM, the last W (.--) read as M (--)"
+"contest, fresh seed",AA1REN,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+"contest, fresh seed",AA2REO,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+"contest, fresh seed",AA3FWH,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+"contest, fresh seed",F8L,lost,three characters (call-short-1's 3-point bar)
+"contest, fresh seed",I0M,lost,three characters (call-short-1's 3-point bar)
+"contest, fresh seed",K2Z,lost,three characters (call-short-1's 3-point bar)
+"contest, fresh seed",PY8OXR,lost,"read whole once (1 point, under the 2-point bar), and as PY8OKR"
+"contest, fresh seed",W4T,lost,three characters (call-short-1's 3-point bar)
+crowded band,AA2SVR,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+crowded band,AA6WPV,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+crowded band,AA8IUD,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+"strong pairs, fresh seed",AA3EXM,lost,AA-AL with a three-letter suffix (refused by call-form-1's grammar)
+"strong pairs, fresh seed",EA7W,lost,"misread: EAQW twice, 7 (--...) read as Q (--.-)"
+strong pairs,F2D,gained,
+strong pairs,K1EOK,gained,
+"strong pairs, fresh seed",PY9HA,gained,

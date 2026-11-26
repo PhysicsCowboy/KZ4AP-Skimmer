@@ -1,0 +1,93 @@
+set,recording,program,stations,true,false,impossible_stations,true_impossible,false_misreadings,isolated_stations,true_isolated,false_isolated,true_within_100hz
+contest,w7_contest,ours,280,202,1,3,0,0,145,115,1,201
+contest,w7_contest,cwskimmer,280,182,0,3,0,0,145,109,0,182
+"contest, fresh seed",f7_contest,ours,280,220,0,5,0,0,165,141,0,219
+"contest, fresh seed",f7_contest,cwskimmer,280,201,0,5,2,0,165,134,0,201
+strong pairs,w11_pairs,ours,48,41,1,0,0,0,48,41,1,41
+strong pairs,w11_pairs,cwskimmer,48,46,0,0,0,0,48,46,0,46
+"strong pairs, fresh seed",f11_pairs,ours,48,39,0,1,0,0,48,39,0,39
+"strong pairs, fresh seed",f11_pairs,cwskimmer,48,46,0,1,1,0,48,46,0,46
+crowded band,w12_cap,ours,300,297,1,3,0,1,300,297,1,297
+crowded band,w12_cap,cwskimmer,300,300,0,3,3,0,300,300,0,300
+100 stations,band192k_100,ours,100,98,0,2,0,0,100,98,0,98
+100 stations,band192k_100,cwskimmer,100,99,0,2,2,0,100,99,0,99
+G2-01-s1,G2-qso-c01-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-01-s1,G2-qso-c01-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-02-s1,G2-qso-c02-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-02-s1,G2-qso-c02-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-03-s1,G2-qso-c03-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-03-s1,G2-qso-c03-0-s1,cwskimmer,4,3,0,0,0,0,0,0,0,3
+G2-04-s1,G2-qso-c04-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-04-s1,G2-qso-c04-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-05-s1,G2-qso-c05-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-05-s1,G2-qso-c05-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-06-s1,G2-qso-c06-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-06-s1,G2-qso-c06-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-07-s1,G2-qso-c07-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-07-s1,G2-qso-c07-0-s1,cwskimmer,4,3,0,0,0,0,0,0,0,3
+G2-08-s1,G2-qso-c08-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-08-s1,G2-qso-c08-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-09-s1,G2-qso-c09-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-09-s1,G2-qso-c09-0-s1,cwskimmer,4,3,0,0,0,0,0,0,0,3
+G2-10-s1,G2-qso-c10-0-s1,ours,4,4,0,0,0,0,0,0,0,4
+G2-10-s1,G2-qso-c10-0-s1,cwskimmer,4,2,0,0,0,0,0,0,0,2
+H2-01-s1,H2-qso-c01-0-s1,ours,4,4,1,0,0,1,4,4,1,4
+H2-01-s1,H2-qso-c01-0-s1,cwskimmer,4,2,0,0,0,0,4,2,0,2
+H2-02-s1,H2-qso-c02-0-s1,ours,4,3,0,1,0,0,4,3,0,3
+H2-02-s1,H2-qso-c02-0-s1,cwskimmer,4,2,0,1,0,0,4,2,0,2
+H2-03-s1,H2-qso-c03-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-03-s1,H2-qso-c03-0-s1,cwskimmer,4,3,0,0,0,0,4,3,0,2
+H2-04-s1,H2-qso-c04-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-04-s1,H2-qso-c04-0-s1,cwskimmer,4,3,0,0,0,0,4,3,0,2
+H2-05-s1,H2-qso-c05-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-05-s1,H2-qso-c05-0-s1,cwskimmer,4,3,1,0,0,0,4,3,1,3
+H2-06-s1,H2-qso-c06-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-06-s1,H2-qso-c06-0-s1,cwskimmer,4,3,0,0,0,0,4,3,0,2
+H2-07-s1,H2-qso-c07-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-07-s1,H2-qso-c07-0-s1,cwskimmer,4,3,0,0,0,0,4,3,0,3
+H2-08-s1,H2-qso-c08-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-08-s1,H2-qso-c08-0-s1,cwskimmer,4,2,0,0,0,0,4,2,0,2
+H2-09-s1,H2-qso-c09-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-09-s1,H2-qso-c09-0-s1,cwskimmer,4,3,0,0,0,0,4,3,0,2
+H2-10-s1,H2-qso-c10-0-s1,ours,4,4,0,0,0,0,4,4,0,4
+H2-10-s1,H2-qso-c10-0-s1,cwskimmer,4,1,0,0,0,0,4,1,0,0
+G2-01-s2,G2-qso-c01-0-s2,ours,4,3,1,1,0,1,0,0,0,3
+G2-01-s2,G2-qso-c01-0-s2,cwskimmer,4,3,0,1,1,0,0,0,0,3
+G2-02-s2,G2-qso-c02-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-02-s2,G2-qso-c02-0-s2,cwskimmer,4,3,0,0,0,0,0,0,0,3
+G2-03-s2,G2-qso-c03-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-03-s2,G2-qso-c03-0-s2,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-04-s2,G2-qso-c04-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-04-s2,G2-qso-c04-0-s2,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-05-s2,G2-qso-c05-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-05-s2,G2-qso-c05-0-s2,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-06-s2,G2-qso-c06-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-06-s2,G2-qso-c06-0-s2,cwskimmer,4,3,0,0,0,0,0,0,0,3
+G2-07-s2,G2-qso-c07-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-07-s2,G2-qso-c07-0-s2,cwskimmer,4,2,0,0,0,0,0,0,0,2
+G2-08-s2,G2-qso-c08-0-s2,ours,4,3,1,1,0,1,0,0,0,3
+G2-08-s2,G2-qso-c08-0-s2,cwskimmer,4,2,0,1,1,0,0,0,0,2
+G2-09-s2,G2-qso-c09-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-09-s2,G2-qso-c09-0-s2,cwskimmer,4,1,0,0,0,0,0,0,0,1
+G2-10-s2,G2-qso-c10-0-s2,ours,4,4,0,0,0,0,0,0,0,4
+G2-10-s2,G2-qso-c10-0-s2,cwskimmer,4,2,0,0,0,0,0,0,0,2
+H2-01-s2,H2-qso-c01-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-01-s2,H2-qso-c01-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,3
+H2-02-s2,H2-qso-c02-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-02-s2,H2-qso-c02-0-s2,cwskimmer,4,1,0,0,0,0,4,1,0,1
+H2-03-s2,H2-qso-c03-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-03-s2,H2-qso-c03-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,3
+H2-04-s2,H2-qso-c04-0-s2,ours,4,3,0,1,0,0,4,3,0,3
+H2-04-s2,H2-qso-c04-0-s2,cwskimmer,4,3,0,1,0,0,4,3,0,3
+H2-05-s2,H2-qso-c05-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-05-s2,H2-qso-c05-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,3
+H2-06-s2,H2-qso-c06-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-06-s2,H2-qso-c06-0-s2,cwskimmer,4,3,1,0,0,0,4,3,1,2
+H2-07-s2,H2-qso-c07-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-07-s2,H2-qso-c07-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,3
+H2-08-s2,H2-qso-c08-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-08-s2,H2-qso-c08-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,3
+H2-09-s2,H2-qso-c09-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-09-s2,H2-qso-c09-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,1
+H2-10-s2,H2-qso-c10-0-s2,ours,4,4,0,0,0,0,4,4,0,4
+H2-10-s2,H2-qso-c10-0-s2,cwskimmer,4,3,0,0,0,0,4,3,0,2
