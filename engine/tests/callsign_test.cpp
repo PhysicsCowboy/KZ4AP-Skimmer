@@ -3342,6 +3342,7 @@ TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
         s.text(2, 5000.0, "N4EE ", 50.0);
         s.born(3, 9000.0);
         s.text(3, 9000.0, "N4EE ", 60.0);
+        s.search.advance(75.0);  // the far readings read before N4EA's, so that the withdrawal, not the report, is judged
         for (int k = 0; k < 4; ++k) s.text(1, 1000.0, "DE N4EA ", 80.0 + 15.0 * k);
         s.search.advance(200.0);
         EXPECT_NE(s.row("N4EA"), nullptr);
