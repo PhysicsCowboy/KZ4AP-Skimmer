@@ -48,6 +48,10 @@ _DIGIT_SECOND = {
 _WHOLE_LETTER = "BFGIKMNRW"
 _BASE = re.compile(r"^([A-Z0-9]{1,3}?)([0-9]{1,4})([A-Z]{1,4})$")
 _SPOT = re.compile(r"^\s*(?:\d\d:\d\d:\d\d(?:\.\d+)?\s+)?DX\s+DE\s+\S*\s+(-?\d+(?:\.\d+)?)\s+([A-Z0-9/]+)", re.IGNORECASE)
+# A telnet cluster session's own lines: the prompt after login ("KZ4AP de SKIMMER 2026-11-24 19:01Z CwSkimmer >"), its welcome and
+# login questions, and CW Skimmer's settings echo.
+_TELNET = re.compile(r"\bde\s+SKIMMER\b|CwSkimmer\s*>|Telnet cluster|Please enter your|is operated by|^\s*(?:\d\d:\d\d:\d\d(?:\.\d+)?\s+)?SETT:",
+                     re.IGNORECASE)
 _ADIF_CALL = re.compile(r"<CALL:(\d+)(?::[A-Z])?>", re.IGNORECASE)
 _ADIF_FREQ = re.compile(r"<FREQ:(\d+)(?::[A-Z])?>", re.IGNORECASE)
 _MODIFIERS = {"P", "M", "MM", "AM", "QRP", "QRPP", "A"}
@@ -265,11 +269,17 @@ def _read_csv(text: str, call_column: str, spot_filter: SpotFilter | None = None
 def _read_lines(text: str) -> tuple[dict[str, Listed], int, list[str], bool]:
     calls: dict[str, Listed] = {}
     skipped, examples, spots, lines = 0, [], 0, 0
+    # A telnet session's own lines are never a call: in a file that holds spots every other line is the session's (the login's
+    # "KZ4AP de SKIMMER ... >" prompt, its banner), and a banner line is skipped wherever it stands (review of checkpoint 5).
+    has_spots = any(_SPOT.match(line) for line in text.splitlines())
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith(("#", ";")):
             continue
         lines += 1
         match = _SPOT.match(line)
+        if not match and (has_spots or _TELNET.search(line)):
+            skipped += 1
+            continue
         if match:
             spots += 1
             word = match.group(2)
@@ -292,7 +302,7 @@ def _read_lines(text: str) -> tuple[dict[str, Listed], int, list[str], bool]:
             skipped += 1
             if len(examples) < 5:
                 examples.append(line.strip()[:60])
-    return calls, skipped, examples, lines > 0 and spots * 2 > lines
+    return calls, skipped, examples, spots > 0  # a file with spots is a spots file: its other lines are the session's
 
 
 def read_calls_text(text: str, spot_filter: SpotFilter | None = None) -> CallFile:

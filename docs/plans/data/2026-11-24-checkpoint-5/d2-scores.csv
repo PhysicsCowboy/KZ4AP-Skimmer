@@ -1,0 +1,8 @@
+passage,recording,wpm,run,span_from_s,span_to_s,ref_symbols,edits,cer,ref_symbols_nospace,edits_nospace,cer_nospace,reference
+ARLP047 bulletin,40m_20261123_2100Z_7030kHz,18,whole track,3126.3,4601.3,2346,11,0.0047,1943,10,0.0051,arrl.org web edition (the-arrl-solar-update-50)
+"ARLP047 bulletin, first 196 words (the recording ends)",80m_20261124_0000Z_3610kHz,18,whole track,4087.2,4796.6,1174,9,0.0077,979,8,0.0082,arrl.org web edition (the-arrl-solar-update-50)
+"ARLP046 bulletin, first 229 words (the recording ends)",80m_20261119_0255Z_3550kHz,18,whole track,3394.5,4196.9,1329,26,0.0196,1101,25,0.0227,"W1AW's propagation archive (ARLP046, teleprinter edition)"
+"35 WPM practice, clip03 span",80m_20261119_0255Z_3550kHz,35,whole track,1049.0,1080.0,102,8,0.0784,88,8,0.0909,the owner's copy (build/copy-1/copy.txt)
+"35 WPM practice, clip03 span",80m_20261119_0255Z_3550kHz,35,38 s cut,1049.0,1080.0,102,7,0.0686,88,7,0.0795,the owner's copy (build/copy-1/copy.txt)
+"35 WPM practice, clip11 span",80m_20261119_0255Z_3550kHz,35,whole track,879.0,910.0,97,3,0.0309,77,3,0.0390,the owner's copy (build/copy-1/copy.txt)
+"35 WPM practice, clip11 span",80m_20261119_0255Z_3550kHz,35,38 s cut,879.0,910.0,97,5,0.0515,77,5,0.0649,the owner's copy (build/copy-1/copy.txt)

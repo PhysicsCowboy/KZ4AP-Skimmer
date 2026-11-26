@@ -87,6 +87,30 @@ def test_cw_skimmer_spots_as_it_really_sends_them_playing_a_wav_with_no_tags():
     assert listed.calls["KB1K"].freqs_khz == [65.9]
 
 
+def test_the_telnet_login_is_never_a_call():
+    # Review of checkpoint 5: the replay's prompt after login, "KZ4AP de SKIMMER ... CwSkimmer >", was read as the call KZ4AP in
+    # every generated set's spots, one false call a file.
+    text = (
+        "19:01:00.1 Welcome to the CW Skimmer Telnet cluster port!\n"
+        "19:01:00.1 CW Skimmer 2.1 is operated by ,  in  ()\n"
+        "19:01:00.1 Please enter your callsign:\n"
+        "19:01:00.1 Please enter your password:\n"
+        "19:01:00.1 KZ4AP de SKIMMER 2026-11-24 19:01Z CwSkimmer >\n"
+        "19:01:02.4 SETT: vlNormal \n"
+        "19:01:26.9 DX de -#:           31.9  EA3W            8 dB  26 WPM                0000Z\n"
+    )
+    listed = read_calls_text(text)
+    assert listed.adapter == "spots"
+    assert sorted(listed.calls) == ["EA3W"]
+    # A session that spotted nothing: its lines still give no call.
+    assert read_calls_text("KZ4AP de SKIMMER 2026-11-24 19:01Z CwSkimmer >\nWelcome to the CW Skimmer Telnet cluster port!\n").calls == {}
+
+
+def test_a_plain_list_still_reads_every_line():
+    listed = read_calls_text("K1ABC\nDL1XYZ 7025.3\n")
+    assert sorted(listed.calls) == ["DL1XYZ", "K1ABC"]
+
+
 def test_adif():
     text = "header <EOH>\n<CALL:5>K1ABC <FREQ:5:N>7.025 <EOR>\n<CALL:6>DL1XYZ<EOR>"
     listed = read_calls_text(text)

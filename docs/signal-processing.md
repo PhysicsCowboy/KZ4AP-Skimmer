@@ -6211,7 +6211,9 @@ day file only the spots of given skimmers, a continent, a UTC window, a span and
 `--khz`, `--tx-mode`); `truth` reads a run and a recording's labels and
 reports precision and recall, and how many calls found are within 100 Hz of their station. Its reader takes ADIF, telnet spot lines, CSV with a
 header (`dx` ahead of `callsign`, as in the Reverse Beacon Network's files) and, failing those, the first word of a call's form on each line,
-and prints which it used: CW Skimmer's export format is not known here. Calls compare by base call. A telnet spot's word is kept as it stands where the reader's grammar has no form for it (D4C, LZ1SPACE; the Python reader has no prefix-digit form): a spot is the spotter's test, and dropping it would flatter this decoder.
+and prints which it used: CW Skimmer's export format is not known here. A telnet session's own lines are never a call: in a file that holds
+any spot line every other line is skipped, and a banner line (the prompt after login, "KZ4AP de SKIMMER ... CwSkimmer >", the welcome, the
+login questions, `SETT:`) is skipped wherever it stands (checkpoint 5's review; before it, the prompt was read as the call KZ4AP). Calls compare by base call. A telnet spot's word is kept as it stands where the reader's grammar has no form for it (D4C, LZ1SPACE; the Python reader has no prefix-digit form): a spot is the spotter's test, and dropping it would flatter this decoder.
 
 **Signed (`is_signed`).** A row is *signed* when `CallRow::framed` is true: some reading of the call, at any place and time since its
 first, had the role *signed* (`Role::Sender`, the rule above), whether or not a variant held the call where it was read; once true it
