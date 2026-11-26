@@ -538,19 +538,27 @@ struct CallSearchConfig {
     // s: an unlisted call's repeats must come within this span of one another, when above 0: the support its report test (and the
     // withdrawal's) weighs is the best over its occurrences a of the support from occurrences starting in [start_a, start_a +
     // repeat_span_s] (at a's place, or pooled when the call pools), not over the whole window_s. CW Skimmer counts a call's repeats
-    // within its decoder's buffer of 256 characters (RBN 2021), about 100 s at 25 WPM. 0, the rule before. Heuristic (A.12).
+    // within its decoder's buffer of 256 characters (RBN 2021), about 100 s at 25 WPM. 0, the rule before, and the default: a
+    // variant. Measured (A.12): at 300 s 40 confirmed calls lost for 98 likely-false calls fewer, 2 more recordings under 90% of CW
+    // Skimmer's confirmed calls; at 120 s 95 for 161: a real call's repeats are minutes apart as often as a misreading's.
     double repeat_span_s = 0.0;
     // A track that dies unproven (TrackEvent::proven false: the track judge never found its text plausible) takes back its readings,
     // when not 0: every occurrence only it read leaves its call, and a reported call that then no longer passes is withdrawn. Noise
     // tracks read dit runs and short junk (E5E on 30 m 2026-11-17: 10 of 12 readings from such tracks). The stage reads text 10 s
     // old and the judge retires an unproven track within 14 s (TrackJudge::kUnprovenS), so a reading is taken back within seconds of
-    // its report. 0, the rule before. Heuristic (A.12).
+    // its report. 0, the rule before, and the default: a variant. Measured (A.12): 12 likely-false calls fewer on the 23 real
+    // recordings and no confirmed call lost, but on the generated contest (fresh seed) N1I lost, his one reply on its own track of
+    // 1.3 s that died quiet and unproven: a caller's single over is such a track, and the RBN spots no caller.
     double unproven_takes_back = 0.0;
     // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
-    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0. CW Skimmer asks more repeats of a
-    // less likely call (RBN 2021); here the likelihood is the noise text's, the cost short-busts-1's pooling rule reads. 0, the rule
-    // before. Heuristic, chosen on the tuning half of the 23 real recordings (A.12).
-    double cheap_bare_nats = 0.0;
+    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0; 0, the rule before. 16 nats takes
+    // four characters of at most 14 dots and dashes (K5IU 14.65 nats; KR8L, 15 elements, 16.04, is not cheap) and five of at most
+    // 12. CW Skimmer's practice in kind, more repeats for a less plausible call (RBN 2021), plausibility here being the noise
+    // text's, the measure short-busts-1's pooling rule reads. Heuristic, chosen on the tuning half of the 23 real recordings (the
+    // 1st, 3rd, ... by start time) and reported on the other (A.12): at 15, 16 and 17 nats the tuning half lost 2, 4 and 11
+    // confirmed calls for 24, 32 and 51 likely-false calls fewer; 16, the last step to remove 4 likely-false calls a confirmed
+    // call lost; the held-out half at 16, no confirmed call lost, 30 likely-false calls fewer.
+    double cheap_bare_nats = 16.0;
     double cheap_bare_points = 3.0;
 };
 
