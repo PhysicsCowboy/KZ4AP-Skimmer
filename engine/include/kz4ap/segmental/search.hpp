@@ -59,6 +59,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -122,7 +123,11 @@ public:
         // samples: the lengths at which some change's end can be offered (its neighbors' letter and word gaps, the gate's minimum
         // included), so the search's loop reads the neighbors' rows only there; empty (lo > hi) for none.
         int change_lo = 1;
-        int change_hi = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
+        int change_hi = 0;
+        // nats: the most any neighbor's letter or word end can score at any length, its kind's cost included, so the loop skips the
+        // neighbors' tables where the story's own end already stands above it less the local test's gain (exact: nothing that
+        // would pass is skipped).
+        double change_peak = -std::numeric_limits<double>::infinity();  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }

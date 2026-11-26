@@ -314,6 +314,12 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             int lo = std::min(range(kLetterGap, f2).lo, range(kWordGap, f2).lo);
             const int hi = std::max(range(kLetterGap, f2).hi, range(kWordGap, f2).hi);
             if (f2 == r.stretch_up) lo = std::max(lo, r.stretch_up_min);
+            for (int kind = kLetterGap; kind <= kWordGap; ++kind) {
+                const Range& k = range(kind, f2);
+                const double cost = kind == kLetterGap ? letter_gap_cost_ : word_gap_cost_;
+                for (int length = k.lo; length <= k.hi; ++length)
+                    r.change_peak = std::max(r.change_peak, -cost + log_end_[static_cast<std::size_t>(k.offset + length - k.lo)]);
+            }
             if (lo > hi) continue;
             if (r.change_lo > r.change_hi) {
                 r.change_lo = lo;
@@ -738,7 +744,7 @@ void Search::Impl::boundary(std::int64_t j) {
             if (letter_ends) own_best = std::max(own_best, -letter_gap_cost + end_cost(lg, length));
             if (word_ends) own_best = std::max(own_best, -word_gap_cost + end_cost(wg, length));
             const double need = own_best + min_gain;
-            for (int side = 0; side < 2; ++side) {
+            for (int side = 0; side < 2 && need <= row.change_peak; ++side) {
                 const int f2 = side == 0 ? row.stretch_down : row.stretch_up;
                 if (f2 < 0 || (side == 1 && length < row.stretch_up_min)) continue;
                 const ModelTables::FistRow& other = model.row(f2);
