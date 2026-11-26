@@ -539,6 +539,12 @@ struct CallSearchConfig {
     // repeat_span_s] (at a's place, or pooled when the call pools), not over the whole window_s. CW Skimmer counts a call's repeats
     // within its decoder's buffer of 256 characters (RBN 2021), about 100 s at 25 WPM. 0, the rule before. Heuristic (A.12).
     double repeat_span_s = 0.0;
+    // A track that dies unproven (TrackEvent::proven false: the track judge never found its text plausible) takes back its readings,
+    // when not 0: every occurrence only it read leaves its call, and a reported call that then no longer passes is withdrawn. Noise
+    // tracks read dit runs and short junk (E5E on 30 m 2026-11-17: 10 of 12 readings from such tracks). The stage reads text 10 s
+    // old and the judge retires an unproven track within 14 s (TrackJudge::kUnprovenS), so a reading is taken back within seconds of
+    // its report. 0, the rule before. Heuristic (A.12).
+    double unproven_takes_back = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -619,6 +625,8 @@ private:
         std::string covers;  // CallReading::covers of a joined reading it holds, the first one
         bool sender = false;  // some reading of it had the role Sender (CallSearchConfig::short_points_signed, cut_number_points_signed)
         bool qso = false;  // some reading of it was in a QSO's frame (CallReading::qso_frame)
+        std::uint32_t track = 0;  // the track of its first reading (CallSearchConfig::unproven_takes_back)
+        bool shared = false;      // another track read it too
     };
     struct Candidate {
         std::string base;
@@ -653,6 +661,8 @@ private:
         std::size_t read_to = 0;             // the whole list's index up to which words have been read
         std::size_t rewind_to = static_cast<std::size_t>(-1);  // the whole list's index of the first symbol changed behind read_to, if any
         double freq_hz = 0;
+        std::uint32_t id = 0;
+        std::vector<std::string> bases;  // the calls it gave an occurrence (CallSearchConfig::unproven_takes_back)
     };
     struct Support {
         double points = 0;
@@ -670,7 +680,9 @@ private:
     };
 
     void read_track(TrackText& track, bool all);
-    void add(const CallReading& reading, double freq_hz);
+    void add(const CallReading& reading, TrackText& track);
+    // A track died unproven: its own occurrences leave (CallSearchConfig::unproven_takes_back).
+    void take_back(const TrackText& track);
     void evaluate(Candidate& candidate, double freq_hz, double now_s);
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.

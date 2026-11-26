@@ -3489,3 +3489,39 @@ TEST(ShortBusts2, ASpannedCallIsNotWithdrawnByItsOwnAge) {
     s.search.advance(1000.0);
     EXPECT_NE(s.row("K1ABC"), nullptr);
 }
+
+TEST(ShortBusts2, AnUnprovenTrackTakesBackItsReadings) {
+    // K1ABC read twice on track 1, which then dies: proven, the row stays; unproven, with unproven_takes_back, it leaves, unless
+    // another track read the same transmission (track 2 at 1 010 Hz, the second reading), when that occurrence stays and one
+    // reading elsewhere (track 3) brings it back to its two points.
+    const auto run = [](double take_back, bool proven, bool shared) {
+        CallSearchConfig config;
+        config.unproven_takes_back = take_back;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "K1ABC ", 0.0);
+        s.text(1, 1000.0, "K1ABC ", 20.0);
+        if (shared) {
+            s.born(2, 1010.0);
+            s.text(2, 1010.0, "K1ABC ", 20.0);
+        }
+        s.search.advance(45.0);
+        EXPECT_NE(s.row("K1ABC"), nullptr);
+        TrackEvent e{};
+        e.kind = TrackEvent::Kind::Died;
+        e.track.id = 1;
+        e.proven = proven;
+        s.search.apply(e);
+        s.search.advance(46.0);
+        if (shared) {
+            s.born(3, 1000.0);
+            s.text(3, 1000.0, "K1ABC ", 60.0);
+            s.search.advance(90.0);
+        }
+        return s.row("K1ABC") != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, false, false));
+    EXPECT_TRUE(run(1.0, true, false));
+    EXPECT_FALSE(run(1.0, false, false));
+    EXPECT_TRUE(run(1.0, false, true));
+}

@@ -994,13 +994,30 @@ void CallSearch::apply(const TrackEvent& event) {
     if (event.kind == TrackEvent::Kind::Born) {
         TrackText t;
         t.freq_hz = event.track.freq_hz;
+        t.id = event.track.id;
         tracks_[event.track.id] = std::move(t);
         return;
     }
     const auto it = tracks_.find(event.track.id);
     if (it == tracks_.end()) return;
     read_track(it->second, true);
+    if (config_.unproven_takes_back != 0.0 && !event.proven) take_back(it->second);
     tracks_.erase(it);
+}
+
+void CallSearch::take_back(const TrackText& t) {
+    for (const std::string& base : t.bases) {
+        const auto it = candidates_.find(base);
+        if (it == candidates_.end()) continue;
+        Candidate& c = it->second;
+        const std::size_t before = c.recent.size();
+        std::erase_if(c.recent, [&](const Occurrence& o) { return o.track == t.id && !o.shared; });
+        const std::size_t gone = before - c.recent.size();
+        if (gone == 0) continue;
+        c.count -= static_cast<std::uint32_t>(std::min<std::size_t>(gone, c.count));
+        if (c.reported && !stands(c, std::min(now_s_, c.last_s))) withdraw(c);
+    }
+    recheck_fragments(now_s_);
 }
 
 void CallSearch::apply(const DecodedTextEvent& event) {
@@ -1121,7 +1138,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
         double least = std::numeric_limits<double>::infinity();
         for (std::size_t i = a; i < b; ++i) least = std::min(least, margin_of(t.symbols[i].probability));
         r.margin_nats = std::isfinite(least) ? least : CallReading::kUnknownMargin;
-        add(r, t.freq_hz);
+        add(r, t);
     }
     t.read_to = t.base + words[to - 1].last;
     // Keep the context, eight words back (heuristic: a call's frame is at most a few words), and what a correction may yet change.
@@ -1136,7 +1153,8 @@ void CallSearch::read_track(TrackText& t, bool all) {
     }
 }
 
-void CallSearch::add(const CallReading& reading, double freq_hz) {
+void CallSearch::add(const CallReading& reading, TrackText& track) {
+    const double freq_hz = track.freq_hz;
     // Around a slash with a call on both sides, the list decides when it holds exactly one of them (N4A/K4SV, K1A/W1AW).
     CallReading r = reading;
     if (!r.other_base.empty() && known_ && known_->contains(r.other_base) && !known_->contains(r.base)) {
@@ -1201,6 +1219,7 @@ void CallSearch::add(const CallReading& reading, double freq_hz) {
             if (r.role != Role::Named) o.own = true;
             if (r.role == Role::Sender) o.sender = true;
             if (r.qso_frame) o.qso = true;
+            if (o.track != track.id) o.shared = true;
             if (r.role != Role::Unknown && o.role == Role::Unknown) o.role = r.role;
             o.margin = std::max(o.margin, margin);
             if (o.covers.empty() && !r.covers.empty()) o.covers = r.covers;
@@ -1224,6 +1243,8 @@ void CallSearch::add(const CallReading& reading, double freq_hz) {
     o.margin = margin;
     o.flat = flat;
     o.covers = r.covers;
+    o.track = track.id;
+    if (std::find(track.bases.begin(), track.bases.end(), c.base) == track.bases.end()) track.bases.push_back(c.base);
     c.covers = c.covers || !r.covers.empty();
     c.recent.push_back(o);
     while (!c.recent.empty() && r.end_s - c.recent.front().end_s > config_.window_s) c.recent.pop_front();
