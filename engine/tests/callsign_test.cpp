@@ -3547,11 +3547,13 @@ TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
 }
 
 TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
-    // The arbitration's rivals come from an index, not a scan: a prefix any number of characters shorter (K5N in K5NXY, prefix_held)
-    // and a call two edits away (DL1AXY beside DL1ABC, far_variant_ratio) are still found, each way round.
-    const auto prefix = [](double held) {
+    // The arbitration's rivals come from an index, not a scan: K5N beside K5NXY is found as its prefix (prefix_held, through the
+    // ordered bases) and as a short pair two edits away (short_variant_ratio, through the deletion keys); a call two edits away
+    // (DL1AXY beside DL1ABC, far_variant_ratio) is found too.
+    const auto prefix = [](double held, double short_ratio) {
         CallSearchConfig config;
         config.prefix_held = held;
+        config.short_variant_ratio = short_ratio;
         Stage s(config);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "DE K5NXY DE K5NXY DE K5NXY DE K5NXY ", 0.0);
@@ -3560,8 +3562,9 @@ TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
         EXPECT_NE(s.row("K5NXY"), nullptr);
         return s.row("K5N") != nullptr;
     };
-    EXPECT_TRUE(prefix(0.0));
-    EXPECT_FALSE(prefix(1.0));
+    EXPECT_TRUE(prefix(0.0, 0.0));
+    EXPECT_FALSE(prefix(1.0, 0.0));
+    EXPECT_FALSE(prefix(0.0, 2.0));
     const auto far = [](int strong) {
         Stage s;
         s.born(1, 1000.0);
