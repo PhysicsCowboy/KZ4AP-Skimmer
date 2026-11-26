@@ -3280,7 +3280,7 @@ TEST(ShortBusts, ADitRunNeedsItsFormsBarAtOnePlace) {
         s.search.advance(200.0);
         return s.row("S55S") != nullptr;
     };
-    EXPECT_FALSE(one_place("S55S R S55S R S55S "));
-    EXPECT_TRUE(one_place("S55S R S55S R S55S R S55S "));
-    EXPECT_TRUE(one_place("TEST S55S R S55S R S55S "));
+    EXPECT_FALSE(one_place("S55S OK S55S OK S55S "));
+    EXPECT_TRUE(one_place("S55S OK S55S OK S55S OK S55S "));
+    EXPECT_TRUE(one_place("TEST S55S OK S55S OK S55S "));
 }
