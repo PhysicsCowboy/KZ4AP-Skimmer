@@ -3259,6 +3259,7 @@ TEST(ShortBusts, ADitRunNeedsItsFormsBarAtOnePlace) {
     const auto scattered = [](double form) {
         CallSearchConfig config;
         config.dit_run_form = form;
+        config.pool_min_nats = 0.0;  // E5E (9.08 nats) pools only when every call does
         Stage s(config);
         for (int k = 0; k < 5; ++k) {
             const double f = 1000.0 + 5000.0 * k;

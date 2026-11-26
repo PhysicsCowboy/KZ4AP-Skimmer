@@ -504,7 +504,7 @@ struct CallSearchConfig {
     // noise tracks and misread text give at scattered places across the band (E5E read at 18 places in an hour, never confirmed),
     // they are not. Heuristic thresholds, chosen by measurement (A.12).
     double pool_min_chars = 0.0;
-    double pool_min_nats = 0.0;
+    double pool_min_nats = 12.5;
     // An established rival: an unlisted call is held at a place by a reported call one edit from it, or its prefix or extension,
     // whose own reading lies within established_hz of the place and window_s of now, when the rival's best points at one place
     // are at least established_ratio times the call's, whatever the two have within variant_hz: a garble read twice where the
@@ -519,13 +519,13 @@ struct CallSearchConfig {
     // with it (WB4HR in WB4HRL, K0FUX in IK0FUX) has an own occurrence within truncation_hz and truncation_s of counts at
     // contained_weight toward every bar, not only the 1x1's and the prefix-digit form's (which keep any substring). 0: those two
     // forms only, the rule before. Heuristic (A.12).
-    double truncation_all = 0.0;
+    double truncation_all = 1.0;
     // A call made only of letters of dits (is_dit_run: E, I, S, H and 5; E5E, E5I, EE5E, S55S): what noise tracks and the error sign
     // (eight or more dits, sent in runs the decoder splits at its gaps) read as. At 2, unlisted, it needs dit_run_points, or
     // dit_run_points_signed with a counted signed occurrence, and it is judged at one place, never pooled; at 0 it is as any call of
     // tiny pieces (tiny_points). Measured (A.12): no such call was confirmed on the 23 real recordings, ours or CW Skimmer's, while
     // the RBN spots real ones (S55S, EI5HE); the bars are the other forms' (unusual_points), heuristics.
-    double dit_run_form = 0.0;
+    double dit_run_form = 2.0;
     double dit_run_points = 4.0;
     double dit_run_points_signed = 3.0;
 };
