@@ -728,14 +728,31 @@ void Search::Impl::boundary(std::int64_t j) {
         const bool element_ends = (children_at[node] != 0) & ends_at(r, length);
         const bool has_letter = symbol_at[node] != 0;
         const bool letter_ends = has_letter & ends_at(lg, length), word_ends = has_letter & ends_at(wg, length);
-        // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables.
+        // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables, offered only
+        // where it passes the local test (the neighbor's end at least min_gain above the story's own best letter or word end), which
+        // reads the duration tables alone, so a gap whose change fails it costs no ended gap's score.
+        // change_value[side][kind - kLetterGap]: the neighbor's end, the kind's cost included; -inf for none.
+        std::array<std::array<double, 2>, 2> change_value{{{-kInf, -kInf}, {-kInf, -kInf}}};
         bool changes = false;
         if (has_letter && length >= row.change_lo && length <= row.change_hi) {
-            for (const int f2 : {row.stretch_down, row.stretch_up}) {
-                if (f2 < 0) continue;
+            double own_best = -kInf;
+            if (letter_ends) own_best = std::max(own_best, -letter_gap_cost + end_cost(lg, length));
+            if (word_ends) own_best = std::max(own_best, -word_gap_cost + end_cost(wg, length));
+            const double need = own_best + min_gain;
+            for (int side = 0; side < 2; ++side) {
+                const int f2 = side == 0 ? row.stretch_down : row.stretch_up;
+                if (f2 < 0 || (side == 1 && length < row.stretch_up_min)) continue;
                 const ModelTables::FistRow& other = model.row(f2);
-                if (f2 == row.stretch_up && length < row.stretch_up_min) continue;
-                changes = changes || (!word_only && ends_at(other.ends[kLetterGap], length)) || ends_at(other.ends[kWordGap], length);
+                const ModelTables::Range& lg2 = other.ends[kLetterGap];
+                const ModelTables::Range& wg2 = other.ends[kWordGap];
+                if (!word_only && ends_at(lg2, length)) {
+                    const double v = -letter_gap_cost + end_cost(lg2, length);
+                    if (v >= need) { change_value[side][0] = v; changes = true; }
+                }
+                if (ends_at(wg2, length)) {
+                    const double v = -word_gap_cost + end_cost(wg2, length);
+                    if (v >= need) { change_value[side][1] = v; changes = true; }
+                }
             }
         }
         if (element_ends | letter_ends | word_ends | changes) {
@@ -752,22 +769,16 @@ void Search::Impl::boundary(std::int64_t j) {
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
             }
             if (changes) {
-                // The local test: the neighbor's end against the story's own best letter or word end at this length.
-                double own_best = -kInf;
-                if (letter_ends) own_best = std::max(own_best, -letter_gap_cost + end_cost(lg, length));
-                if (word_ends) own_best = std::max(own_best, -word_gap_cost + end_cost(wg, length));
-                const double need = own_best + min_gain;
-                for (const int f2 : {row.stretch_down, row.stretch_up}) {
-                    if (f2 < 0 || (f2 == row.stretch_up && length < row.stretch_up_min)) continue;
-                    const double letter = ended_gap + model.letter_end(node) + letter_start + (f2 == row.stretch_up ? row.stretch_up_cost : row.stretch_down_cost);
-                    const ModelTables::FistRow& other = model.row(f2);
-                    const ModelTables::Range& lg2 = other.ends[kLetterGap];
-                    const ModelTables::Range& wg2 = other.ends[kWordGap];
+                const double letter = ended_gap + model.letter_end(node) + letter_start;
+                for (int side = 0; side < 2; ++side) {
+                    const int f2 = side == 0 ? row.stretch_down : row.stretch_up;
+                    if (f2 < 0) continue;
+                    const double cost = side == 0 ? row.stretch_down_cost : row.stretch_up_cost;
                     const std::size_t slot = static_cast<std::size_t>(f2) * nodes;
-                    if (!word_only && ends_at(lg2, length) && -letter_gap_cost + end_cost(lg2, length) >= need)
-                        offer(mark_table, mark_second, mark_touched, slot, letter - letter_gap_cost + end_cost(lg2, length), index, kEndLetter, stamp);
-                    if (ends_at(wg2, length) && -word_gap_cost + end_cost(wg2, length) >= need)
-                        offer(mark_table, mark_second, mark_touched, slot, letter - word_gap_cost + end_cost(wg2, length), index, kEndWord, stamp);
+                    if (change_value[side][0] > -kInf)
+                        offer(mark_table, mark_second, mark_touched, slot, letter + cost + change_value[side][0], index, kEndLetter, stamp);
+                    if (change_value[side][1] > -kInf)
+                        offer(mark_table, mark_second, mark_touched, slot, letter + cost + change_value[side][1], index, kEndWord, stamp);
                 }
             }
         }

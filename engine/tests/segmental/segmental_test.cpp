@@ -612,6 +612,7 @@ TEST(SegmentalSearch, StandardSpacingPaysTheChargeOnceAndReadsTheSame) {
 TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretchesOnly) {
     SegmentalConfig config;
     config.gap_stretch_change_prior = 0.01;
+    config.gap_stretch_change_from_plain = true;
     config.gap_stretch_change_plain_min_z = 0.0;  // ungated
     const ModelTables tables(config);
     EXPECT_NEAR(tables.log_stretch_change(), std::log(0.01), 1e-12);
@@ -635,6 +636,7 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
     EXPECT_GT(changes, 0);
     // Out of standard spacing only at a gap z sigma above the word gap's median, 7 T_s e^(z sigma); a stretched fist at any length.
     SegmentalConfig gated = config;
+    gated.gap_stretch_change_from_plain = true;
     gated.gap_stretch_change_plain_min_z = 2.0;
     const ModelTables gated_tables(gated);
     const viterbi::ViterbiConfig& model = gated.model;
@@ -696,6 +698,25 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
         without_right += text_of(without.best_text()) == first + " " + second ? 1 : 0;
     }
     EXPECT_LT(without_right, 2);
+}
+
+TEST(SegmentalSearch, AChangeNoGapArguesForIsNotOffered) {
+    // With a local gain no gap can reach, no change is offered: the search is the one without the change, score and text.
+    SegmentalConfig never = weightless();
+    never.gap_stretch_change_min_gain_nats = 1000.0;
+    never.gap_stretch_change_lean = true;  // and its gaps keep their own lengths and survival, as without the change
+    SegmentalConfig off = weightless();
+    off.gap_stretch_change_prior = 0.0;
+    const ModelTables never_tables(never), off_tables(off);
+    Keyed keyed = keyed_text("CQ DE W1AW PSE K TEST", 18, 300, 0, 34);
+    const Keyed rest = keyed_text("NOW SLOWER THE TEXT GOES ON", 18, 7 * 34, 400, 60);
+    keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
+    RunningSums a, b;
+    Search with(never, never_tables, a), without(off, off_tables, b);
+    feed(keyed, 4.0, a, &with);
+    feed(keyed, 4.0, b, &without);
+    EXPECT_EQ(text_of(with.best_text()), text_of(without.best_text()));
+    EXPECT_DOUBLE_EQ(with.best_score(), without.best_score());
 }
 
 TEST(SegmentalSearch, StandardAndFarnsworthSpacingReadTheSameWithTheStretchChange) {
