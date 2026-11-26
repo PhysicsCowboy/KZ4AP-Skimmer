@@ -693,6 +693,7 @@ void Search::Impl::boundary(std::int64_t j) {
     const double letter_start = model.letter_start();
     const double letter_gap_cost = model.letter_gap_cost();
     const double word_gap_cost = model.word_gap_cost();
+    const bool word_only = config.gap_stretch_change_word_only;
     const auto ends_at = [](const ModelTables::Range& r, int length) { return static_cast<unsigned>(length - r.lo) <= static_cast<unsigned>(r.hi - r.lo); };
     const auto end_cost = [log_ends](const ModelTables::Range& r, int length) { return log_ends[r.offset + length - r.lo]; };
     // The best partial score and whose, kept for the no-signal story should nothing stand (5. below).
@@ -719,7 +720,7 @@ void Search::Impl::boundary(std::int64_t j) {
                 if (f2 < 0) continue;
                 const ModelTables::FistRow& other = model.row(f2);
                 if (f2 == row.stretch_up && length < row.stretch_up_min) continue;
-                changes = changes || ends_at(other.ends[kLetterGap], length) || ends_at(other.ends[kWordGap], length);
+                changes = changes || (!word_only && ends_at(other.ends[kLetterGap], length)) || ends_at(other.ends[kWordGap], length);
             }
         }
         if (element_ends | letter_ends | word_ends | changes) {
@@ -743,7 +744,7 @@ void Search::Impl::boundary(std::int64_t j) {
                     const ModelTables::Range& lg2 = other.ends[kLetterGap];
                     const ModelTables::Range& wg2 = other.ends[kWordGap];
                     const std::size_t slot = static_cast<std::size_t>(f2) * nodes;
-                    if (ends_at(lg2, length))
+                    if (!word_only && ends_at(lg2, length))
                         offer(mark_table, mark_second, mark_touched, slot, letter - letter_gap_cost + end_cost(lg2, length), index, kEndLetter, stamp);
                     if (ends_at(wg2, length))
                         offer(mark_table, mark_second, mark_touched, slot, letter - word_gap_cost + end_cost(wg2, length), index, kEndWord, stamp);

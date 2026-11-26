@@ -246,6 +246,8 @@ struct SegmentalConfig {
     // gap a step up could otherwise outlive its own word gaps by the step. Lean, a change's end past the gap's own longest length
     // is not offered and pruning reads the gap's own kinds only.
     bool gap_stretch_change_lean = false;
+    // on or off: a change only at a word gap (the gap ends as the neighbor's word gap), for CPU; off, at a letter gap too.
+    bool gap_stretch_change_word_only = false;
     // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
     // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
     // ungated. With gap_stretch_change_from_plain off it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}
