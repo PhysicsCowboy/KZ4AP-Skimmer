@@ -1363,7 +1363,7 @@ void CallSearch::recheck_fragments(double now_s) {
 bool CallSearch::listed_only(std::string_view base, bool special, bool unusual, bool prefix_digit, bool cw_word) const {
     return (special && config_.special_form == 1.0) || (unusual && config_.unusual_form == 1.0) ||
            (prefix_digit && config_.prefix_digit_form == 1.0) || (cw_word && config_.cw_word_form == 1.0) ||
-           (config_.cut_number_form == 1.0 && is_cut_number_form(base));
+           (config_.cut_number_form == 1.0 && is_cut_number_form(base)) || (config_.dit_run_form == 1.0 && is_dit_run(base));
 }
 
 bool CallSearch::holds_nothing(const Candidate& c) const {

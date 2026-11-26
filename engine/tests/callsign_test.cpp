@@ -3287,3 +3287,161 @@ TEST(ShortBusts, ADitRunNeedsItsFormsBarAtOnePlace) {
     EXPECT_TRUE(one_place("S55S OK S55S OK S55S OK S55S "));
     EXPECT_TRUE(one_place("TEST S55S OK S55S OK S55S "));
 }
+
+// ---- short-busts-1, the review's cases
+
+TEST(ShortBusts, AtTheDefaultsACheapCallScatteredIsNotReportedAndADearOneIs) {
+    // The defaults (pool_min_nats 12.5): K1A (11.16 nats) read once at each of four far places is judged at one place and fails its
+    // three points; B5Q (13.24 nats) pools and passes. Listed, K1A pools too.
+    const auto scattered = [](const std::string& call, bool listed) {
+        std::shared_ptr<const KnownCalls> known;
+        if (listed) {
+            auto k = std::make_shared<KnownCalls>();
+            k->add(call);
+            known = k;
+        }
+        Stage s(CallSearchConfig{}, known);
+        for (int k = 0; k < 4; ++k) {
+            const double f = 1000.0 + 5000.0 * k;
+            s.born(static_cast<std::uint32_t>(k + 1), f);
+            s.text(static_cast<std::uint32_t>(k + 1), f, call + " ", 60.0 * k);
+        }
+        s.search.advance(300.0);
+        return s.row(call) != nullptr;
+    };
+    EXPECT_FALSE(scattered("K1A", false));
+    EXPECT_TRUE(scattered("B5Q", false));
+    EXPECT_TRUE(scattered("K1A", true));
+}
+
+TEST(ShortBusts, AnUnreportedDitRunHoldsNoRival) {
+    // EE5E read three times at one place (under its bar of 4) and EE5T twice beside it: EE5E, not reported, holds nothing, so EE5T
+    // passes on its two readings.
+    Stage s;
+    s.born(1, 1000.0);
+    for (int k = 0; k < 3; ++k) s.text(1, 1000.0, "EE5E ", 20.0 * k);
+    for (int k = 0; k < 2; ++k) s.text(1, 1000.0, "EE5T ", 70.0 + 20.0 * k);
+    s.search.advance(200.0);
+    EXPECT_EQ(s.row("EE5E"), nullptr);
+    EXPECT_NE(s.row("EE5T"), nullptr);
+}
+
+TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
+    // N4EE (11.88 nats) reported on two readings at 1 kHz, then read once at 5 and once at 9 kHz; N4EA (one edit, no call containing
+    // N4EE) then takes 1 kHz. Judged at one place N4EE leaves; pooled, its two far readings would have kept it.
+    const auto run = [](double min_nats) {
+        CallSearchConfig config;
+        config.pool_min_nats = min_nats;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "N4EE ", 0.0);
+        s.text(1, 1000.0, "N4EE ", 20.0);
+        s.search.advance(40.0);
+        EXPECT_NE(s.row("N4EE"), nullptr);
+        s.born(2, 5000.0);
+        s.text(2, 5000.0, "N4EE ", 50.0);
+        s.born(3, 9000.0);
+        s.text(3, 9000.0, "N4EE ", 60.0);
+        for (int k = 0; k < 4; ++k) s.text(1, 1000.0, "DE N4EA ", 80.0 + 15.0 * k);
+        s.search.advance(200.0);
+        EXPECT_NE(s.row("N4EA"), nullptr);
+        return s.row("N4EE") != nullptr;
+    };
+    EXPECT_TRUE(run(0.0));
+    EXPECT_FALSE(run(12.5));
+}
+
+TEST(ShortBusts, AContainedLocalFragmentIsWithdrawnWhenItsContainerReadsBesideIt) {
+    // W8T reported on three readings at 1 kHz, then read once at each of three far places. W8TA, reported at 20 kHz, is read once at
+    // 1 kHz: W8T's readings there now count half (1.5 points), no single place passes, and it is withdrawn, though pooled (1.5 + 3)
+    // it would pass. W8TA, with one reading at 1 kHz, does not hold W8T there.
+    Stage s;
+    s.born(1, 1000.0);
+    for (int k = 0; k < 3; ++k) s.text(1, 1000.0, "W8T ", 10.0 * k);
+    s.search.advance(40.0);
+    ASSERT_NE(s.row("W8T"), nullptr);
+    for (int k = 0; k < 3; ++k) {
+        const double f = 5000.0 + 4000.0 * k;
+        s.born(static_cast<std::uint32_t>(k + 2), f);
+        s.text(static_cast<std::uint32_t>(k + 2), f, "W8T ", 40.0 + 5.0 * k);
+    }
+    s.born(9, 20000.0);
+    for (int k = 0; k < 3; ++k) s.text(9, 20000.0, "DE W8TA ", 60.0 + 10.0 * k);
+    s.search.advance(100.0);
+    ASSERT_NE(s.row("W8TA"), nullptr);
+    ASSERT_NE(s.row("W8T"), nullptr);
+    s.text(1, 1000.0, "W8TA ", 100.0);
+    s.search.advance(140.0);
+    EXPECT_EQ(s.row("W8T"), nullptr);
+    EXPECT_NE(s.row("W8TA"), nullptr);
+}
+
+TEST(ShortBusts, AFragmentOfAnyFormIsJudgedAgainWhenItsContainerLeaves) {
+    // WB4HRL reported at 5 kHz and read once at 1 kHz; WB4HR, read twice at 1 kHz, counts half there and is not reported. WB4ARL then
+    // takes 5 kHz and WB4HRL leaves the list: WB4HR is judged again with nothing containing it, and reported without a new reading.
+    Stage s;
+    s.born(1, 5000.0);
+    s.text(1, 5000.0, "DE WB4HRL ", 0.0);
+    s.text(1, 5000.0, "DE WB4HRL ", 10.0);
+    s.born(2, 1000.0);
+    s.text(2, 1000.0, "WB4HRL ", 30.0);
+    s.text(2, 1000.0, "WB4HR ", 40.0);
+    s.text(2, 1000.0, "WB4HR ", 50.0);
+    s.search.advance(70.0);
+    ASSERT_NE(s.row("WB4HRL"), nullptr);
+    ASSERT_EQ(s.row("WB4HR"), nullptr);
+    for (int k = 0; k < 5; ++k) s.text(1, 5000.0, "DE WB4ARL ", 80.0 + 10.0 * k);
+    s.search.advance(160.0);
+    EXPECT_NE(s.row("WB4ARL"), nullptr);
+    EXPECT_EQ(s.row("WB4HRL"), nullptr);
+    EXPECT_NE(s.row("WB4HR"), nullptr);
+}
+
+TEST(ShortBusts, AnEstablishedRivalHeardBeyondItsRadiusButWithinTheVariantsHoldsNothing) {
+    // W1ABC heard 90 Hz from M1ABC's place: within variant_hz (150 Hz), beyond established_hz (30 Hz). The local comparison decides.
+    CallSearchConfig config;
+    config.established_ratio = 2.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
+    s.born(2, 5100.0);
+    s.text(2, 5100.0, "W1ABC ", 40.0);
+    s.born(3, 5010.0);
+    s.text(3, 5010.0, "M1ABC ", 60.0);
+    s.text(3, 5010.0, "M1ABC ", 80.0);
+    s.search.advance(120.0);
+    EXPECT_NE(s.row("M1ABC"), nullptr);
+}
+
+TEST(ShortBusts, TruncationOfAnyFormIsAStartOrAnEndNotAnInnerPiece) {
+    // B4HR lies inside WB4HRL, neither its start nor its end: read twice at 1 kHz beside WB4HRL's own reading, it counts in full.
+    Stage s;
+    s.born(1, 5000.0);
+    s.text(1, 5000.0, "DE WB4HRL DE WB4HRL DE WB4HRL ", 0.0);
+    s.born(2, 1000.0);
+    s.text(2, 1000.0, "WB4HRL ", 40.0);
+    s.text(2, 1000.0, "B4HR ", 60.0);
+    s.text(2, 1000.0, "B4HR ", 80.0);
+    s.search.advance(140.0);
+    EXPECT_NE(s.row("B4HR"), nullptr);
+}
+
+TEST(ShortBusts, ADitRunAtOneIsFromAListOnly) {
+    const auto run = [](bool listed) {
+        CallSearchConfig config;
+        config.dit_run_form = 1.0;
+        std::shared_ptr<const KnownCalls> known;
+        if (listed) {
+            auto k = std::make_shared<KnownCalls>();
+            k->add("S55S");
+            known = k;
+        }
+        Stage s(config, known);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "TEST S55S OK S55S OK S55S OK S55S OK S55S ", 0.0);
+        s.search.advance(200.0);
+        return s.row("S55S") != nullptr;
+    };
+    EXPECT_FALSE(run(false));
+    EXPECT_TRUE(run(true));
+}

@@ -498,8 +498,9 @@ struct CallSearchConfig {
     //
     // Pooling across places (pool_places) only for a call that chance text makes rarely: at least pool_min_chars characters, and
     // characters costing at least pool_min_nats as noise text (noise_text_nats: E5E 9.08 nats, K1A 11.16, KR8L 16.04). Any other
-    // unlisted call is judged on its support at one place at a time (within same_place_hz of one of its occurrences, the
-    // occurrences a variant holds left out), as CW Skimmer counts a call's repeats per decoder; a listed call always pools. 0
+    // unlisted call is judged on its support at one place at a time (the occurrences within same_place_hz, 300 Hz, of one of its
+    // occurrences, those a variant holds left out: a place reaches 300 Hz either side of that occurrence, so readings up to 600 Hz
+    // apart can count together), as CW Skimmer counts a call's repeats per decoder in kind; a listed call always pools. 0
     // pools every call, the rule before. Pooling assumes the readings at different places are one station; for a string that
     // noise tracks and misread text give at scattered places across the band (E5E read at 18 places in an hour, never confirmed),
     // they are not. Heuristic thresholds, chosen by measurement (A.12).
@@ -517,14 +518,17 @@ struct CallSearchConfig {
     double established_kinds = 1.0;
     // Truncation (truncation_evidence) for every unlisted call, when not 0: an occurrence that a reported call starting or ending
     // with it (WB4HR in WB4HRL, K0FUX in IK0FUX) has an own occurrence within truncation_hz and truncation_s of counts at
-    // contained_weight toward every bar, not only the 1x1's and the prefix-digit form's (which keep any substring). 0: those two
-    // forms only, the rule before. Heuristic (A.12).
+    // contained_weight toward the general bars (points_framed, points_bare, points_named, tiny_points), as it already does toward
+    // the 1x1's and the prefix-digit form's (which keep any substring). The bars of the cut-number, unusual, CW-word, special and
+    // dit-run forms still count every occurrence in full, a contained signed one lowering them (a limitation, A.12). 0: the 1x1
+    // and prefix-digit forms only, the rule before. Heuristic (A.12).
     double truncation_all = 1.0;
     // A call made only of letters of dits (is_dit_run: E, I, S, H and 5; E5E, E5I, EE5E, S55S): what noise tracks and the error sign
     // (eight or more dits, sent in runs the decoder splits at its gaps) read as. At 2, unlisted, it needs dit_run_points, or
-    // dit_run_points_signed with a counted signed occurrence, and it is judged at one place, never pooled; at 0 it is as any call of
-    // tiny pieces (tiny_points). Measured (A.12): no such call was confirmed on the 23 real recordings, ours or CW Skimmer's, while
-    // the RBN spots real ones (S55S, EI5HE); the bars are the other forms' (unusual_points), heuristics.
+    // dit_run_points_signed with a counted signed occurrence, and it is judged at one place, never pooled; at 1 it is reported from a
+    // known-call list only, as the other forms' 1; at 0 it is as any call of tiny pieces (tiny_points). Measured (A.12): no such call
+    // was confirmed on the 23 real recordings, ours or CW Skimmer's, while the RBN spots real ones (S55S, EI5HE); the bars are the
+    // other forms' (unusual_points), heuristics.
     double dit_run_form = 2.0;
     double dit_run_points = 4.0;
     double dit_run_points_signed = 3.0;
