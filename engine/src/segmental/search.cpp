@@ -211,7 +211,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         }
     }
     // A gap that may end at a neighboring stretch stays open as long as that stretch's letter and word gaps can last.
-    if (change_on) {
+    if (change_on && !config.gap_stretch_change_lean) {
         for (int f = 0; f < fists_; ++f)
             for (const int f2 : {stretch_down[static_cast<std::size_t>(f)], stretch_up[static_cast<std::size_t>(f)]})
                 if (f2 >= 0)
@@ -252,7 +252,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                                        gaps.log_survival(viterbi::Kind::WordGap, stepped, tau) - word_gap_cost_});
             // and its ends at a neighboring stretch, with the change's cost
             for (const int f2 : {stretch_down[static_cast<std::size_t>(f)], stretch_up[static_cast<std::size_t>(f)]}) {
-                if (f2 < 0) continue;
+                if (f2 < 0 || config.gap_stretch_change_lean) continue;
                 const viterbi::Fist& other = fist_of[static_cast<std::size_t>(gap_variant(k, stretch_index[static_cast<std::size_t>(f2)]))];
                 const int other_speed = gap_speed[static_cast<std::size_t>(f2)];
                 const double cost = f2 > f ? up_cost(f) : log_stretch_change_;

@@ -242,6 +242,10 @@ struct SegmentalConfig {
     // g = 1 included), so a sender read as standard at the over's start keeps standard spacing to its end: DEV2 as main, W1AW's 13 WPM
     // passage of 2026-11-25 on 80 m unread (its spacing moves from g = 1.3 to 2.2 within the passage).
     bool gap_stretch_change_from_plain = true;
+    // on or off: a gap that may change keeps its own longest length and survival (lean), instead of its neighbors' too; for CPU: a
+    // gap a step up could otherwise outlive its own word gaps by the step. Lean, a change's end past the gap's own longest length
+    // is not offered and pruning reads the gap's own kinds only.
+    bool gap_stretch_change_lean = false;
     // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
     // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
     // ungated. With gap_stretch_change_from_plain off it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}

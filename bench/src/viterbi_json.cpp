@@ -598,6 +598,10 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         config.fist_weight_scaled = std::stod(text) != 0.0;
         return;
     }
+    if (name == "gap_stretch_change_lean") {
+        config.gap_stretch_change_lean = std::stod(text) != 0.0;
+        return;
+    }
     if (name == "gap_stretch_change_from_plain") {
         config.gap_stretch_change_from_plain = std::stod(text) != 0.0;
         return;
