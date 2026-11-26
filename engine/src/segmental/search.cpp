@@ -46,6 +46,8 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (!(config.gap_unit_max_s > 0.0)) throw std::invalid_argument("segmental: gap_unit_max_s must be positive (s)");
     if (!(config.gap_stretch_change_prior >= 0.0 && config.gap_stretch_change_prior < 0.5))
         throw std::invalid_argument("segmental: gap_stretch_change_prior must lie in [0, 0.5)");
+    if (!(config.gap_stretch_change_plain_min_z >= 0.0 && std::isfinite(config.gap_stretch_change_plain_min_z)))
+        throw std::invalid_argument("segmental: gap_stretch_change_plain_min_z must be finite and at least 0");
     sample_interval_s_ = model.sample_interval_s;
     children_.resize(static_cast<std::size_t>(nodes_) * 2);
     for (int node = 0; node < nodes_; ++node) {

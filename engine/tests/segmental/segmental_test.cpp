@@ -608,6 +608,7 @@ TEST(SegmentalSearch, StandardSpacingPaysTheChargeOnceAndReadsTheSame) {
 TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretchesOnly) {
     SegmentalConfig config;
     config.gap_stretch_change_prior = 0.01;
+    config.gap_stretch_change_plain_min_z = 0.0;  // ungated
     const ModelTables tables(config);
     EXPECT_NEAR(tables.log_stretch_change(), std::log(0.01), 1e-12);
     int changes = 0;
@@ -628,7 +629,27 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
         if (tables.stretch_of(f) == 1.0) EXPECT_EQ(row.stretch_down, -1);
     }
     EXPECT_GT(changes, 0);
-    // Off, the default before farnsworth-1's measurement: no neighbors, no cost.
+    // Out of standard spacing only at a gap z sigma above the word gap's median, 7 T_s e^(z sigma); a stretched fist at any length.
+    SegmentalConfig gated = config;
+    gated.gap_stretch_change_plain_min_z = 2.0;
+    const ModelTables gated_tables(gated);
+    const viterbi::ViterbiConfig& model = gated.model;
+    for (const int speed : {0, 10, 20}) {
+        const int plain = gated_tables.first_fist(speed);
+        const double dot = model.dot_min_ms * std::pow(model.speed_ratio, speed) / 1000.0 / model.sample_interval_s;
+        EXPECT_EQ(gated_tables.row(plain).stretch_up_min, static_cast<int>(std::ceil(7.0 * dot * std::exp(2.0 * 0.3))));
+        EXPECT_EQ(gated_tables.row(plain + 1).stretch_up_min, 0);
+        EXPECT_EQ(tables.row(plain).stretch_up_min, 0);
+    }
+    SegmentalConfig not_plain = config;
+    not_plain.gap_stretch_change_from_plain = false;
+    const ModelTables not_plain_tables(not_plain);
+    for (int speed = 0; speed < not_plain_tables.speeds(); ++speed) {
+        const int plain = not_plain_tables.first_fist(speed);
+        EXPECT_EQ(not_plain_tables.row(plain).stretch_up, -1);
+        if (not_plain_tables.stretch_of(plain + 1) > 1.0) EXPECT_EQ(not_plain_tables.row(plain + 1).stretch_down, plain);
+    }
+    // Off, main's behavior before farnsworth-1: no neighbors, no cost.
     SegmentalConfig off;
     off.gap_stretch_change_prior = 0.0;
     const ModelTables off_tables(off);
@@ -639,6 +660,9 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
     EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
     bad.gap_stretch_change_prior = -0.1;
     EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad = SegmentalConfig{};
+    bad.gap_stretch_change_plain_min_z = -1.0;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
 }
 
 TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
@@ -646,7 +670,7 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
     // practice speed to the next, farnsworth-1): with the stretch change the whole text is read with its word spaces; without it the
     // story keeps its first stretch through the over and reads the second part's letter gaps as word gaps.
     SegmentalConfig with_change = weightless();
-    with_change.gap_stretch_change_prior = 0.0067;
+    EXPECT_GT(with_change.gap_stretch_change_prior, 0.0);  // the defaults: p = 0.0067, z = 2
     SegmentalConfig without_change = weightless();
     without_change.gap_stretch_change_prior = 0.0;
     const ModelTables with_tables(with_change), without_tables(without_change);
@@ -667,7 +691,7 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
 TEST(SegmentalSearch, StandardAndFarnsworthSpacingReadTheSameWithTheStretchChange) {
     // Where the spacing does not change, the same text.
     SegmentalConfig with_change = weightless();
-    with_change.gap_stretch_change_prior = 0.0067;
+    EXPECT_GT(with_change.gap_stretch_change_prior, 0.0);  // the defaults: p = 0.0067, z = 2
     SegmentalConfig without_change = weightless();
     without_change.gap_stretch_change_prior = 0.0;
     const ModelTables with_tables(with_change), without_tables(without_change);
