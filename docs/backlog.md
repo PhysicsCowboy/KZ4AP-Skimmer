@@ -38,8 +38,10 @@ resting mostly on one passage, for 6.8% more decoder CPU on real recordings (7.5
   about a third each. With the change's fields moved out of the loop's row (`ModelTables::ChangeRow`) the code alone fell to +1.6%
   on three of the recordings (6.92 to 7.03; the default 7.37, +6.5% in all, against +6.7% before), but on all seven the default still costs +6.8% (7.04 to 7.52), within run-to-run of the +6.7% before it. What is left at p = 0 is the one
   range test and the code's size and layout (not traced further: no profiler for us on the Linux machine, `perf_event_paranoid`
-  4); the never-taken cost is the gap's survival taking its neighbors' ends (more stories within the beam) and the function call
-  where the range holds. Earlier figures (+5.6% "never offered") measured a setting that did offer changes.
+  4). The never-taken cost is, as a hypothesis not traced, the gap's survival taking its neighbors' ends (more stories within the
+  beam) and the function call where the range holds; comparing `SearchStats::touches` and `opened` at p = 0 and never-taken would
+  test the first part. Against the bar (at most 40 ms required, about 8 ms the goal; real recordings, the Linux machine, one thread
+  a process) the decoder at 7.52 is under the goal and the process at 8.57 over it (main 8.07, also over). Earlier figures (+5.6% "never offered") measured a setting that did offer changes.
 - **A finer stretch grid** (`gap_stretch_speed_steps` 2 or 3, a factor 1.21 or 1.33 in place of 1.61) was not tried: W1AW's
   machine timing reads within a step, a hand Farnsworth sender may not. It costs fists and so CPU.
 

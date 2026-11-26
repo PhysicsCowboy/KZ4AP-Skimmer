@@ -670,6 +670,13 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
     bad = SegmentalConfig{};
     bad.gap_stretch_change_plain_min_z = -1.0;
     EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad = SegmentalConfig{};
+    bad.gap_stretch_change_min_gain_nats = -1.0;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad.gap_stretch_change_min_gain_nats = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad.gap_stretch_change_min_gain_nats = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
 }
 
 TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
@@ -684,7 +691,7 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
     EXPECT_GT(defaults.gap_stretch_change_min_gain_nats, 0.0);
     const ModelTables default_tables(defaults);
     SegmentalConfig with_change = weightless();
-    with_change.gap_stretch_change_min_gain_nats = 0.0;  // every change offered
+    with_change.gap_stretch_change_min_gain_nats = 0.0;  // every change where the story has a letter or word end of its own
     SegmentalConfig without_change = weightless();
     without_change.gap_stretch_change_prior = 0.0;
     const ModelTables with_tables(with_change), without_tables(without_change);
@@ -744,7 +751,8 @@ TEST(SegmentalSearch, AChangeNoGapArguesForIsNotOffered) {
 TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
     // The change off (p = 0) is main 76dc826's search: its texts and best scores on these keys, printed by main's own build of this
     // file's helpers with the default configuration (Linux, g++ 11.4; review of farnsworth-1, m3). The scores to a relative 1e-8:
-    // MSVC's rounding reads the Farnsworth key's 4 017.4523 nats 4.9e-6 nats off g++'s; a change of reading moves a score by far more.
+    // MSVC's rounding reads all three gain-4 keys off g++'s (by 5.7e-6, 4.9e-6 and 1.1e-5 nats; the gain-100 ones agree exactly); a
+    // change of reading moves a score by far more.
     struct Pinned {
         const char* name;
         double gain;

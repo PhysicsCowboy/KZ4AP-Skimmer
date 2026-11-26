@@ -661,6 +661,9 @@ struct Search::Impl {
 
 void Search::Impl::offer_changes(int fist, std::int32_t index, int length, double letter, double own_best,
                                  std::uint32_t stamp) {
+    // Only against an end of the story's own: a -inf own end (a positive shift past a range's first length, in a weighted-gap
+    // configuration the defaults do not use) would let every neighbor's end pass (re-review of farnsworth-1, n4).
+    if (!std::isfinite(own_best)) return;
     const ModelTables::ChangeRow& change = model.change(fist);
     const double need = own_best + config.gap_stretch_change_min_gain_nats;
     if (!(need <= change.change_peak)) return;
