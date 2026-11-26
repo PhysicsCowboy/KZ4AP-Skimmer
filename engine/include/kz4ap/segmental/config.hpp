@@ -249,6 +249,8 @@ struct SegmentalConfig {
     // 0.0021 and 0.0024 better than main, G2 0.0012 worse (17 edits of 753, one signal), the others within 0.0005. Ungated, VE3NEA's
     // hand style (letter gaps e^1.5 = 4.48 dots, word gaps e^2 = 7.39 dots), which lies between two stretches, drifts up and loses
     // its word spaces: 1 728 of C2's 1 763 more space edits at 0.0067 (measured; 69 at z = 2).
+    // A step out of g = 1 costs at least the stretch's charge at birth (-8.0 nats; search.cpp), with which the defaults read DEV2 seed 1's
+    // slice 110 514 edits against main's 110 745, every group the same or better but H2 (+7 of 13 658, one signal).
     double gap_stretch_change_plain_min_z = 2.0;
 
     // --- A story's fist: the weight (search.hpp; text-weight-1) ---
