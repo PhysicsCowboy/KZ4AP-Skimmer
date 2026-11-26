@@ -246,8 +246,6 @@ struct SegmentalConfig {
     // gap a step up could otherwise outlive its own word gaps by the step. Lean, a change's end past the gap's own longest length
     // is not offered and pruning reads the gap's own kinds only.
     bool gap_stretch_change_lean = false;
-    // on or off: a change only at a word gap (the gap ends as the neighbor's word gap), for CPU; off, at a letter gap too.
-    bool gap_stretch_change_word_only = false;
     // nats: a change is offered only at a gap whose length the neighbor's letter or word gap explains at least this much better
     // than the story's own letter or word gap does (ln P with the kind's cost, the change's cost aside); a local test, for CPU:
     // a change no single gap argues for is not opened. 0 offers every change.

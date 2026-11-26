@@ -311,7 +311,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         }
         for (const int f2 : {r.stretch_down, r.stretch_up}) {
             if (f2 < 0) continue;
-            int lo = config.gap_stretch_change_word_only ? range(kWordGap, f2).lo : std::min(range(kLetterGap, f2).lo, range(kWordGap, f2).lo);
+            int lo = std::min(range(kLetterGap, f2).lo, range(kWordGap, f2).lo);
             const int hi = std::max(range(kLetterGap, f2).hi, range(kWordGap, f2).hi);
             if (f2 == r.stretch_up) lo = std::max(lo, r.stretch_up_min);
             if (lo > hi) continue;
@@ -707,7 +707,6 @@ void Search::Impl::boundary(std::int64_t j) {
     const double letter_start = model.letter_start();
     const double letter_gap_cost = model.letter_gap_cost();
     const double word_gap_cost = model.word_gap_cost();
-    const bool word_only = config.gap_stretch_change_word_only;
     const double min_gain = config.gap_stretch_change_min_gain_nats > 0.0 ? config.gap_stretch_change_min_gain_nats : -kInf;
     const auto ends_at = [](const ModelTables::Range& r, int length) { return static_cast<unsigned>(length - r.lo) <= static_cast<unsigned>(r.hi - r.lo); };
     const auto end_cost = [log_ends](const ModelTables::Range& r, int length) { return log_ends[r.offset + length - r.lo]; };
@@ -745,7 +744,7 @@ void Search::Impl::boundary(std::int64_t j) {
                 const ModelTables::FistRow& other = model.row(f2);
                 const ModelTables::Range& lg2 = other.ends[kLetterGap];
                 const ModelTables::Range& wg2 = other.ends[kWordGap];
-                if (!word_only && ends_at(lg2, length)) {
+                if (ends_at(lg2, length)) {
                     const double v = -letter_gap_cost + end_cost(lg2, length);
                     if (v >= need) { change_value[side][0] = v; changes = true; }
                 }
