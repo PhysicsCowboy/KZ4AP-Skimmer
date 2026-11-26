@@ -618,7 +618,7 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
     EXPECT_NEAR(tables.log_stretch_change(), std::log(0.01), 1e-12);
     int changes = 0;
     for (int f = 0; f < tables.fists(); ++f) {
-        const ModelTables::FistRow& row = tables.row(f);
+        const ModelTables::ChangeRow& row = tables.change(f);
         for (const int f2 : {row.stretch_down, row.stretch_up}) {
             if (f2 < 0) continue;
             ++changes;
@@ -644,23 +644,23 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
     for (const int speed : {0, 10, 20}) {
         const int plain = gated_tables.first_fist(speed);
         const double dot = model.dot_min_ms * std::pow(model.speed_ratio, speed) / 1000.0 / model.sample_interval_s;
-        EXPECT_EQ(gated_tables.row(plain).stretch_up_min, static_cast<int>(std::ceil(7.0 * dot * std::exp(2.0 * 0.3))));
-        EXPECT_EQ(gated_tables.row(plain + 1).stretch_up_min, 0);
-        EXPECT_EQ(tables.row(plain).stretch_up_min, 0);
+        EXPECT_EQ(gated_tables.change(plain).stretch_up_min, static_cast<int>(std::ceil(7.0 * dot * std::exp(2.0 * 0.3))));
+        EXPECT_EQ(gated_tables.change(plain + 1).stretch_up_min, 0);
+        EXPECT_EQ(tables.change(plain).stretch_up_min, 0);
     }
     SegmentalConfig not_plain = config;
     not_plain.gap_stretch_change_from_plain = false;
     const ModelTables not_plain_tables(not_plain);
     for (int speed = 0; speed < not_plain_tables.speeds(); ++speed) {
         const int plain = not_plain_tables.first_fist(speed);
-        EXPECT_EQ(not_plain_tables.row(plain).stretch_up, -1);
-        if (not_plain_tables.stretch_of(plain + 1) > 1.0) EXPECT_EQ(not_plain_tables.row(plain + 1).stretch_down, plain);
+        EXPECT_EQ(not_plain_tables.change(plain).stretch_up, -1);
+        if (not_plain_tables.stretch_of(plain + 1) > 1.0) EXPECT_EQ(not_plain_tables.change(plain + 1).stretch_down, plain);
     }
     // Off, main's behavior before farnsworth-1: no neighbors, no cost.
     SegmentalConfig off;
     off.gap_stretch_change_prior = 0.0;
     const ModelTables off_tables(off);
-    for (int f = 0; f < off_tables.fists(); ++f) EXPECT_EQ(off_tables.row(f).stretch_down + off_tables.row(f).stretch_up, -2);
+    for (int f = 0; f < off_tables.fists(); ++f) EXPECT_EQ(off_tables.change(f).stretch_down + off_tables.change(f).stretch_up, -2);
     EXPECT_DOUBLE_EQ(off_tables.log_stretch_change(), 0.0);
     SegmentalConfig bad;
     bad.gap_stretch_change_prior = 0.5;

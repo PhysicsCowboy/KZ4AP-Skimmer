@@ -112,24 +112,28 @@ public:
         int gap_survival_last = 0;
         int mark_hi = 0;
         int gap_hi = 0;
+        // samples: the lengths at which some change of spacing can end (its neighbors' letter and word gaps and the story's own,
+        // the gate's minimum included), the one thing of the change the loop reads; empty (lo > hi) for none. The rest is in
+        // ChangeRow, read only where this holds, so the row stays near main's size (review of farnsworth-1, M2).
+        int change_lo = 1;
+        int change_hi = 0;
         bool stretched = false;  // g above 1
-        // The same speed's and weight's fists one stretch below and above, which a letter or word gap may move to
-        // (SegmentalConfig::gap_stretch_change_prior); -1 for none, and for both when the change is off.
+    };
+    const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
+    // A fist's change of spacing (SegmentalConfig::gap_stretch_change_prior; farnsworth-1).
+    struct ChangeRow {
+        // The same speed's and weight's fists one stretch below and above, which a letter or word gap may move to; -1 for none, and
+        // for both when the change is off.
         int stretch_down = -1;
         int stretch_up = -1;
         double stretch_down_cost = 0.0;  // nats: ln p (SegmentalConfig::gap_stretch_change_prior)
         double stretch_up_cost = 0.0;    // nats: ln p, or out of g = 1 the stretch's charge at birth when that is more (-8.0 nats)
         int stretch_up_min = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
-        // samples: the lengths at which some change's end can be offered (its neighbors' letter and word gaps, the gate's minimum
-        // included), so the search's loop reads the neighbors' rows only there; empty (lo > hi) for none.
-        int change_lo = 1;
-        int change_hi = 0;
-        // nats: the most any neighbor's letter or word end can score at any length, its kind's cost included, so the loop skips the
-        // neighbors' tables where the story's own end already stands above it less the local test's gain (exact: nothing that
-        // would pass is skipped).
+        // nats: the most any neighbor's letter or word end can score at any length, its kind's cost included, so a gap whose own end
+        // already stands above it less the local test's gain is passed at once (exact: nothing that would pass is skipped).
         double change_peak = -std::numeric_limits<double>::infinity();
     };
-    const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
+    const ChangeRow& change(int fist) const { return change_rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }
     const double* mark_survivals() const { return mark_survival_.data(); }
     const double* gap_survivals() const { return gap_survival_.data(); }
@@ -201,6 +205,7 @@ private:
     std::vector<std::uint8_t> has_symbol_;    // by node
     std::vector<std::uint8_t> has_children_;  // by node
     std::vector<FistRow> rows_;               // by fist
+    std::vector<ChangeRow> change_rows_;      // by fist
     std::vector<OpenEnd> open_ends_;
     std::vector<int> open_end_first_;         // by length, and the count at the end
     std::vector<double> open_survival_;       // by length
