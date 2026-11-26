@@ -1507,7 +1507,9 @@ bool CallSearch::stands(const Candidate& c, double now_s, bool weigh, Support* o
         const Occurrence& o = c.recent[k];
         if (std::abs(now_s - o.end_s) > config_.window_s) continue;
         held[k] = held_at(c, o.freq_hz, now_s, nullptr, nullptr) ? 1 : 0;
-        if (!held[k]) places.push_back(o.freq_hz);
+        // A place once: a track's occurrences share its frequency (within 1 Hz, the same support).
+        if (!held[k] && std::none_of(places.begin(), places.end(), [&](double f) { return std::abs(f - o.freq_hz) < 1.0; }))
+            places.push_back(o.freq_hz);
     }
     for (const double place : places) {
         const Support s = pooled_support(c, now_s, weigh, place, &held);
