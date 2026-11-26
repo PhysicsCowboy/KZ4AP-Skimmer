@@ -37,7 +37,10 @@
 // below is that fist. A story takes its fist at the end of its first mark, a birth's or a rescue's, paying
 // ln(1 / speed_count) as before, and ln(1 - pi) for g = 1 or ln(pi / (stretches - 1)) for any other (pi: gap_stretch_prior).
 // It keeps it to the over's end. So standard text pays ln(1 - pi) once per over, and a stretch a story has no use for falls
-// out of the beam within a few letters.
+// out of the beam within a few letters. With SegmentalConfig::gap_stretch_change_prior p above 0 (farnsworth-1), a letter or word
+// gap may also end at the neighboring stretch's length, one step down or up within the same speed and weight, paying ln p: the
+// story goes on at that stretch. That is a mark at the root opened at the other fist, the only place a story's fist changes
+// within an over.
 //
 // A fist's weight w (text-weight-1): a keyer's weighting, VE3NEA's imbalance. Every mark lasts w T_s longer and the gap after it
 // w T_s shorter (the fist's shift, viterbi/fist.hpp): dots and dashes shift by +w, element gaps by -w, letter and word gaps by -w
@@ -107,6 +110,10 @@ public:
         int mark_hi = 0;
         int gap_hi = 0;
         bool stretched = false;  // g above 1
+        // The same speed's and weight's fists one stretch below and above, which a letter or word gap may move to
+        // (SegmentalConfig::gap_stretch_change_prior); -1 for none, and for both when the change is off.
+        int stretch_down = -1;
+        int stretch_up = -1;
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }
@@ -148,6 +155,8 @@ public:
     // nats: what taking g = 1 costs, and any other (see above)
     double log_plain() const { return log_plain_; }
     double log_stretched() const { return log_stretched_; }
+    // nats: ln p of a letter or word gap that moves the stretch one step (SegmentalConfig::gap_stretch_change_prior); 0 when off
+    double log_stretch_change() const { return log_stretch_change_; }
     int speeds() const { return speeds_; }
     int nodes() const { return nodes_; }
     const viterbi::MorseTree& tree() const { return tree_; }
@@ -202,6 +211,7 @@ private:
     std::vector<double> stretch_of_;         // by fist
     double log_plain_ = 0.0;
     double log_stretched_ = 0.0;
+    double log_stretch_change_ = 0.0;
     std::vector<double> letter_end_;
     double letter_start_ = 0.0;
     double letter_gap_cost_ = 0.0;

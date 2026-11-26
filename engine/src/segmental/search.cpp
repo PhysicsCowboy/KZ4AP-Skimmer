@@ -44,6 +44,8 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (config.gap_stretches > 1 && !(config.gap_stretch_prior > 0.0))
         throw std::invalid_argument("segmental: gap_stretches above 1 needs gap_stretch_prior above 0");
     if (!(config.gap_unit_max_s > 0.0)) throw std::invalid_argument("segmental: gap_unit_max_s must be positive (s)");
+    if (!(config.gap_stretch_change_prior >= 0.0 && config.gap_stretch_change_prior < 0.5))
+        throw std::invalid_argument("segmental: gap_stretch_change_prior must lie in [0, 0.5)");
     sample_interval_s_ = model.sample_interval_s;
     children_.resize(static_cast<std::size_t>(nodes_) * 2);
     for (int node = 0; node < nodes_; ++node) {
@@ -130,6 +132,18 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (fists_ > 65534) throw std::invalid_argument("segmental: at most 65 534 fists (speed x weight x gap stretch)");
     log_plain_ = config.gap_stretches > 1 ? std::log1p(-config.gap_stretch_prior) : 0.0;
     log_stretched_ = config.gap_stretches > 1 ? std::log(config.gap_stretch_prior / (config.gap_stretches - 1)) : 0.0;
+    // A letter or word gap may move the stretch one step within its group (farnsworth-1): the group's fists run by stretch, so the
+    // neighbors are f - 1 and f + 1 inside the group.
+    const bool change_on = config.gap_stretch_change_prior > 0.0 && config.gap_stretches > 1;
+    log_stretch_change_ = change_on ? std::log(config.gap_stretch_change_prior) : 0.0;
+    std::vector<int> stretch_down(static_cast<std::size_t>(fists_), -1), stretch_up(static_cast<std::size_t>(fists_), -1);
+    if (change_on) {
+        for (int f = 0; f < fists_; ++f) {
+            const int group = group_of(f);
+            if (f > first_of_group(group)) stretch_down[static_cast<std::size_t>(f)] = f - 1;
+            if (f + 1 < first_of_group(group + 1)) stretch_up[static_cast<std::size_t>(f)] = f + 1;
+        }
+    }
     std::vector<double> log_weight(static_cast<std::size_t>(weight_count), 0.0);
     if (weight_count > 1) {
         log_weight[0] = std::log1p(-config.fist_weight_prior);
@@ -188,6 +202,13 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             longest_ = std::max(longest_, hi);
         }
     }
+    // A gap that may end at a neighboring stretch stays open as long as that stretch's letter and word gaps can last.
+    if (change_on) {
+        for (int f = 0; f < fists_; ++f)
+            for (const int f2 : {stretch_down[static_cast<std::size_t>(f)], stretch_up[static_cast<std::size_t>(f)]})
+                if (f2 >= 0)
+                    gap_hi_[static_cast<std::size_t>(f)] = std::max({gap_hi_[static_cast<std::size_t>(f)], range(kLetterGap, f2).hi, range(kWordGap, f2).hi});
+    }
 
     mark_survival_offset_.resize(static_cast<std::size_t>(group_count));
     mark_survival_length_.resize(static_cast<std::size_t>(group_count));
@@ -218,9 +239,19 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         for (int length = 0; length <= longest_length; ++length) {
             if (length >= kSurvivalFineLengths && ((length - kSurvivalFineLengths) & 15) != 0) continue;
             const int tau = std::max(length, 1);
-            gap_survival_.push_back(std::max({own.log_survival(viterbi::Kind::ElementGap, speed, tau),
-                                              gaps.log_survival(viterbi::Kind::LetterGap, stepped, tau) - letter_gap_cost_,
-                                              gaps.log_survival(viterbi::Kind::WordGap, stepped, tau) - word_gap_cost_}));
+            double survive = std::max({own.log_survival(viterbi::Kind::ElementGap, speed, tau),
+                                       gaps.log_survival(viterbi::Kind::LetterGap, stepped, tau) - letter_gap_cost_,
+                                       gaps.log_survival(viterbi::Kind::WordGap, stepped, tau) - word_gap_cost_});
+            // and its ends at a neighboring stretch, with the change's cost
+            for (const int f2 : {stretch_down[static_cast<std::size_t>(f)], stretch_up[static_cast<std::size_t>(f)]}) {
+                if (f2 < 0) continue;
+                const viterbi::Fist& other = fist_of[static_cast<std::size_t>(gap_variant(k, stretch_index[static_cast<std::size_t>(f2)]))];
+                const int other_speed = gap_speed[static_cast<std::size_t>(f2)];
+                survive = std::max({survive,
+                                    other.log_survival(viterbi::Kind::LetterGap, other_speed, tau) - letter_gap_cost_ + log_stretch_change_,
+                                    other.log_survival(viterbi::Kind::WordGap, other_speed, tau) - word_gap_cost_ + log_stretch_change_});
+            }
+            gap_survival_.push_back(survive);
         }
     }
 
@@ -259,6 +290,8 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.mark_hi = mark_hi(f);
         r.gap_hi = gap_hi(f);
         r.stretched = stretch_of(f) > 1.0;
+        r.stretch_down = stretch_down[static_cast<std::size_t>(f)];
+        r.stretch_up = stretch_up[static_cast<std::size_t>(f)];
     }
     open_hi_ = 0;
     for (int group = 0; group < group_count; ++group) open_hi_ = std::max(open_hi_, mark_hi_[static_cast<std::size_t>(group)]);
@@ -662,7 +695,16 @@ void Search::Impl::boundary(std::int64_t j) {
         const bool element_ends = (children_at[node] != 0) & ends_at(r, length);
         const bool has_letter = symbol_at[node] != 0;
         const bool letter_ends = has_letter & ends_at(lg, length), word_ends = has_letter & ends_at(wg, length);
-        if (element_ends | letter_ends | word_ends) {
+        // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables.
+        bool changes = false;
+        if (has_letter && (row.stretch_down >= 0 || row.stretch_up >= 0)) {
+            for (const int f2 : {row.stretch_down, row.stretch_up}) {
+                if (f2 < 0) continue;
+                const ModelTables::FistRow& other = model.row(f2);
+                changes = changes || ends_at(other.ends[kLetterGap], length) || ends_at(other.ends[kWordGap], length);
+            }
+        }
+        if (element_ends | letter_ends | word_ends | changes) {
             const double ended_gap = length < kEdgeCount ? e.base + correction(true, length, j) : e.base + sums.tail(e.start, length - kEdgeCount);
             const std::size_t first_slot = static_cast<std::size_t>(e.speed) * nodes;
             if (element_ends)
@@ -674,6 +716,20 @@ void Search::Impl::boundary(std::int64_t j) {
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
                 if (word_ends)
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
+            }
+            if (changes) {
+                const double letter = ended_gap + model.letter_end(node) + letter_start + model.log_stretch_change();
+                for (const int f2 : {row.stretch_down, row.stretch_up}) {
+                    if (f2 < 0) continue;
+                    const ModelTables::FistRow& other = model.row(f2);
+                    const ModelTables::Range& lg2 = other.ends[kLetterGap];
+                    const ModelTables::Range& wg2 = other.ends[kWordGap];
+                    const std::size_t slot = static_cast<std::size_t>(f2) * nodes;
+                    if (ends_at(lg2, length))
+                        offer(mark_table, mark_second, mark_touched, slot, letter - letter_gap_cost + end_cost(lg2, length), index, kEndLetter, stamp);
+                    if (ends_at(wg2, length))
+                        offer(mark_table, mark_second, mark_touched, slot, letter - word_gap_cost + end_cost(wg2, length), index, kEndWord, stamp);
+                }
             }
         }
         gap_partial[static_cast<std::size_t>(index)] = score;
@@ -882,7 +938,7 @@ void Search::Impl::boundary(std::int64_t j) {
         e.base = slot.score + rise - c11;
         e.start = j;
         e.kind = kMark;
-        e.speed = parent.speed;
+        e.speed = static_cast<std::uint16_t>(index / model.nodes());  // the parent's fist, or its neighbor's after a change of stretch
         e.node = static_cast<std::uint8_t>(index % model.nodes());
         e.space = 0;
         if ((slot.stamp_how & 3u) == kEndElement) {

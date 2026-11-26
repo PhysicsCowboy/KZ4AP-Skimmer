@@ -228,6 +228,12 @@ struct SegmentalConfig {
     // 0.01 0.064, 0.057, 0.063, 0.021; 0.002 0.062, 0.055, 0.058, 0.017; 0.0004 0.061, 0.055, 0.058, 0.039. And CPU, on a real
     // recording's near-threshold channels: 0.05 costs 14.0 ms per channel-second against 11.0 with no stretches, 0.01 costs 11.4.
     double gap_stretch_prior = 0.002;
+    // probability: that a letter or word gap moves the story's gap stretch one step, up or down (farnsworth-1): the gap ends at the
+    // neighboring stretch's letter or word length, paying ln p, and the story goes on at that stretch, within the over. A sender who
+    // changes his spacing without pausing (W1AW from one practice speed to the next, or within a passage) is followed; without it
+    // the stretch can change only at an over's end, which a story already 15 nats behind never reaches. The no-change term,
+    // ln(1 - 2p), is left out (at most 2p nats a gap). 0 leaves it out (main's behavior before farnsworth-1).
+    double gap_stretch_change_prior = 0.0;
 
     // --- A story's fist: the weight (search.hpp; text-weight-1) ---
 
