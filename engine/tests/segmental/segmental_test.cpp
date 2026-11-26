@@ -743,8 +743,8 @@ TEST(SegmentalSearch, AChangeNoGapArguesForIsNotOffered) {
 
 TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
     // The change off (p = 0) is main 76dc826's search: its texts and best scores on these keys, printed by main's own build of this
-    // file's helpers with the default configuration (Linux, g++ 11.4; review of farnsworth-1, m3). The scores to a relative 1e-9,
-    // for another compiler's rounding.
+    // file's helpers with the default configuration (Linux, g++ 11.4; review of farnsworth-1, m3). The scores to a relative 1e-8:
+    // MSVC's rounding reads the Farnsworth key's 4 017.4523 nats 4.9e-6 nats off g++'s; a change of reading moves a score by far more.
     struct Pinned {
         const char* name;
         double gain;
@@ -776,7 +776,7 @@ TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
         Search search(off, tables, sums);
         feed(keyed, p.gain, sums, &search);
         EXPECT_EQ(text_of(search.best_text()), p.text) << name << ", gain " << p.gain;
-        EXPECT_NEAR(search.best_score(), p.score, 1e-9 * std::abs(p.score)) << name << ", gain " << p.gain;
+        EXPECT_NEAR(search.best_score(), p.score, 1e-8 * std::abs(p.score)) << name << ", gain " << p.gain;
         EXPECT_EQ(search.stats().changes_offered, 0);
     }
 }
