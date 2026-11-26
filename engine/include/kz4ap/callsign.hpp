@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -753,6 +754,15 @@ private:
     std::function<void(const CallReading&, double)> reading_log_;
     std::map<std::uint32_t, TrackText> tracks_;  // in the order of their ids, so that the order of reading does not depend on the library
     std::unordered_map<std::string, Candidate> candidates_;
+    // The candidates near a call, found without a scan of them all (the stage's cost at density): every base with up to two of its
+    // characters deleted, to the bases that give it (two strings within two edits share such a key: symmetric deletion), and the
+    // bases in order, for the calls a call starts or that start with it (CallSearchConfig::prefix_held).
+    std::unordered_map<std::string, std::vector<std::string>> near_index_;
+    std::set<std::string> bases_;
+    void index_add(const std::string& base);
+    void index_remove(const std::string& base);
+    // Every other candidate within two edits of this one, or starting it, or starting with it, in the order of their first readings.
+    std::vector<Candidate*> near_candidates(const Candidate& candidate);
     std::vector<CallRow> rows_;
     std::uint64_t version_ = 0;
     std::uint64_t withdrawn_ = 0;

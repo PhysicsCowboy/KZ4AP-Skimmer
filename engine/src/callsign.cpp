@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -253,6 +254,25 @@ Role role_from(std::string_view prev, std::string_view next) {
 // nats: a character's cost in noise text, -ln p(c), with p(c) proportional to 2^-e, e its count of dots and dashes: what a decoder
 // reads from noise favors short characters (E, T, then I, A, N, M). A model, heuristic; over the 36 letters and digits and the
 // slash, the sum of 2^-e is 4.09375 (derived), so E and T cost 2.10 nats, a digit 4.87.
+// The strings a base gives with up to two of its characters deleted, itself among them, each once (CallSearch::near_index_).
+std::vector<std::string> deletion_keys(const std::string& base) {
+    std::vector<std::string> keys{base};
+    const std::size_t n = base.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        std::string one = base;
+        one.erase(i, 1);
+        keys.push_back(one);
+        for (std::size_t j = i; j + 1 < n; ++j) {
+            std::string two = one;
+            two.erase(j, 1);
+            keys.push_back(two);
+        }
+    }
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    return keys;
+}
+
 double noise_char_nats(char c) {
     static constexpr std::string_view one = "ET", two = "IANM", three = "SURWDKGO", four = "HVFLPJBXCYZQ";
     int e = 5;  // digits and the slash
@@ -1179,6 +1199,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     auto [it, fresh] = candidates_.try_emplace(r.base);
     Candidate& c = it->second;
     if (fresh) {
+        index_add(r.base);
         c.base = r.base;
         c.made = ++made_;
         c.known = known_ && known_->contains(r.base);
@@ -1566,15 +1587,12 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
     bool held = false;
     const Support mine_s = support(c, freq_hz, now_s, config_.variant_hz);
     const double mine = mine_s.points;
-    for (auto& [base, other] : candidates_) {
+    for (Candidate* rival : near_candidates(c)) {
+        Candidate& other = *rival;
         if (&other == &c || other.recent.empty()) continue;
         // An unlisted call of a form with its own bar, not yet reported, holds nothing back (CallSearchConfig::form_rival_reported);
         // not reported, it is no row for this call to withdraw either.
         if (holds_nothing(other)) continue;
-        // Its occurrences' span must come within variant_s of now, on either side (now is a loser's last reading when a withdrawal is judged).
-        const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
-                                                          [](const Occurrence& a, const Occurrence& b) { return a.end_s < b.end_s; });
-        if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
         // A call of one letter after its digit and another with the same prefix and digit: two edits apart count (K1T, K1BX).
         const bool short_pair = config_.short_variant_ratio > 0.0 && (one_letter_suffix(c.base) || one_letter_suffix(other.base)) &&
                                 call_area(c.base) == call_area(other.base);
@@ -1582,6 +1600,11 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         const bool prefix = config_.prefix_held != 0.0 && (c.base.starts_with(other.base) || other.base.starts_with(c.base));
         const int distance = edit_distance(c.base, other.base, limit);  // cheap when the lengths differ by more than limit
         if (distance > limit && !prefix) continue;
+        // Its occurrences' span must come within variant_s of now, on either side (now is a loser's last reading when a withdrawal is
+        // judged). Tested after the distance, which rules out nearly every candidate at less cost than this scan.
+        const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
+                                                          [](const Occurrence& a, const Occurrence& b) { return a.end_s < b.end_s; });
+        if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
         const Support theirs_s = support(other, freq_hz, now_s, config_.variant_hz);
         const double theirs = theirs_s.points;
         if (theirs <= 0) continue;  // an established rival heard here has points here too (heard_near)
@@ -1767,11 +1790,50 @@ void CallSearch::prune(double now_s) {
     for (auto it = candidates_.begin(); it != candidates_.end();) {
         Candidate& c = it->second;
         if (!c.reported && now_s - c.last_s > keep) {
+            index_remove(c.base);
             it = candidates_.erase(it);
         } else {
             ++it;
         }
     }
+}
+
+void CallSearch::index_add(const std::string& base) {
+    for (const std::string& key : deletion_keys(base)) near_index_[key].push_back(base);
+    bases_.insert(base);
+}
+
+void CallSearch::index_remove(const std::string& base) {
+    for (const std::string& key : deletion_keys(base)) {
+        const auto it = near_index_.find(key);
+        if (it == near_index_.end()) continue;
+        std::erase(it->second, base);
+        if (it->second.empty()) near_index_.erase(it);
+    }
+    bases_.erase(base);
+}
+
+std::vector<CallSearch::Candidate*> CallSearch::near_candidates(const Candidate& c) {
+    std::vector<Candidate*> out;
+    const auto take = [&](const std::string& base) {
+        if (base == c.base) return;
+        const auto it = candidates_.find(base);
+        if (it != candidates_.end()) out.push_back(&it->second);
+    };
+    for (const std::string& key : deletion_keys(c.base)) {
+        const auto it = near_index_.find(key);
+        if (it == near_index_.end()) continue;
+        for (const std::string& base : it->second) take(base);
+    }
+    // The calls it starts (any length) and those that start it.
+    for (auto it = bases_.upper_bound(c.base); it != bases_.end() && it->starts_with(c.base); ++it) take(*it);
+    for (std::size_t n = 1; n < c.base.size(); ++n) {
+        const std::string prefix = c.base.substr(0, n);
+        if (bases_.contains(prefix)) take(prefix);
+    }
+    std::sort(out.begin(), out.end(), [](const Candidate* a, const Candidate* b) { return a->made < b->made; });
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
 }
 
 std::vector<CallRow> CallSearch::candidates() const {
