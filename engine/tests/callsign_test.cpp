@@ -2203,6 +2203,7 @@ TEST(CallSearch, ASignedReadingHeldByAVariantDoesNotSignAOneByOne) {
     const auto run = [](double short_points, bool held) {
         CallSearchConfig config;
         config.short_points = short_points;
+        config.pool_min_nats = 0.0;  // N4A (10.47 nats) pooled, the rule this tests (pool_min_nats: judged at one place by default)
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->born(2, 5000.0);
@@ -2235,6 +2236,7 @@ TEST(CallSearch, TheOneByOnesBarAppliesOnWithdrawal) {
     for (const double short_points : {CallSearchConfig{}.short_points, 0.0}) {
         CallSearchConfig config;
         config.short_points = short_points;
+        config.pool_min_nats = 0.0;  // N4A pooled, the rule this tests
         Stage s(config);
         s.born(1, 1000.0);
         s.born(2, 5000.0);
