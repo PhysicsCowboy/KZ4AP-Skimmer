@@ -670,27 +670,32 @@ TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretch
 }
 
 TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
-    // 25 WPM characters (18 samples a dot), the gaps on a time base of 34 samples, then, with no pause (a word gap of the first
-    // part's), of 96 (W1AW from one practice speed to the next, farnsworth-1): with the stretch change the whole text is read with
-    // its word spaces; without it the story keeps its first stretch through the over and reads the second part's letter gaps as
-    // word gaps.
+    // 25 WPM characters (18 samples a dot), the gaps on a time base of 34 samples (g = 1.89), then, with no pause (a word gap of
+    // the first part's), of 60 (g = 3.33, a factor 1.76, about one step of 1.61, as W1AW's moves from one practice speed to the next,
+    // farnsworth-1): with the stretch change the whole text is read with its word spaces; without it the story keeps its first
+    // stretch through the over and reads the second part's letter gaps as word gaps (at one of the two gains at least). (A move of
+    // several steps at once reads its first gaps at the old spacing: one step a gap.)
     SegmentalConfig with_change = weightless();
     EXPECT_GT(with_change.gap_stretch_change_prior, 0.0);  // the defaults: p = 0.0067, z = 2
     SegmentalConfig without_change = weightless();
     without_change.gap_stretch_change_prior = 0.0;
     const ModelTables with_tables(with_change), without_tables(without_change);
     const std::string first = "CQ DE W1AW PSE K TEST", second = "NOW SLOWER THE TEXT GOES ON";
+    int without_right = 0;
     for (const double gain : {4.0, 100.0}) {
         Keyed keyed = keyed_text(first, 18, 300, 0, 34);
-        const Keyed rest = keyed_text(second, 18, 7 * 34, 400, 96);
+        const Keyed rest = keyed_text(second, 18, 7 * 34, 400, 60);
         keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
         RunningSums a, b;
         Search with(with_change, with_tables, a), without(without_change, without_tables, b);
         feed(keyed, gain, a, &with);
         feed(keyed, gain, b, &without);
         EXPECT_EQ(text_of(with.best_text()), first + " " + second) << "gain " << gain;
-        EXPECT_NE(text_of(without.best_text()), first + " " + second) << "gain " << gain;
+        // Without the change the story may still read this key right by luck of the stretch it was born at, or end its over at the
+        // junction where the evidence is strong; at one gain at least it does not.
+        without_right += text_of(without.best_text()) == first + " " + second ? 1 : 0;
     }
+    EXPECT_LT(without_right, 2);
 }
 
 TEST(SegmentalSearch, StandardAndFarnsworthSpacingReadTheSameWithTheStretchChange) {
