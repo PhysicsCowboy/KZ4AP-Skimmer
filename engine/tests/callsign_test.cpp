@@ -3554,6 +3554,7 @@ TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
         CallSearchConfig config;
         config.prefix_held = held;
         config.short_variant_ratio = short_ratio;
+        config.truncation_evidence = 0.0;  // else K5NXY weighs K5N down by containment, whatever the rivals
         Stage s(config);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "DE K5NXY DE K5NXY DE K5NXY DE K5NXY ", 0.0);
