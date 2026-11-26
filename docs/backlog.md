@@ -19,16 +19,21 @@ to the current benchmark, which only has clean, well-separated signals of
 
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
-The segmental decoder's stretch now changes within an over, one step a gap (`docs/signal-processing.md`, A.8e, "Fists"), which
-read W1AW's slow practice (CER with spaces at 5 to 13 WPM 4.99% to 1.25% on 80 m 2026-11-24, 6.95% to 3.45% on 40 m 2026-11-24).
-Open:
+The segmental decoder's stretch now changes within an over, one step a gap, for a stretched story where a gap argues for it
+(`docs/signal-processing.md`, A.8e, "Fists"), which read W1AW's slow practice (CER with spaces at 5 to 15 WPM 4.99% to 1.25% on
+80 m 2026-11-24, 6.95% to 3.98% on 40 m 2026-11-24), for about 7% more decoder CPU on real recordings. Open:
 - **The 7/3 ratio.** A stretch scales letter and word gaps alike. VE3NEA's hand style (letter gaps 4.48 dots, word gaps 7.39 dots)
-  lies between g = 1 and 1.61: main reads it with extra spaces (10 481 of DEV2 seed 1's slice's 13 523 C2 space edits), and an
-  ungated change reads it with lost ones (1 728 more). Standard practice in threshold decoders is to estimate each gap class
+  lies between g = 1 and 1.61: main reads it with extra spaces (10 481 of DEV2 seed 1's slice's 13 523 C2 space edits), and a
+  change from g = 1 reads it with lost ones (1 728 more). Standard practice in threshold decoders is to estimate each gap class
   from its own durations; here that would be a letter-gap stretch and a word-gap stretch apart (fists multiply: a word stretch at
   most a step below the letter stretch doubles the stretched fists), or a stream-level estimate of both as a prior on the stretch.
-- **Out of g = 1** the change is gated at 12.8 dots. A sender who starts at standard spacing and slows his gaps by less stays
-  at g = 1; one at 1.3 (W1AW's 13 WPM) sits between g = 1 and 1.61 at the over's start.
+- **From g = 1.** A story read at standard spacing keeps it to the over's end. The variant that lets it step up (gated at a gap
+  of 12.8 dots, −8.0 nats) reads W1AW's 80 m 13 WPM passage of 2026-11-25 (73 edits to 4) but costs real recordings 5 likely-false
+  calls in 143 and decoder CPU +16%; the 7/3 ratio above is the likelier way in.
+- **The change's CPU.** About +7% decoder CPU with the local test (+10% without), and the per-gap checks are not what costs it:
+  with the test set so that no change is ever offered it still costs about +5.6%, and an exact bound that skips the neighbors'
+  tables, keeping the gap's own lengths and survival, and the lengths kept in the row each saved nothing measurable. Not traced
+  (no profiler on the Linux machine for us: `perf_event_paranoid` 4).
 - **A finer stretch grid** (`gap_stretch_speed_steps` 2 or 3, a factor 1.21 or 1.33 in place of 1.61) was not tried: W1AW's
   machine timing reads within a step, a hand Farnsworth sender may not. It costs fists and so CPU.
 

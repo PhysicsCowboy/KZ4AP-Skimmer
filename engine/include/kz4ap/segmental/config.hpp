@@ -234,13 +234,15 @@ struct SegmentalConfig {
     // the stretch can change only at an over's end, which a story already 15 nats behind never reaches. The no-change term,
     // ln(1 - 2p), is left out (at most 2p = 0.013 nats a gap). 0 leaves it out (main's behavior before farnsworth-1). A heuristic chosen
     // by measurement (docs/decision-log.md, 2026-11-25): on W1AW's slow session of 2026-11-24 on 80 m (the tuning set) 0.05, 0.0067
-    // and 0.000335 read 1.01%, 1.25% and 1.25% CER with spaces against main's 4.99%; ungated (below) every value cost DEV2's hand fists
-    // and QSOs word spaces (C2 with spaces 0.0627 to 0.0683, 0.0659 at 0.0067 and 0.000335), so the smaller cost of a step than of a
-    // stretch at birth (-5.0 against -8.0 nats) is not what drives that.
+    // and 0.000335 read 1.01%, 1.25% and 1.25% CER with spaces against main's 4.99%; with changes from g = 1 ungated every value cost
+    // DEV2's hand fists and QSOs word spaces (C2 with spaces 0.0627 to 0.0683, 0.0659 at 0.0067 and 0.000335); 0.000335 costs the
+    // same CPU as 0.0067.
     double gap_stretch_change_prior = 0.0067;
-    // on or off: whether a story at standard spacing (g = 1) may change too; off (a variant), only a stretched story changes (down to
-    // g = 1 included), so a sender read as standard at the over's start keeps standard spacing to its end: DEV2 as main, W1AW's 13 WPM
-    // passage of 2026-11-25 on 80 m unread (its spacing moves from g = 1.3 to 2.2 within the passage).
+    // on or off: whether a story at standard spacing (g = 1) may change too. Off, the default, only a stretched story changes (down to
+    // g = 1 included), so a sender read as standard at the over's start keeps standard spacing to its end: W1AW's 13 WPM passage of
+    // 2026-11-25 on 80 m stays unread (its spacing moves from g = 1.3 to 2.2 within the passage). On (a variant, gated below) it is
+    // read, but seven real recordings report 5 more likely-false calls (143 against 138) and the decoder costs +16% CPU against
+    // +7% (docs/decision-log.md, 2026-11-25).
     bool gap_stretch_change_from_plain = false;
     // nats: a change is offered only at a gap whose length the neighbor's letter or word gap explains at least this much better
     // than the story's own letter or word gap does (ln P with the kind's cost, the change's cost aside); a local test, for CPU:
@@ -250,13 +252,13 @@ struct SegmentalConfig {
     double gap_stretch_change_min_gain_nats = 1.0;
     // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
     // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
-    // ungated. With gap_stretch_change_from_plain off it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}
+    // ungated. With gap_stretch_change_from_plain off (the default) it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}
     // that reads W1AW's 80 m 13 WPM passage of 2026-11-25 (73 edits to 4); on DEV2 seed 1's slice, CER with spaces, it reads B2 and S2
     // 0.0021 and 0.0024 better than main, G2 0.0012 worse (17 edits of 753, one signal), the others within 0.0005. Ungated, VE3NEA's
     // hand style (letter gaps e^1.5 = 4.48 dots, word gaps e^2 = 7.39 dots), which lies between two stretches, drifts up and loses
     // its word spaces: 1 728 of C2's 1 763 more space edits at 0.0067 (measured; 69 at z = 2).
-    // A step out of g = 1 costs at least the stretch's charge at birth (-8.0 nats; search.cpp), with which the defaults read DEV2 seed 1's
-    // slice 110 514 edits against main's 110 745, every group the same or better but H2 (+7 of 13 658, one signal).
+    // A step out of g = 1 costs at least the stretch's charge at birth (-8.0 nats; search.cpp), with which this variant reads DEV2 seed
+    // 1's slice 110 514 edits against main's 110 745, every group the same or better but H2 (+7 of 13 658, one signal).
     double gap_stretch_change_plain_min_z = 2.0;
 
     // --- A story's fist: the weight (search.hpp; text-weight-1) ---
