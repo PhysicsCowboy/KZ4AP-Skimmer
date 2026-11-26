@@ -676,9 +676,14 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
     // the first part's), of 60 (g = 3.33, a factor 1.76, about one step of 1.61, as W1AW's moves from one practice speed to the next,
     // farnsworth-1): with the stretch change the whole text is read with its word spaces; without it the story keeps its first
     // stretch through the over and reads the second part's letter gaps as word gaps (at one of the two gains at least). (A move of
-    // several steps at once reads its first gaps at the old spacing: one step a gap.)
+    // several steps at once reads its first gaps at the old spacing: one step a gap.) With the default local test (a step must
+    // explain a gap 1 nat better than the story's own reading) the change waits for the first word gap: a letter gap read as a word
+    // gap at the old stretch is only 0.8 nats worse, so the first word after the change may read letter by letter ("N O W").
+    SegmentalConfig defaults = weightless();
+    EXPECT_GT(defaults.gap_stretch_change_min_gain_nats, 0.0);
+    const ModelTables default_tables(defaults);
     SegmentalConfig with_change = weightless();
-    EXPECT_GT(with_change.gap_stretch_change_prior, 0.0);  // the defaults: p = 0.0067, z = 2
+    with_change.gap_stretch_change_min_gain_nats = 0.0;  // every change offered
     SegmentalConfig without_change = weightless();
     without_change.gap_stretch_change_prior = 0.0;
     const ModelTables with_tables(with_change), without_tables(without_change);
@@ -688,11 +693,17 @@ TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
         Keyed keyed = keyed_text(first, 18, 300, 0, 34);
         const Keyed rest = keyed_text(second, 18, 7 * 34, 400, 60);
         keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
-        RunningSums a, b;
-        Search with(with_change, with_tables, a), without(without_change, without_tables, b);
+        RunningSums a, b, c;
+        Search with(with_change, with_tables, a), without(without_change, without_tables, b), by_default(defaults, default_tables, c);
         feed(keyed, gain, a, &with);
         feed(keyed, gain, b, &without);
+        feed(keyed, gain, c, &by_default);
         EXPECT_EQ(text_of(with.best_text()), first + " " + second) << "gain " << gain;
+        const std::string read = text_of(by_default.best_text());
+        const std::string tail = " SLOWER THE TEXT GOES ON";
+        EXPECT_EQ(read.substr(0, first.size() + 1), first + " ") << "gain " << gain;
+        ASSERT_GE(read.size(), tail.size());
+        EXPECT_EQ(read.substr(read.size() - tail.size()), tail) << "gain " << gain;
         // Without the change the story may still read this key right by luck of the stretch it was born at, or end its over at the
         // junction where the evidence is strong; at one gain at least it does not.
         without_right += text_of(without.best_text()) == first + " " + second ? 1 : 0;
