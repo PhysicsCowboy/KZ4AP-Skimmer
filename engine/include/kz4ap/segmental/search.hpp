@@ -118,7 +118,11 @@ public:
         int stretch_up = -1;
         double stretch_down_cost = 0.0;  // nats: ln p (SegmentalConfig::gap_stretch_change_prior)
         double stretch_up_cost = 0.0;    // nats: ln p, or out of g = 1 the stretch's charge at birth when that is more (-8.0 nats)
-        int stretch_up_min = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
+        int stretch_up_min = 0;
+        // samples: the lengths at which some change's end can be offered (its neighbors' letter and word gaps, the gate's minimum
+        // included), so the search's loop reads the neighbors' rows only there; empty (lo > hi) for none.
+        int change_lo = 1;
+        int change_hi = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     const double* log_ends() const { return log_end_.data(); }

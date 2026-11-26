@@ -309,6 +309,20 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             r.stretch_up_min = static_cast<int>(std::ceil(model.fist_shifts_dots[kWordGap] * dot +
                                                           median * std::exp(config.gap_stretch_change_plain_min_z * model.fist_sigmas[kWordGap])));
         }
+        for (const int f2 : {r.stretch_down, r.stretch_up}) {
+            if (f2 < 0) continue;
+            int lo = config.gap_stretch_change_word_only ? range(kWordGap, f2).lo : std::min(range(kLetterGap, f2).lo, range(kWordGap, f2).lo);
+            const int hi = std::max(range(kLetterGap, f2).hi, range(kWordGap, f2).hi);
+            if (f2 == r.stretch_up) lo = std::max(lo, r.stretch_up_min);
+            if (lo > hi) continue;
+            if (r.change_lo > r.change_hi) {
+                r.change_lo = lo;
+                r.change_hi = hi;
+            } else {
+                r.change_lo = std::min(r.change_lo, lo);
+                r.change_hi = std::max(r.change_hi, hi);
+            }
+        }
     }
     open_hi_ = 0;
     for (int group = 0; group < group_count; ++group) open_hi_ = std::max(open_hi_, mark_hi_[static_cast<std::size_t>(group)]);
@@ -716,7 +730,7 @@ void Search::Impl::boundary(std::int64_t j) {
         const bool letter_ends = has_letter & ends_at(lg, length), word_ends = has_letter & ends_at(wg, length);
         // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables.
         bool changes = false;
-        if (has_letter && (row.stretch_down >= 0 || row.stretch_up >= 0)) {
+        if (has_letter && length >= row.change_lo && length <= row.change_hi) {
             for (const int f2 : {row.stretch_down, row.stretch_up}) {
                 if (f2 < 0) continue;
                 const ModelTables::FistRow& other = model.row(f2);
