@@ -1575,10 +1575,10 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         // A listed call's points count known_rival_factor times against an unlisted call's, but for its flat ones (flat_stripped).
         const auto listed = [&](double p, double flat) { return config_.known_rival_factor * std::max(0.0, p - flat) + std::min(p, flat); };
         // An established rival (CallSearchConfig::established_ratio): reported, heard here, far better at its best.
-        const bool plausible = config_.established_kinds == 0.0 || prefix || morse_near(c.base, other.base);
         const auto established = [&](const Candidate& a, const Candidate& b) {
-            return config_.established_ratio > 0.0 && d == 1 && plausible && a.reported && !b.known &&
-                   a.best_points >= config_.established_ratio * std::max(b.best_points, 1.0) && heard_near(a, freq_hz, now_s);
+            return config_.established_ratio > 0.0 && d == 1 && a.reported && !b.known &&
+                   a.best_points >= config_.established_ratio * std::max(b.best_points, 1.0) &&
+                   (config_.established_kinds == 0.0 || prefix || morse_near(c.base, other.base)) && heard_near(a, freq_hz, now_s);
         };
         const auto beats = [&](const Candidate& a, double pa, double fa, const Candidate& b, double pb, double fb) {
             if (established(a, b)) return true;
