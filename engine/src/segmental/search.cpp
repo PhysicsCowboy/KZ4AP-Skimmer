@@ -138,6 +138,11 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     // neighbors are f - 1 and f + 1 inside the group.
     const bool change_on = config.gap_stretch_change_prior > 0.0 && config.gap_stretches > 1;
     log_stretch_change_ = change_on ? std::log(config.gap_stretch_change_prior) : 0.0;
+    // Out of g = 1 a step costs at least what a stretch costs at birth, ln(pi / (stretches - 1)) - ln(1 - pi), so that a story born at
+    // g = 1 that steps up at its first long gap never pays less for its stretch than one born stretched, which reads the gaps
+    // before that one at the stretch too.
+    const double log_change_from_plain = std::min(log_stretch_change_, log_stretched_ - log_plain_);
+    const auto up_cost = [&](int f) { return stretch_of_[static_cast<std::size_t>(f)] == 1.0 ? log_change_from_plain : log_stretch_change_; };
     std::vector<int> stretch_down(static_cast<std::size_t>(fists_), -1), stretch_up(static_cast<std::size_t>(fists_), -1);
     if (change_on) {
         for (int f = 0; f < fists_; ++f) {
@@ -250,9 +255,10 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 if (f2 < 0) continue;
                 const viterbi::Fist& other = fist_of[static_cast<std::size_t>(gap_variant(k, stretch_index[static_cast<std::size_t>(f2)]))];
                 const int other_speed = gap_speed[static_cast<std::size_t>(f2)];
+                const double cost = f2 > f ? up_cost(f) : log_stretch_change_;
                 survive = std::max({survive,
-                                    other.log_survival(viterbi::Kind::LetterGap, other_speed, tau) - letter_gap_cost_ + log_stretch_change_,
-                                    other.log_survival(viterbi::Kind::WordGap, other_speed, tau) - word_gap_cost_ + log_stretch_change_});
+                                    other.log_survival(viterbi::Kind::LetterGap, other_speed, tau) - letter_gap_cost_ + cost,
+                                    other.log_survival(viterbi::Kind::WordGap, other_speed, tau) - word_gap_cost_ + cost});
             }
             gap_survival_.push_back(survive);
         }
@@ -295,6 +301,8 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.stretched = stretch_of(f) > 1.0;
         r.stretch_down = stretch_down[static_cast<std::size_t>(f)];
         r.stretch_up = stretch_up[static_cast<std::size_t>(f)];
+        r.stretch_down_cost = log_stretch_change_;
+        r.stretch_up_cost = up_cost(f);
         if (r.stretch_up >= 0 && stretch_of(f) == 1.0 && config.gap_stretch_change_plain_min_z > 0.0) {
             const double dot = dot_s(speed_of(f)) / model.sample_interval_s;
             const double median = model.fist_medians_dots[kWordGap] * dot;
@@ -728,9 +736,9 @@ void Search::Impl::boundary(std::int64_t j) {
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
             }
             if (changes) {
-                const double letter = ended_gap + model.letter_end(node) + letter_start + model.log_stretch_change();
                 for (const int f2 : {row.stretch_down, row.stretch_up}) {
                     if (f2 < 0 || (f2 == row.stretch_up && length < row.stretch_up_min)) continue;
+                    const double letter = ended_gap + model.letter_end(node) + letter_start + (f2 == row.stretch_up ? row.stretch_up_cost : row.stretch_down_cost);
                     const ModelTables::FistRow& other = model.row(f2);
                     const ModelTables::Range& lg2 = other.ends[kLetterGap];
                     const ModelTables::Range& wg2 = other.ends[kWordGap];

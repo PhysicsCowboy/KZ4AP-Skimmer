@@ -41,7 +41,8 @@
 // gap may also end at the neighboring stretch's length, one step down or up within the same speed and weight, paying ln p: the
 // story goes on at that stretch. That is a mark at the root opened at the other fist, the only place a story's fist changes
 // within an over. Out of g = 1 the step up is taken only at a gap of at least 7 T_s e^(z sigma) (gap_stretch_change_plain_min_z),
-// or not at all with gap_stretch_change_from_plain off.
+// or not at all with gap_stretch_change_from_plain off, and costs at least what a stretch costs at birth (-8.0 nats): a story born
+// at g = 1 that steps up then never pays less for its stretch than one born stretched.
 //
 // A fist's weight w (text-weight-1): a keyer's weighting, VE3NEA's imbalance. Every mark lasts w T_s longer and the gap after it
 // w T_s shorter (the fist's shift, viterbi/fist.hpp): dots and dashes shift by +w, element gaps by -w, letter and word gaps by -w
@@ -115,6 +116,8 @@ public:
         // (SegmentalConfig::gap_stretch_change_prior); -1 for none, and for both when the change is off.
         int stretch_down = -1;
         int stretch_up = -1;
+        double stretch_down_cost = 0.0;  // nats: ln p (SegmentalConfig::gap_stretch_change_prior)
+        double stretch_up_cost = 0.0;    // nats: ln p, or out of g = 1 the stretch's charge at birth when that is more (-8.0 nats)
         int stretch_up_min = 0;  // samples: the shortest gap that may change up (gap_stretch_change_plain_min_z; 0 for a stretched fist)
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
