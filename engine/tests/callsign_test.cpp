@@ -3446,3 +3446,46 @@ TEST(ShortBusts, ADitRunAtOneIsFromAListOnly) {
     EXPECT_FALSE(run(false));
     EXPECT_TRUE(run(true));
 }
+
+// ---- short-busts-2
+
+TEST(ShortBusts2, RepeatsMustComeWithinTheSpan) {
+    // K1ABC (pooled) and W8T (at one place) read bare, the second reading gap_s after the first. Without a span, 2 points anywhere
+    // in the window pass K1ABC; with repeat_span_s 120 its two readings must start within 120 s. W8T needs its three there likewise.
+    const auto run = [](double span_s, const std::string& call, int readings, double gap_s, bool far) {
+        CallSearchConfig config;
+        config.repeat_span_s = span_s;
+        Stage s(config);
+        for (int k = 0; k < readings; ++k) {
+            const double f = far ? 1000.0 + 5000.0 * k : 1000.0;
+            s.born(static_cast<std::uint32_t>(k + 1), f);
+            s.text(static_cast<std::uint32_t>(k + 1), f, call + " ", gap_s * k);
+        }
+        s.search.advance(gap_s * readings + 30.0);
+        return s.row(call) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, "K1ABC", 2, 600.0, false));
+    EXPECT_FALSE(run(120.0, "K1ABC", 2, 600.0, false));
+    EXPECT_TRUE(run(120.0, "K1ABC", 2, 60.0, false));
+    EXPECT_TRUE(run(120.0, "K1ABC", 2, 60.0, true));    // pooled: two places, within the span
+    EXPECT_FALSE(run(120.0, "K1ABC", 2, 130.0, true));
+    EXPECT_TRUE(run(0.0, "W8T", 3, 200.0, false));
+    EXPECT_FALSE(run(120.0, "W8T", 3, 200.0, false));
+    EXPECT_TRUE(run(120.0, "W8T", 3, 50.0, false));
+}
+
+TEST(ShortBusts2, ASpannedCallIsNotWithdrawnByItsOwnAge) {
+    // Reported on two readings 60 s apart; read once more 900 s later. With repeat_span_s 120 the early pair still passes within the
+    // window, so the row stays.
+    CallSearchConfig config;
+    config.repeat_span_s = 120.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K1ABC ", 0.0);
+    s.text(1, 1000.0, "K1ABC ", 60.0);
+    s.search.advance(100.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    s.text(1, 1000.0, "K1ABC ", 960.0);
+    s.search.advance(1000.0);
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+}

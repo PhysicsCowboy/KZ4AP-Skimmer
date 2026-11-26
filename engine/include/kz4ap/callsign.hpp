@@ -532,6 +532,13 @@ struct CallSearchConfig {
     double dit_run_form = 2.0;
     double dit_run_points = 4.0;
     double dit_run_points_signed = 3.0;
+    // ---- Short busts, continued (short-busts-2).
+    //
+    // s: an unlisted call's repeats must come within this span of one another, when above 0: the support its report test (and the
+    // withdrawal's) weighs is the best over its occurrences a of the support from occurrences starting in [start_a, start_a +
+    // repeat_span_s] (at a's place, or pooled when the call pools), not over the whole window_s. CW Skimmer counts a call's repeats
+    // within its decoder's buffer of 256 characters (RBN 2021), about 100 s at 25 WPM. 0, the rule before. Heuristic (A.12).
+    double repeat_span_s = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -706,8 +713,9 @@ private:
     // weigh: a contained occurrence weighed down (truncation_evidence); false, as if no call contained it.
     // place_hz: only occurrences within same_place_hz of it (CallSearchConfig::pool_min_nats); held: whether each of recent is held,
     // when already known.
+    // span: only occurrences starting within [first, second] (CallSearchConfig::repeat_span_s).
     Support pooled_support(const Candidate& candidate, double now_s, bool weigh = true, std::optional<double> place_hz = std::nullopt,
-                           const std::vector<char>* held = nullptr);
+                           const std::vector<char>* held = nullptr, std::optional<std::pair<double, double>> span = std::nullopt);
     // Whether the call pools across places (CallSearchConfig::pool_min_chars, pool_min_nats).
     bool pools(const Candidate& candidate) const;
     // Whether the call passes on the support its tests use: pooled, or for a call that does not pool, at some one place; the

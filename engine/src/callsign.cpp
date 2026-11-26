@@ -1440,7 +1440,7 @@ bool CallSearch::stands_elsewhere(const Candidate& c, double freq_hz, double now
 }
 
 CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s, bool weigh, std::optional<double> place_hz,
-                                               const std::vector<char>* held) {
+                                               const std::vector<char>* held, std::optional<std::pair<double, double>> span) {
     Support s;
     std::vector<const Occurrence*> counted;
     const std::vector<const Candidate*> by = weigh ? containers(c) : std::vector<const Candidate*>();
@@ -1449,6 +1449,7 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
         const Occurrence& o = c.recent[k];
         if (std::abs(now_s - o.end_s) > config_.window_s) continue;
         if (place_hz && std::abs(o.freq_hz - *place_hz) > config_.same_place_hz) continue;
+        if (span && (o.start_s < span->first || o.start_s > span->second)) continue;
         if (held ? (*held)[k] != 0 : held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
         counted.push_back(&o);
         s.framed = s.framed || o.framed;
@@ -1495,24 +1496,31 @@ bool CallSearch::pools(const Candidate& c) const {
 }
 
 bool CallSearch::stands(const Candidate& c, double now_s, bool weigh, Support* out) {
-    if (pools(c)) {
+    const bool pooled = pools(c);
+    const bool spans = !c.known && config_.repeat_span_s > 0.0;
+    if (pooled && !spans) {
         const Support s = pooled_support(c, now_s, weigh);
         if (out) *out = s;
         return passes(c, s);
     }
-    // At one place at a time: each place an occurrence within the window gives, the held occurrences found once.
+    // At one place at a time: each place an occurrence within the window gives, the held occurrences found once. With repeat_span_s,
+    // each occurrence opens a span of its own, at its place or pooled.
     std::vector<char> held(c.recent.size(), 0);
-    std::vector<double> places;
+    std::vector<std::size_t> anchors;
     for (std::size_t k = 0; k < c.recent.size(); ++k) {
         const Occurrence& o = c.recent[k];
         if (std::abs(now_s - o.end_s) > config_.window_s) continue;
         held[k] = held_at(c, o.freq_hz, now_s, nullptr, nullptr) ? 1 : 0;
+        if (held[k]) continue;
         // A place once: a track's occurrences share its frequency (within 1 Hz, the same support).
-        if (!held[k] && std::none_of(places.begin(), places.end(), [&](double f) { return std::abs(f - o.freq_hz) < 1.0; }))
-            places.push_back(o.freq_hz);
+        if (spans || std::none_of(anchors.begin(), anchors.end(), [&](std::size_t a) { return std::abs(c.recent[a].freq_hz - o.freq_hz) < 1.0; }))
+            anchors.push_back(k);
     }
-    for (const double place : places) {
-        const Support s = pooled_support(c, now_s, weigh, place, &held);
+    for (const std::size_t a : anchors) {
+        const Occurrence& o = c.recent[a];
+        const std::optional<double> place = pooled ? std::nullopt : std::optional<double>(o.freq_hz);
+        const auto span = spans ? std::optional<std::pair<double, double>>({o.start_s, o.start_s + config_.repeat_span_s}) : std::nullopt;
+        const Support s = pooled_support(c, now_s, weigh, place, &held, span);
         if (passes(c, s)) {
             if (out) *out = s;
             return true;
