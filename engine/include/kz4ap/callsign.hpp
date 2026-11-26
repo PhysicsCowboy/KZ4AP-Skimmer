@@ -497,7 +497,7 @@ struct CallSearchConfig {
     // ---- Short busts (short-busts-1).
     //
     // Pooling across places (pool_places) only for a call that chance text makes rarely: at least pool_min_chars characters, and
-    // characters costing at least pool_min_nats as noise text (noise_text_nats: E5E 9.07 nats, K1A 10.45, KR8L 16.00). Any other
+    // characters costing at least pool_min_nats as noise text (noise_text_nats: E5E 9.08 nats, K1A 11.16, KR8L 16.04). Any other
     // unlisted call is judged on its support at one place at a time (within same_place_hz of one of its occurrences, the
     // occurrences a variant holds left out), as CW Skimmer counts a call's repeats per decoder; a listed call always pools. 0
     // pools every call, the rule before. Pooling assumes the readings at different places are one station; for a string that
@@ -520,8 +520,18 @@ struct CallSearchConfig {
     // contained_weight toward every bar, not only the 1x1's and the prefix-digit form's (which keep any substring). 0: those two
     // forms only, the rule before. Heuristic (A.12).
     double truncation_all = 0.0;
+    // A call made only of letters of dits (is_dit_run: E, I, S, H and 5; E5E, E5I, EE5E, S55S): what noise tracks and the error sign
+    // (eight or more dits, sent in runs the decoder splits at its gaps) read as. At 2, unlisted, it needs dit_run_points, or
+    // dit_run_points_signed with a counted signed occurrence, and it is judged at one place, never pooled; at 0 it is as any call of
+    // tiny pieces (tiny_points). Measured (A.12): no such call was confirmed on the 23 real recordings, ours or CW Skimmer's, while
+    // the RBN spots real ones (S55S, EI5HE); the bars are the other forms' (unusual_points), heuristics.
+    double dit_run_form = 0.0;
+    double dit_run_points = 4.0;
+    double dit_run_points_signed = 3.0;
 };
 
+// A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
+bool is_dit_run(std::string_view base);
 // nats: the cost of a call's characters as noise text, the sum of noise_char_nats over them (CallSearchConfig::pool_min_nats).
 double noise_text_nats(std::string_view base);
 // Whether two calls one edit apart differ as Morse makes likely (CallSearchConfig::established_kinds): one starts with the other

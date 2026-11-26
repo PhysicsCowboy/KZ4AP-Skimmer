@@ -263,6 +263,10 @@ double noise_char_nats(char c) {
     return static_cast<double>(e) * std::log(2.0) + std::log(4.09375);
 }
 
+bool is_dit_run(std::string_view base) {
+    return !base.empty() && std::all_of(base.begin(), base.end(), [](char c) { return std::string_view("EISH5").find(c) != std::string_view::npos; });
+}
+
 double noise_text_nats(std::string_view base) {
     double nats = 0.0;
     for (const char c : base) nats += noise_char_nats(c);
@@ -1365,7 +1369,8 @@ bool CallSearch::listed_only(std::string_view base, bool special, bool unusual, 
 bool CallSearch::holds_nothing(const Candidate& c) const {
     if (c.known || c.reported || config_.form_rival_reported == 0.0) return false;
     return (c.unusual && config_.unusual_form == 2.0) || (c.prefix_digit && config_.prefix_digit_form == 2.0) ||
-           (c.cw_word && config_.cw_word_form == 2.0) || (c.special && config_.special_form == 2.0);
+           (c.cw_word && config_.cw_word_form == 2.0) || (c.special && config_.special_form == 2.0) ||
+           (config_.dit_run_form == 2.0 && is_dit_run(c.base));
 }
 
 bool CallSearch::passes(const Candidate& c, const Support& s) const {
@@ -1399,6 +1404,8 @@ bool CallSearch::passes(const Candidate& c, const Support& s) const {
             !(frame && s.frame_overs >= config_.cw_word_frame_overs))
             below = true;
         if (c.special && config_.special_form == 2.0 && !reaches(points, s.sender, config_.special_points, config_.special_points_signed))
+            below = true;
+        if (config_.dit_run_form == 2.0 && is_dit_run(c.base) && !reaches(points, s.sender, config_.dit_run_points, config_.dit_run_points_signed))
             below = true;
         if (below) return false;
         if (c.cw_word && config_.cw_word_form == 2.0 && config_.keyword_report_signed != 0.0 && !s.sender && is_keyword_report(c.base))
@@ -1483,6 +1490,7 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
 bool CallSearch::pools(const Candidate& c) const {
     if (config_.pool_places == 0.0) return false;
     if (c.known) return true;
+    if (config_.dit_run_form == 2.0 && is_dit_run(c.base)) return false;
     return static_cast<double>(c.base.size()) >= config_.pool_min_chars && noise_text_nats(c.base) >= config_.pool_min_nats;
 }
 
