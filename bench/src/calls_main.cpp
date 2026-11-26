@@ -84,6 +84,8 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"truncation_evidence", &c.truncation_evidence}, {"truncation_hz", &c.truncation_hz}, {"truncation_s", &c.truncation_s},
         {"contained_weight", &c.contained_weight}, {"cw_word_evidence", &c.cw_word_evidence},
         {"cw_word_frame_overs", &c.cw_word_frame_overs}, {"over_gap_s", &c.over_gap_s},
+        {"pool_min_chars", &c.pool_min_chars}, {"pool_min_nats", &c.pool_min_nats}, {"established_ratio", &c.established_ratio},
+        {"established_hz", &c.established_hz}, {"established_kinds", &c.established_kinds}, {"truncation_all", &c.truncation_all},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},
