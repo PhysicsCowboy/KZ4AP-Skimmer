@@ -140,8 +140,9 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (change_on) {
         for (int f = 0; f < fists_; ++f) {
             const int group = group_of(f);
-            if (f > first_of_group(group)) stretch_down[static_cast<std::size_t>(f)] = f - 1;
-            if (f + 1 < first_of_group(group + 1)) stretch_up[static_cast<std::size_t>(f)] = f + 1;
+            const bool plain = f == first_of_group(group);
+            if (!plain) stretch_down[static_cast<std::size_t>(f)] = f - 1;
+            if (f + 1 < first_of_group(group + 1) && (!plain || config.gap_stretch_change_from_plain)) stretch_up[static_cast<std::size_t>(f)] = f + 1;
         }
     }
     std::vector<double> log_weight(static_cast<std::size_t>(weight_count), 0.0);

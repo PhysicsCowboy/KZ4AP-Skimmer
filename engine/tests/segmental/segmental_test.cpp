@@ -605,6 +605,89 @@ TEST(SegmentalSearch, StandardSpacingPaysTheChargeOnceAndReadsTheSame) {
     }
 }
 
+TEST(ModelTables, AStretchChangeReachesTheSameSpeedsAndWeightsNeighboringStretchesOnly) {
+    SegmentalConfig config;
+    config.gap_stretch_change_prior = 0.01;
+    const ModelTables tables(config);
+    EXPECT_NEAR(tables.log_stretch_change(), std::log(0.01), 1e-12);
+    int changes = 0;
+    for (int f = 0; f < tables.fists(); ++f) {
+        const ModelTables::FistRow& row = tables.row(f);
+        for (const int f2 : {row.stretch_down, row.stretch_up}) {
+            if (f2 < 0) continue;
+            ++changes;
+            EXPECT_EQ(tables.group_of(f2), tables.group_of(f));
+            EXPECT_EQ(tables.speed_of(f2), tables.speed_of(f));
+            const double step = std::pow(config.model.speed_ratio, config.gap_stretch_speed_steps);
+            EXPECT_NEAR(tables.stretch_of(f2) / tables.stretch_of(f), f2 > f ? step : 1.0 / step, 1e-9);
+            // the gap stays open as long as the neighbor's letter and word gaps can last
+            EXPECT_GE(tables.gap_hi(f), tables.range(4, f2).hi);
+        }
+        // a weight other than 0 has standard spacing only (fist_weight_stretched off), so nothing to change to
+        if (tables.weight_of(f) != 0.0) EXPECT_EQ(row.stretch_down + row.stretch_up, -2);
+        if (tables.stretch_of(f) == 1.0) EXPECT_EQ(row.stretch_down, -1);
+    }
+    EXPECT_GT(changes, 0);
+    // Off, the default before farnsworth-1's measurement: no neighbors, no cost.
+    SegmentalConfig off;
+    off.gap_stretch_change_prior = 0.0;
+    const ModelTables off_tables(off);
+    for (int f = 0; f < off_tables.fists(); ++f) EXPECT_EQ(off_tables.row(f).stretch_down + off_tables.row(f).stretch_up, -2);
+    EXPECT_DOUBLE_EQ(off_tables.log_stretch_change(), 0.0);
+    SegmentalConfig bad;
+    bad.gap_stretch_change_prior = 0.5;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+    bad.gap_stretch_change_prior = -0.1;
+    EXPECT_THROW(ModelTables{bad}, std::invalid_argument);
+}
+
+TEST(SegmentalSearch, FollowsASenderWhoChangesHisSpacingWithoutPausing) {
+    // 25 WPM characters (18 samples a dot), the gaps on a time base of 34 samples, then, with no pause, of 96 (W1AW from one
+    // practice speed to the next, farnsworth-1): with the stretch change the whole text is read with its word spaces; without it the
+    // story keeps its first stretch through the over and reads the second part's letter gaps as word gaps.
+    SegmentalConfig with_change = weightless();
+    with_change.gap_stretch_change_prior = 0.0067;
+    SegmentalConfig without_change = weightless();
+    without_change.gap_stretch_change_prior = 0.0;
+    const ModelTables with_tables(with_change), without_tables(without_change);
+    const std::string first = "CQ DE W1AW PSE K TEST", second = "NOW SLOWER THE TEXT GOES ON";
+    for (const double gain : {4.0, 100.0}) {
+        Keyed keyed = keyed_text(first, 18, 300, 0, 34);
+        const Keyed rest = keyed_text(second, 18, 7 * 96, 400, 96);
+        keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
+        RunningSums a, b;
+        Search with(with_change, with_tables, a), without(without_change, without_tables, b);
+        feed(keyed, gain, a, &with);
+        feed(keyed, gain, b, &without);
+        EXPECT_EQ(text_of(with.best_text()), first + " " + second) << "gain " << gain;
+        EXPECT_NE(text_of(without.best_text()), first + " " + second) << "gain " << gain;
+    }
+}
+
+TEST(SegmentalSearch, StandardAndFarnsworthSpacingReadTheSameWithTheStretchChange) {
+    // Where the spacing does not change, the same text.
+    SegmentalConfig with_change = weightless();
+    with_change.gap_stretch_change_prior = 0.0067;
+    SegmentalConfig without_change = weightless();
+    without_change.gap_stretch_change_prior = 0.0;
+    const ModelTables with_tables(with_change), without_tables(without_change);
+    for (const int gap_dot : {0, 34, 96}) {
+        for (const std::string text : {"CQ CQ DE W1AW W1AW K", "TEST TEST", "PARIS PARIS PARIS"}) {
+            const Keyed keyed = keyed_text(text, 18, 300, 400, gap_dot);
+            RunningSums a, b;
+            Search with(with_change, with_tables, a), without(without_change, without_tables, b);
+            feed(keyed, 8.0, a, &with);
+            feed(keyed, 8.0, b, &without);
+            EXPECT_EQ(text_of(with.best_text()), text_of(without.best_text())) << text << ", gap dot " << gap_dot;
+            EXPECT_EQ(text_of(with.best_text()), text) << text << ", gap dot " << gap_dot;
+            // Standard spacing takes no change: the same score. A stretched sender's story may be born at g = 1 and change at
+            // its first gap (ln p a step against ln(pi / 6) at birth), so it scores at least as high.
+            if (gap_dot == 0) EXPECT_NEAR(with.best_score(), without.best_score(), 1e-6) << text;
+            else EXPECT_GE(with.best_score(), without.best_score() - 1e-6) << text << ", gap dot " << gap_dot;
+        }
+    }
+}
+
 TEST(SegmentalSearch, ClaimsEachEdgeAtItsSample) {
     // The times of a letter are its first key-down's and its last key-up's samples, within the template's own rounding.
     const SegmentalConfig config = small_config();

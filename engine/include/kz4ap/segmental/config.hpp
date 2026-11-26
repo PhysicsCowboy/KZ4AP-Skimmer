@@ -234,6 +234,9 @@ struct SegmentalConfig {
     // the stretch can change only at an over's end, which a story already 15 nats behind never reaches. The no-change term,
     // ln(1 - 2p), is left out (at most 2p nats a gap). 0 leaves it out (main's behavior before farnsworth-1).
     double gap_stretch_change_prior = 0.0;
+    // on or off: whether a story at standard spacing (g = 1) may change too; off, only a stretched story changes (down to g = 1
+    // included), so a sender read as standard at the over's start keeps standard spacing to its end.
+    bool gap_stretch_change_from_plain = true;
 
     // --- A story's fist: the weight (search.hpp; text-weight-1) ---
 
