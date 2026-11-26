@@ -523,6 +523,7 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"gap_stretch_prior", &config.gap_stretch_prior},
         {"gap_stretch_change_prior", &config.gap_stretch_change_prior},
         {"gap_stretch_change_plain_min_z", &config.gap_stretch_change_plain_min_z},
+        {"gap_stretch_change_min_gain_nats", &config.gap_stretch_change_min_gain_nats},
         {"fist_weight_prior", &config.fist_weight_prior},
         {"error_sign_gap_ratio_max", &config.error_sign.gap_ratio_max},
         {"error_sign_mark_ratio_max", &config.error_sign.mark_ratio_max},

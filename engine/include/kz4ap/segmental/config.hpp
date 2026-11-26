@@ -248,6 +248,10 @@ struct SegmentalConfig {
     bool gap_stretch_change_lean = false;
     // on or off: a change only at a word gap (the gap ends as the neighbor's word gap), for CPU; off, at a letter gap too.
     bool gap_stretch_change_word_only = false;
+    // nats: a change is offered only at a gap whose length the neighbor's letter or word gap explains at least this much better
+    // than the story's own letter or word gap does (ln P with the kind's cost, the change's cost aside); a local test, for CPU:
+    // a change no single gap argues for is not opened. 0 offers every change.
+    double gap_stretch_change_min_gain_nats = 0.0;
     // standard deviations of ln(length): a story at standard spacing changes up only at a gap at least this far above its own word
     // gap's median (7 T_s e^(z sigma), 12.8 dots at z = 2, sigma = 0.3): a gap no standard-spaced word gap explains. 0 leaves it
     // ungated. With gap_stretch_change_from_plain off it is not read. A heuristic chosen by measurement: 2 is the larger of {2, 3}
