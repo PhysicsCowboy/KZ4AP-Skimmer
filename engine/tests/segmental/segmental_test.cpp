@@ -2951,3 +2951,46 @@ TEST(SegmentalSteady, AFadingSenderReadsAsWellWithTheSteadyRegime) {
         EXPECT_LE(cer(b.text, b.read), cer(a.text, a.read) + 0.02);
     }
 }
+
+TEST(SegmentalSteady, TheJudgeOnTheFadingRegimeLeavesTheTextAndMovesOnlyTheJudgesEvidence) {
+    // judge_fading_only (a variant, off): the text is the same, and the judge's S - F is the default's (the surplus is taken off both).
+    const double n0_fs2_per_hz = 0.02 * 0.02 / 48000.0;
+    const double amplitude = std::sqrt(std::pow(10.0, -3.0 / 10.0) * n0_fs2_per_hz * 500.0);
+    const Keyed keyed = keyed_text("CQ TEST K1ABC K1ABC TEST", 150, 600, 1500);
+    std::vector<std::string> reads;
+    std::vector<KeyingEvidence> ends;
+    for (const double variant : {0.0, 1.0}) {
+        SegmentalConfig config;
+        config.judge_fading_only = variant;
+        auto shared = std::make_shared<const SegmentalShared>(config, ChannelizerConfig{48000, 2048, 64, 150.0});
+        SegmentalDecoder decoder(1500.0, shared);
+        decoder.set_noise_density_fs2_per_hz(n0_fs2_per_hz);
+        std::mt19937 rng(85);
+        std::normal_distribution<double> draw(0.0, std::sqrt(n0_fs2_per_hz * 1500.0 / 2.0));
+        std::vector<std::string> list;
+        const auto take = [&](const DecodeUpdate& u) {
+            for (const TextCorrection& c : u.corrections) {
+                list.resize(c.from_index);
+                for (const DecodedSymbol& x : c.chars) list.push_back(x.text);
+            }
+            for (const DecodedSymbol& x : u.chars) list.push_back(x.text);
+        };
+        std::vector<Sample> block;
+        for (std::size_t k = 0; k < keyed.key.size();) {
+            block.clear();
+            const std::size_t first = k;
+            for (; k < keyed.key.size() && block.size() < 32; ++k)
+                block.emplace_back(static_cast<float>(amplitude * keyed.key[k] + draw(rng)), static_cast<float>(draw(rng)));
+            take(decoder.process(block, static_cast<double>(first) / 1500.0));
+        }
+        ends.push_back(*decoder.keying_evidence());
+        take(decoder.flush());
+        std::string read;
+        for (const std::string& x : list) read += x;
+        reads.push_back(read);
+    }
+    EXPECT_EQ(reads[0], reads[1]);
+    EXPECT_NEAR(ends[1].morse_nats - ends[1].free_key_nats, ends[0].morse_nats - ends[0].free_key_nats,
+                1e-9 * std::fabs(ends[0].morse_nats) + 1e-9);
+    EXPECT_NE(ends[1].free_key_nats, ends[0].free_key_nats);
+}

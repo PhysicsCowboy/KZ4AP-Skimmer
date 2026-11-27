@@ -380,9 +380,9 @@ or 48 ms, from the 33rd run (heuristics). A variant, off: g_m a².
   (chosen by measurement), as 25 passes of (p, 1 − 2p, p), p = 0.3296, ends reflecting, in the *steady* regime at 0.3
   nepers/√s (one pass, p = 0.0322); and jumps anywhere with probability 0.05 s⁻¹ ×
   21.33 ms = 1.07 × 10⁻³ (heuristic). A variant, off, widens the fading walk with the level (A.8e).
-- *Regime* (slow-weak-1): part of the state, changing at 1 s⁻¹ either way, (1 − e^(−2 × 1 s⁻¹ × 21.33 ms))/2 =
-  0.0209 a frame (derived), starting even; rate and walk: heuristics by measurement. P̂ sums it
-  out (A.8e).
+- *Regime:* part of the state, changing at 1 s⁻¹ either way, (1 − e^(−2 × 1 s⁻¹ × 21.33 ms))/2 =
+  0.0209 a frame (derived), starting even; rate, walk: heuristics by measurement (A.8e).
+  A variant, off: the judge reads fading-only evidence.
 - *Emission:* key-up 1; key-down exp(x_k(l)), x_k(l) = wΛ(a_l; e_k, 1), with f′² =
   f² + (0.1727 nepers)²/12, f′ = 0.1117: the second term is the grid's own variance
   (derived).
@@ -4456,6 +4456,14 @@ chain's transition over T). M is symmetric, so backward is x′ = Dᵀ M x, the 
 P̂_t(l) ∝ Σ_r entering_r(block's first frame)(l) × β_r(block's end)(l): the regime is summed out, and nothing after the level
 filter sees it. `steady_probability()` reads the forward message's share in regime 1 (tests). With one regime every operation is
 the code's before, in the same order.
+
+**The judge on the fading regime's evidence** (a variant, off: `judge_fading_only` 1; review of slow-weak-1). With two regimes, each
+committed frame also gets the fading regime's belief alone, P̂⁰_t(l) ∝ entering₀(l) × β₀(l), and each of its samples L1⁰ =
+ln Σ_l P̂⁰(l) e^(x(l)) over levels with P̂⁰ ≥ 10⁻⁴ (`LevelEvidence::fading_l1`); a second free key (5 switches/s, as the first) runs
+on L1⁰ (`Stream::free_key_fading`), F⁰. `keying_evidence()` then reports, for every view, F⁰ as the free key and S − (F − F⁰) as the
+Morse story: the regime's surplus on the channel, as a free key measures it, taken off the story's score. An approximation (the
+story's own path is not re-scored, and the surplus a free key gains is not the story's); the text is unchanged (checked on DEV2
+recordings: identical), only the track judge reads it.
 
 **The backward message and commit** (`LevelEvidence::commit`), written in 21.33 ms frames as while the walk is slow (in the code's
 10.67 ms frames twice the counts, and each block's first frame's entering and its end's β; below). When frames ended − next
