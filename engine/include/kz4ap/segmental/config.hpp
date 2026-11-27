@@ -86,9 +86,13 @@ struct SegmentalConfig {
     // seconds where a fading one's still follows its fades. The belief over levels sums the regime out, so nothing past the level
     // filter changes. 0 leaves the regime out (one walk, as before). A weak, slow sender needs it: with one walk of 4.8, a steady
     // carrier at -7 dB S500, 10 WPM, has its level forgotten within a few dots (DEV2's A2 below 2 dB S500 and S2: docs/signal-processing.md A.8e).
-    double level_steady_walk_nepers_per_sqrt_s = 0.0;
-    // 1/s: the rate at which the regime changes, either way; both regimes start equally likely. Heuristic.
-    double level_regime_switch_per_s = 0.1;
+    // Heuristic by measurement: on DEV2 seed 1's slice one walk of 0.3 read A2 below 20 WPM and 2 dB S500 at 17.5% CER without spaces
+    // against 45.0% (S2 15.1% against 24.0%) and cost B2 at 2 Hz and above 20.8% to 30.4%; this regime keeps the first and B2 (21.2%);
+    // 0.15 and 0.3 read alike on a part of the slice, 0.3 kept as nearer the walk a slow fade asks for.
+    double level_steady_walk_nepers_per_sqrt_s = 0.3;
+    // 1/s: the rate at which the regime changes, either way; both regimes start equally likely. Heuristic by measurement: 0.1 and 1
+    // read the slice alike in all (7.58% and 7.59% without spaces), 1 B2 better (17.5% against 18.0%), E2 worse (48.7% against 46.8%).
+    double level_regime_switch_per_s = 1.0;
 
     // --- The walk set by the channel's Doppler spread (DopplerEstimator, evidence.hpp; text-fast-1) ---
     // s: the frame when the fading is fast; level_frame_s is a whole number of them (the frame then a whole share of it, at least a

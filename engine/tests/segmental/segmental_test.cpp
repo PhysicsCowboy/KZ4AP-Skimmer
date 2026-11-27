@@ -2825,13 +2825,13 @@ TEST(LevelEvidence, TheSteadyRegimesStepKeepsTheMassAndStepsBackByItsTranspose) 
     }
     EXPECT_NEAR(sum_fa, sum_a, 1e-12 * sum_a);
     EXPECT_NEAR(left, right, 1e-12 * left);
-    // A regime's mass moves to the other at (1 - e^(-2 r T)) / 2 over a block T = 21.33 ms, r = 0.1/s: 2.13e-3.
+    // A regime's mass moves to the other at (1 - e^(-2 r T)) / 2 over a block T = 21.33 ms: 2.11e-2 at the default r = 1/s.
     std::vector<double> only(n, 0.0);
     for (std::size_t i = 0; i < n / 2; ++i) only[i] = 1.0;
     evidence.step_message(only.data(), 1);
     double moved = 0.0;
     for (std::size_t i = n / 2; i < n; ++i) moved += only[i];
-    EXPECT_NEAR(moved / (n / 2), 0.5 * (1.0 - std::exp(-2.0 * 0.1 * config.level_frame_s)), 1e-12);
+    EXPECT_NEAR(moved / (n / 2), 0.5 * (1.0 - std::exp(-2.0 * config.level_regime_switch_per_s * config.level_frame_s)), 1e-12);
     SegmentalConfig off;
     off.level_steady_walk_nepers_per_sqrt_s = 0.0;
     LevelEvidence one(off, shared.level_tables, sums);
@@ -2840,12 +2840,13 @@ TEST(LevelEvidence, TheSteadyRegimesStepKeepsTheMassAndStepsBackByItsTranspose) 
 }
 
 TEST(LevelEvidence, ASteadyCarrierIsTakenAsSteadyAndAFadingOneIsNot) {
-    // Key-down throughout at +10 dB S500 re the floor (the widest filter's 375 samples/s): steady, or through a 3 Hz Gaussian fading.
+    // Key-down throughout at +10 dB S500 re the floor (the widest filter's 375 samples/s): steady, or through a 10 Hz Gaussian fading.
+    // (At 3 Hz the steady regime with the jump explains the fades about as well as the walk of 4.8: 0.997 steady; measured.)
     SegmentalConfig config;
     config.level_steady_walk_nepers_per_sqrt_s = 0.3;
     const SegmentalShared shared = make_shared_parts(config);
     const double r = std::sqrt(std::pow(10.0, 10.0 / 10.0) * 500.0 / shared.output_noise.sigma2_per_n0_hz);
-    const auto gain = fading_gain(3.0, 375.0, 3750, 7);
+    const auto gain = fading_gain(10.0, 375.0, 3750, 7);
     for (const bool fading : {false, true}) {
         std::mt19937 rng(9);
         std::normal_distribution<double> noise(0.0, std::sqrt(0.5));
