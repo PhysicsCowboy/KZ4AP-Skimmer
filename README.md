@@ -17,7 +17,7 @@ an I/Q recording or a live SDRplay radio (receive only).
   An optional list of known calls can be loaded or downloaded.
 - **Decoder-only mode:** the waterfall and the decoded text of the signal you
   click, with no call search.
-- I/Q recordings from this program, HDSDR, SpectraVue and CWSL_File.
+- Playback of I/Q recordings in WAV files.
 
 ## Building
 
