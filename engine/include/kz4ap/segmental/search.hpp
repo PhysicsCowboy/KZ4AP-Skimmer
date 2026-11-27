@@ -153,7 +153,8 @@ public:
         int group;       // (speed, weight)
         int child;       // the node of its label
         bool stretched;  // the group has other stretches
-        bool weighted;   // a weight other than 0: offered only inside the beam of the best so far, as the stretches
+        bool weighted;   // a weight other than 0, or precise: offered only inside the beam of the best so far, as the stretches
+        bool precise;    // a precise fist's (SegmentalConfig::fist_precise_sigma): not offered where the channel's tail is on
     };
     std::span<const OpenEnd> open_ends(int length) const {
         const auto first = static_cast<std::size_t>(open_end_first_[static_cast<std::size_t>(length)]);

@@ -396,7 +396,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 const Range& r = range(label, plain);
                 if (length >= r.lo && length <= r.hi)
                     open_ends_.push_back(OpenEnd{log_end(label, plain, length) + prior, plain, group_speed_[static_cast<std::size_t>(group)],
-                                                 group, next, has_stretches, k != 0});
+                                                 group, next, has_stretches, k != 0, precise(k)});
             }
         }
         open_survival_.push_back(survive);
@@ -864,10 +864,13 @@ void Search::Impl::boundary(std::int64_t j) {
             }
         } else {  // a birth's first mark: the best speed's survival, and its end offers every speed, each at g = 1 here
             const std::span<const ModelTables::OpenEnd> ends = model.open_ends(length);
+            // No precise fist where the channel's tail is on (weak-fist-1): its scatter moves the edges the precise fist reads.
+            const bool precise_allowed = config.fist_precise_under_tail || sums.tail_length(j) == 0;
             if (!ends.empty()) {
                 const double ended = e.base + mark_end + model.log_first_speed() + model.log_plain() +
                                      (length < kEdgeCount ? correction(false, length, j) : 0.0);
                 for (const ModelTables::OpenEnd& open : ends) {
+                    if (open.precise && !precise_allowed) continue;
                     const double end = ended + open.log_end;
                     if (open.weighted) {
                         stretched.push_back(Stretched{end, index, open.group, open.child, true, open.stretched});
