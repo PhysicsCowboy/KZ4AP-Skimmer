@@ -283,6 +283,12 @@ struct ReadOptions {
     std::size_t frame_buffer_chars = 0;
     // When not 0, a word one edit from CQ or TEST (near_cq, near_test) counts as CQ or TEST for CallReading::cq (a variant).
     int cq_garbled = 0;
+    // Variants of CallReading::cq for a call read across a turn (review of cq-flag-1), each off at 0: with cq_exchange_rule, a call
+    // followed by a report or an exchange (5NN, ENN, 599, UR, RST, NR, a word run onto 5NN, a name and a number) is not the CQ's
+    // sender; with cq_max_gap_spaces above 0, nor is one whose frame has a gap between its words longer than this many word spaces
+    // (7 dits each, the dit the call's word's length over its length in dits). Heuristics.
+    int cq_exchange_rule = 0;
+    double cq_max_gap_spaces = 0.0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -629,6 +635,9 @@ struct CallSearchConfig {
     // When not 0, a word one edit from CQ or TEST before a call counts for the flag as CQ or TEST (ReadOptions::cq_garbled). Off, a
     // variant, by measurement on the 23 real recordings (A.12).
     double cq_garbled = 0.0;
+    // ReadOptions::cq_exchange_rule and cq_max_gap_spaces (word spaces): variants, off (A.12).
+    double cq_exchange_rule = 0.0;
+    double cq_max_gap_spaces = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).

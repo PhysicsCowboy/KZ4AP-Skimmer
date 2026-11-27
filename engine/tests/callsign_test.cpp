@@ -3988,3 +3988,34 @@ TEST(CqFlag1, TheSenderAfterDe) {
     for (const char* text : {"CQ W1AW ", "W1AW DE K1ABC ", "B W1AW ", "NE W1AW ", "TU W1AW ", "W1AW K "})
         EXPECT_EQ(de(text, "W1AW"), 0) << text;
 }
+
+TEST(CqFlag1, TheTurnVariants) {
+    // The review's case: a runner's TEST, then after the caller's turn the caller's call and a report. Off by default, so read as a CQ;
+    // with cq_exchange_rule a call followed by a report or an exchange is not the CQ's sender, and with cq_max_gap_spaces a frame
+    // with a gap longer than that many word spaces is none (7 dits a space, the dit from the call's own word).
+    const auto flag = [](const std::string& text, const std::string& base, int exchange, double gap) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.segment_joined = 1;
+        options.cq_exchange_rule = exchange;
+        options.cq_max_gap_spaces = gap;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+        return found;
+    };
+    EXPECT_EQ(flag("TEST W3ABC 5NN ", "W3ABC", 0, 0.0), 1);
+    for (const char* text : {"TEST W3ABC 5NN ", "TEST W3ABC W3ABC 599 ", "CQ W3ABC ENN ", "TEST W3ABC R5NN ", "TEST W3ABC JIM 12 ",
+                             "TESTW3ABC5NN "})
+        EXPECT_EQ(flag(text, "W3ABC", 1, 0.0), 0) << text;
+    for (const char* text : {"CQ TEST W3ABC W3ABC TEST ", "CQ W3ABC K ", "CQ DE W3ABC W3ABC ", "TEST W3ABC "})
+        EXPECT_EQ(flag(text, "W3ABC", 1, 0.0), 1) << text;
+    const std::string pause(30, ' ');  // 30 symbols of 0.1 s: 3 s, about 51 of W3ABC's word spaces (0.059 s at 0.5 s for 59 dits)
+    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0, 0.0), 1);
+    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0, 3.0), 0);
+    EXPECT_EQ(flag("TEST W3ABC K ", "W3ABC", 0, 3.0), 1);                 // one space: 0.1 s, 1.7 word spaces
+    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 3.0), 0);    // a gap anywhere in the frame
+    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 60.0), 1);
+    EXPECT_EQ(flag("CQ" + pause + "CQW3ABC K ", "W3ABC", 0, 3.0), 1);      // the glued CQ is the frame, no gap inside a word
+}
