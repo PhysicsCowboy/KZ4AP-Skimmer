@@ -168,6 +168,8 @@ public:
     int group_of(int fist) const { return group_of_[static_cast<std::size_t>(fist)]; }
     // dots: the fist's weight w
     double weight_of(int fist) const { return group_weight_[static_cast<std::size_t>(group_of(fist))]; }
+    // Whether a fist is precise: its dots, dashes and element gaps at SegmentalConfig::fist_precise_sigma (weak-fist-1).
+    bool precise_of(int fist) const { return group_precise_[static_cast<std::size_t>(group_of(fist))] != 0; }
     // 1: the fist's gap stretch g
     double stretch_of(int fist) const { return stretch_of_[static_cast<std::size_t>(fist)]; }
     // nats: what taking g = 1 costs, and any other (see above)
@@ -227,6 +229,7 @@ private:
     std::vector<int> first_of_group_;        // by group, and the fists' count at the end
     std::vector<int> group_speed_;           // by group
     std::vector<double> group_weight_;       // by group, dots
+    std::vector<std::uint8_t> group_precise_;  // by group: 1 for a precise fist (SegmentalConfig::fist_precise_sigma)
     std::vector<double> stretch_of_;         // by fist
     double log_plain_ = 0.0;
     double log_stretched_ = 0.0;

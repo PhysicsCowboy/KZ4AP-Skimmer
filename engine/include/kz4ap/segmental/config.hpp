@@ -285,6 +285,14 @@ struct SegmentalConfig {
     // about it) in place of adding a constant w T_s to the length (a keyer's rule, the default). A variant.
     bool fist_weight_scaled = false;
 
+    // --- A story's fist: its precision (search.hpp; weak-fist-1) ---
+
+    // ln(length): with a value above 0, a story may take a precise fist, weight 0 at g = 1 with this sigma in place of the model's for
+    // dots, dashes and element gaps, the keyer-timed lengths (letter and word gaps as weight 0's, the operator's). 0 leaves it out.
+    double fist_precise_sigma = 0.0;
+    // probability: that a weight-0 story's fist is precise; ln(1 - pi_p) is paid by the loose one.
+    double fist_precise_prior = 0.0;
+
     // --- The front filter's widths (segmental_decoder.hpp) ---
 
     // 1: the filter scales, each a whole channel of evidence and search with its own front filter: scale m has a filter matched to

@@ -79,16 +79,27 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         throw std::invalid_argument("segmental: fist_weight_prior must lie in [0, 1)");
     if (weights.size() > 1 && !(config.fist_weight_prior > 0.0))
         throw std::invalid_argument("segmental: weights other than 0 need fist_weight_prior above 0");
+    // A precise fist (weak-fist-1): weight 0 at g = 1 with fist_precise_sigma in place of the model's sigma for dots, dashes and element
+    // gaps, the keyer-timed lengths; letter and word gaps as weight 0's. It is one more variant after the weights, k = weights.
+    if (!(config.fist_precise_sigma >= 0.0 && std::isfinite(config.fist_precise_sigma)))
+        throw std::invalid_argument("segmental: fist_precise_sigma must be finite and at least 0 (0 for none)");
+    const bool precise_on = config.fist_precise_sigma > 0.0;
+    if (!(config.fist_precise_prior >= 0.0 && config.fist_precise_prior < 1.0) || (precise_on && !(config.fist_precise_prior > 0.0)))
+        throw std::invalid_argument("segmental: fist_precise_prior must lie in [0, 1), above 0 with fist_precise_sigma on");
     std::vector<double> order{0.0};
     for (const double w : weights)
         if (w != 0.0) order.push_back(w);
+    const int weighted_count = static_cast<int>(order.size());  // the weights; variant k < this is weight order[k], model's sigmas
+    if (precise_on) order.push_back(0.0);
     const int weight_count = static_cast<int>(order.size());
+    const auto precise = [&](int k) { return k >= weighted_count; };
     const int extra = (config.gap_stretches - 1) * config.gap_stretch_speed_steps;
     const int table_speeds = speeds_ + extra;
     const int stretch_count = config.gap_stretches;
     std::vector<std::array<double, 5>> shifts_of;   // by variant k x stretches + n: dots of the table's speed
     std::vector<std::array<double, 5>> medians_of;  // the same
     std::vector<viterbi::Fist> fist_of;             // the same
+    std::vector<std::array<double, 5>> fist_sigmas_of;  // the same: ln(length)
     for (const double w : order) {
         for (int n = 0; n < stretch_count; ++n) {
             viterbi::ViterbiConfig longer = model;
@@ -102,7 +113,10 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 moved[kLetterGap] -= w / g;
                 moved[kWordGap] -= w / g;
             }
+            if (precise(static_cast<int>(fist_of.size()) / stretch_count))
+                for (const int kind : {kDot, kDash, kElementGap}) longer.fist_sigmas[static_cast<std::size_t>(kind)] = config.fist_precise_sigma;
             shifts_of.push_back(longer.fist_shifts_dots);
+            fist_sigmas_of.push_back(longer.fist_sigmas);
             medians_of.push_back(longer.fist_medians_dots);
             fist_of.emplace_back(longer);
         }
@@ -120,6 +134,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             const int group = static_cast<int>(group_speed_.size());
             group_speed_.push_back(speed);
             group_weight_.push_back(order[static_cast<std::size_t>(k)]);
+            group_precise_.push_back(precise(k) ? 1 : 0);
             group_weight_index.push_back(k);
             first_of_group_.push_back(static_cast<int>(speed_of_.size()));
             const int stretches = k == 0 || config.fist_weight_stretched ? config.gap_stretches : 1;
@@ -159,14 +174,20 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             if (f + 1 < first_of_group(group + 1) && (!plain || config.gap_stretch_change_from_plain)) stretch_up[static_cast<std::size_t>(f)] = f + 1;
         }
     }
+    // The variant's prior, once per over: weight 0 1 - pi_w (and of it 1 - pi_p loose, pi_p precise), another weight pi_w shared alike.
     std::vector<double> log_weight(static_cast<std::size_t>(weight_count), 0.0);
-    if (weight_count > 1) {
+    if (weighted_count > 1) {
         log_weight[0] = std::log1p(-config.fist_weight_prior);
-        for (int k = 1; k < weight_count; ++k) log_weight[static_cast<std::size_t>(k)] = std::log(config.fist_weight_prior / (weight_count - 1));
+        for (int k = 1; k < weighted_count; ++k) log_weight[static_cast<std::size_t>(k)] = std::log(config.fist_weight_prior / (weighted_count - 1));
     }
-    // The variants a fist's marks and element gaps read, and its letter and word gaps: with no weight on them, weight 0's.
+    if (precise_on) {
+        log_weight[static_cast<std::size_t>(weighted_count)] = log_weight[0] + std::log(config.fist_precise_prior);
+        log_weight[0] += std::log1p(-config.fist_precise_prior);
+    }
+    // The variants a fist's marks and element gaps read, and its letter and word gaps: with no weight on them, weight 0's (a precise
+    // fist's letter and word gaps are weight 0's).
     const auto own_variant = [&](int k) { return k * stretch_count; };
-    const auto gap_variant = [&](int k, int n) { return config.fist_weight_letter_gaps && k != 0 ? k * stretch_count + n : 0; };
+    const auto gap_variant = [&](int k, int n) { return config.fist_weight_letter_gaps && k != 0 && !precise(k) ? k * stretch_count + n : 0; };
 
     // Each kind's lengths per speed of its own and weight: dots, dashes and element gaps at the speed itself, letter and word gaps at
     // the stepped speed. Made as first asked for, kind by kind.
@@ -175,7 +196,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     const auto table = [&](int kind, int speed, int k) {
         const std::size_t index = static_cast<std::size_t>((kind * variant_count + k) * table_speeds + speed);
         if (made[index] == 0) {
-            const double sigma = model.fist_sigmas[static_cast<std::size_t>(kind)];
+            const double sigma = fist_sigmas_of[static_cast<std::size_t>(k)][static_cast<std::size_t>(kind)];
             const double dot_samples = dot_s(speed) / model.sample_interval_s;
             const double median = medians_of[static_cast<std::size_t>(k)][static_cast<std::size_t>(kind)] * dot_samples;
             const double shift = shifts_of[static_cast<std::size_t>(k)][static_cast<std::size_t>(kind)] * dot_samples;
