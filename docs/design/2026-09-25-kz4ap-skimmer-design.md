@@ -136,7 +136,7 @@ checkpoint records.
 - **D2, plain text, W1AW at 5 to 35 WPM:** CER at or below CW Skimmer's in
   every speed group and bulletin, with and without spaces.
 - **D3, plain text, the owner's ear clips:** on each kind of clip, CER at or
-  below that of CW Skimmer, DeepCW and nn-morse, each decoder given the same
+  below that of CW Skimmer and VE3NEA's DeepCW, each decoder given the same
   60 s of lead-in from the source recording.
 - **Timebox:** if D is not met by 2026-12-15, the owner reviews it with the
   developer.

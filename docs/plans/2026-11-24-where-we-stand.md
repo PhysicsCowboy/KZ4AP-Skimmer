@@ -113,11 +113,13 @@ measured anything. Any that prove trivially met or out of reach go back to the o
   (my choice, as the checkpoint-5 scores were kept).
   - **The bar (the owner's ruling, 2026-11-27, with parts on my proposal; replacing a pooled CER of at most 2%, which he called misguided: an absolute rate
     measures the clips' difficulty as much as the decoder).** On each kind of clip (control, fade, fist, weak, by the
-    clip's name), our CER at or below that of CW Skimmer 2.1, DeepCW and nn-morse. Each decoder gets the same 60 s of
+    clip's name), our CER at or below that of CW Skimmer 2.1 and DeepCW (VE3NEA's). Each decoder gets the same 60 s of
     lead-in from the source recording, and only the text it gives over the clip's window, by its character times, is
-    scored ("way B" in `build/cws-text-1/`; the lead-in for us was the owner's request, for DeepCW and nn-morse my
+    scored ("way B" in `build/cws-text-1/`; the lead-in for us was the owner's request, for DeepCW my
     proposal, approved). A clip a decoder never locks on counts as every character missed (mine). Every decoder is
-    scored this way only (the owner, 2026-11-27).
+    scored this way only (the owner, 2026-11-27). nn-morse is dropped from D3 and from our reports (the owner,
+    2026-11-27): with the lead-in it read 23.4% against 14.5% on the clips alone, since it scales its whole input by
+    the loudest sample.
 - **Timebox.** If D is not met by 2026-12-15, the owner and I review it then.
 
 **Next, in order.**
