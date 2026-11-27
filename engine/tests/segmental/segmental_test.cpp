@@ -658,7 +658,7 @@ TEST(ModelTables, APreciseFistIsWeightZeroWithItsOwnSigmaForTheKeyerTimedLengths
     unstretched.fist_precise_stretched = false;
     EXPECT_EQ(ModelTables(unstretched).fists(), plain.fists() + plain.speeds());
     // What cannot be is refused.
-    for (const auto& [sigma, prior] : {std::pair{-0.1, 0.5}, std::pair{std::nan(""), 0.5}, std::pair{INFINITY, 0.5}, std::pair{0.1, 0.0},
+    for (const auto& [sigma, prior] : {std::pair{-0.1, 0.5}, std::pair{std::nan(""), 0.5}, std::pair{std::numeric_limits<double>::infinity(), 0.5}, std::pair{0.1, 0.0},
                                        std::pair{0.1, 1.0}, std::pair{0.1, -0.1}, std::pair{0.0, 1.0}}) {
         SegmentalConfig bad = config;
         bad.fist_precise_sigma = sigma;
