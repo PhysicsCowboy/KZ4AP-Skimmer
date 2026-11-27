@@ -114,7 +114,8 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 moved[kWordGap] -= w / g;
             }
             if (precise(static_cast<int>(fist_of.size()) / stretch_count))
-                for (const int kind : {kDot, kDash, kElementGap}) longer.fist_sigmas[static_cast<std::size_t>(kind)] = config.fist_precise_sigma;
+                for (const int kind : {kDot, kDash, kElementGap})
+                    if (kind == kElementGap || config.fist_precise_marks) longer.fist_sigmas[static_cast<std::size_t>(kind)] = config.fist_precise_sigma;
             shifts_of.push_back(longer.fist_shifts_dots);
             fist_sigmas_of.push_back(longer.fist_sigmas);
             medians_of.push_back(longer.fist_medians_dots);

@@ -597,6 +597,10 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         config.fist_weight_stretched = std::stod(text) != 0.0;
         return;
     }
+    if (name == "fist_precise_marks") {
+        config.fist_precise_marks = std::stod(text) != 0.0;
+        return;
+    }
     if (name == "fist_precise_stretched") {
         config.fist_precise_stretched = std::stod(text) != 0.0;
         return;

@@ -294,6 +294,8 @@ struct SegmentalConfig {
     double fist_precise_prior = 0.0;
     // on or off: a precise fist at every gap stretch, as weight 0 (a precise sender with Farnsworth spacing: W1AW); off, at g = 1 only.
     bool fist_precise_stretched = true;
+    // on or off: the precise sigma for dots and dashes too; off, for element gaps alone (marks at the model's sigma).
+    bool fist_precise_marks = true;
 
     // --- The front filter's widths (segmental_decoder.hpp) ---
 
