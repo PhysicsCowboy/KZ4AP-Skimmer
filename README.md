@@ -14,8 +14,7 @@ an I/Q recording or a live SDRplay radio (receive only).
 
 - **Skimmer mode:** a waterfall up to 768 kHz wide, every CW signal decoded at
   once, and a call list with each call's frequency and when it was last heard.
-  An optional list of known calls (MASTER.SCP format) can be loaded or
-  downloaded.
+  An optional list of known calls can be loaded or downloaded.
 - **Decoder-only mode:** the waterfall and the decoded text of the signal you
   click, with no call search.
 - I/Q recordings from this program, HDSDR, SpectraVue and CWSL_File.
