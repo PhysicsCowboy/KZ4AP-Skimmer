@@ -6274,7 +6274,8 @@ TE (`tiny_word`), nearest first p₁, p₂, p₃: (a) p₁ is CQ or TEST (CQCQ a
 K5NN`; (c) p₁ is DE, and p₂ is CQ or TEST, or p₂ is a word without a call's form (`parse_call`) and p₃ is CQ: `CQ CQ DE W1AW`,
 `CQ DX DE K8DX`, `CQ EU DE K1ABC`, but not `CQ W1AW DE K1ABC`, whose call after DE answers W1AW. For a piece of a glued or
 segmented word, the pieces or segments before it in its word (not copies of it, not tiny) come first, then the words before the
-word (`CQW1AW`, `CQDXCQDXDEK8DXK8DXK`); a joined reading takes the words before its first word, a stripped one those before its
+word (`CQW1AW`, `CQDXCQDXDEK8DXK8DXK`); a copy of the call is skipped anywhere among the word's earlier pieces, not only next to
+it, so `CQW1AWDEW1AW`'s second W1AW reads `DE` then `CQ` (rare, and it flags the same call); a joined reading takes the words before its first word, a stripped one those before its
 word. Not CQ: QRZ before the call (a running station's "who called?", but not among the RBN's keywords, CQ and TEST), the call before
 CQ (`K1ABC CQ`), CQ two or more words before DE, and, at the default, a garbled keyword. A heuristic: the frames of standard
 operating practice (CQ … DE call; TEST call in a contest; CQ with DX, POTA, SOTA or the event's name), narrower than the RBN's
