@@ -24,6 +24,7 @@
 #include <numbers>
 #include <random>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -183,12 +184,49 @@ SegmentalConfig small_config() {
     return config;
 }
 
-// The default configuration with no weights: the fists of speed and stretch alone.
+// The default configuration with no weights and no precise fist: the fists of speed and stretch alone.
 SegmentalConfig weightless() {
     SegmentalConfig config;
     config.fist_weights_dots = {0.0};
     config.fist_weight_prior = 0.0;
+    config.fist_precise_sigma = 0.0;
+    config.fist_precise_prior = 0.0;
     return config;
+}
+
+// The default configuration without the precise fist (weak-fist-1): main's fist before it.
+SegmentalConfig loose_only() {
+    SegmentalConfig config;
+    config.fist_precise_sigma = 0.0;
+    config.fist_precise_prior = 0.0;
+    return config;
+}
+
+// The key for a text: dots, dashes and element gaps of fixed lengths (samples), and each letter gap inside a word the next of
+// letter_gaps in turn; word gaps word_gap samples.
+Keyed keyed_gaps(const std::string& text, int dot, int dash, int element_gap, const std::vector<int>& letter_gaps, int word_gap,
+                 int lead, int tail) {
+    Keyed keyed;
+    keyed.add(0, lead);
+    bool first_letter = true;
+    std::size_t next = 0;
+    for (const char c : text) {
+        if (c == ' ') {
+            keyed.add(0, word_gap);
+            first_letter = true;
+            continue;
+        }
+        if (!first_letter) keyed.add(0, letter_gaps[next++ % letter_gaps.size()]);
+        first_letter = false;
+        bool first_mark = true;
+        for (const char mark : kz4ap::morse::encode(std::string(1, c))) {
+            if (!first_mark) keyed.add(0, element_gap);
+            first_mark = false;
+            keyed.add(1, mark == '-' ? dash : dot);
+        }
+    }
+    keyed.add(0, tail);
+    return keyed;
 }
 
 TEST(SegmentalSearch, ReadsMadeUpEvidenceAtAWeakAndAStrongLevel) {
@@ -545,6 +583,164 @@ TEST(SegmentalSearch, TheDefaultFistReadsEar11sWeightedHandWhereTheWeightlessOne
         EXPECT_NE(plain, letters(text)) << "gain " << gain;
         // Dits read as dashes: the weightless reading's M's and O's.
         EXPECT_GE(std::count(plain.begin(), plain.end(), 'M') + std::count(plain.begin(), plain.end(), 'O'), 10) << plain;
+    }
+}
+
+TEST(ModelTables, APreciseFistIsWeightZeroWithItsOwnSigmaForTheKeyerTimedLengths) {
+    // fist_precise_sigma 0.1: after each speed's weight-0 group, a precise group whose fist at every stretch reads the tables of a
+    // model with sigmas {0.1, 0.1, 0.1, 0.3, 0.3}: dots, dashes and element gaps its own, letter and word gaps weight 0's.
+    SegmentalConfig config = weightless();
+    config.fist_precise_sigma = 0.1;
+    config.fist_precise_prior = 0.5;
+    config.gap_stretch_change_prior = 0.0;  // the fists alone
+    SegmentalConfig plain_config = weightless();
+    plain_config.gap_stretch_change_prior = 0.0;
+    SegmentalConfig reference_config = plain_config;
+    reference_config.model.fist_sigmas = {{0.1, 0.1, 0.1, 0.3, 0.3}};
+    const ModelTables tables(config), plain(plain_config), reference(reference_config);
+    EXPECT_EQ(tables.fists(), 2 * plain.fists());
+    EXPECT_EQ(tables.groups(), 2 * plain.speeds());
+    for (int speed = 0; speed < plain.speeds(); ++speed) {
+        const int f = tables.first_fist(speed);
+        const int p = tables.first_of_group(tables.group_of(f) + 1);
+        const int g = plain.first_fist(speed);
+        const int stretches = plain.first_fist(speed + 1) - g;
+        ASSERT_EQ(p - f, stretches);
+        ASSERT_EQ(tables.first_fist(speed + 1) - p, stretches);  // the precise fist at every stretch
+        EXPECT_FALSE(tables.precise_of(f));
+        EXPECT_TRUE(tables.precise_of(p));
+        EXPECT_DOUBLE_EQ(tables.weight_of(p), 0.0);
+        for (int n = 0; n < stretches; ++n) {
+            EXPECT_DOUBLE_EQ(tables.stretch_of(p + n), plain.stretch_of(g + n));
+            for (int kind = 0; kind < 5; ++kind) {
+                for (const auto& [own, other, of] : {std::tuple{f + n, &plain, g + n}, std::tuple{p + n, &reference, g + n}}) {
+                    ASSERT_EQ(tables.range(kind, own).lo, other->range(kind, of).lo) << speed << " " << n << " " << kind;
+                    ASSERT_EQ(tables.range(kind, own).hi, other->range(kind, of).hi) << speed << " " << n << " " << kind;
+                    const int length = (other->range(kind, of).lo + other->range(kind, of).hi) / 2;
+                    EXPECT_DOUBLE_EQ(tables.log_end(kind, own, length), other->log_end(kind, of, length));
+                }
+            }
+            EXPECT_EQ(tables.gap_survival(p + n, 40), reference.gap_survival(g + n, 40));
+            EXPECT_EQ(tables.mark_survival(p + n, 40), reference.mark_survival(g + n, 40));
+            EXPECT_EQ(tables.gap_survival(f + n, 40), plain.gap_survival(g + n, 40));
+        }
+        // The keyer-timed lengths' ranges are narrower: e^(+-4 x 0.1) about the median against e^(+-4 x 0.3).
+        EXPECT_LE(tables.range(0, p).hi - tables.range(0, p).lo, tables.range(0, f).hi - tables.range(0, f).lo);
+        EXPECT_EQ(tables.range(3, p).lo, tables.range(3, f).lo);
+    }
+    // A birth's ends: the loose group's at ln(1 - pi_p) at once, the precise group's waiting, at ln pi_p (no weights: pi_w's terms 0).
+    const int length = tables.range(0, tables.first_fist(tables.speeds() / 2)).hi;
+    int precise_ends = 0;
+    for (const ModelTables::OpenEnd& end : tables.open_ends(length)) {
+        const bool precise = tables.precise_of(end.fist);
+        precise_ends += precise ? 1 : 0;
+        EXPECT_EQ(end.weighted, precise);
+        const int label = tables.child(0, 0) == end.child ? 0 : 1;
+        EXPECT_NEAR(end.log_end, tables.log_end(label, end.fist, length) + std::log(precise ? 0.5 : 0.5), 1e-12);
+    }
+    EXPECT_GT(precise_ends, 0);
+    // With weights: weight 0's 1 - pi_w splits between loose (1 - pi_p) and precise (pi_p); the weights keep pi_w / 2.
+    SegmentalConfig weighted = config;
+    weighted.fist_weights_dots = {0.0, 0.2, 0.4};
+    weighted.fist_weight_prior = 0.01;
+    weighted.fist_precise_prior = 0.2;
+    const ModelTables with(weighted);
+    EXPECT_EQ(with.fists(), 2 * plain.fists() + 2 * plain.speeds());
+    for (const ModelTables::OpenEnd& end : with.open_ends(length)) {
+        const int label = with.child(0, 0) == end.child ? 0 : 1;
+        const double prior = with.precise_of(end.fist) ? std::log(0.99 * 0.2)
+                             : with.weight_of(end.fist) != 0.0 ? std::log(0.01 / 2.0) - std::log1p(-weighted.gap_stretch_prior)
+                                                               : std::log(0.99 * 0.8);
+        EXPECT_NEAR(end.log_end, with.log_end(label, end.fist, length) + prior, 1e-12) << end.fist;
+    }
+    // At g = 1 only, as the weights.
+    SegmentalConfig unstretched = config;
+    unstretched.fist_precise_stretched = false;
+    EXPECT_EQ(ModelTables(unstretched).fists(), plain.fists() + plain.speeds());
+    // What cannot be is refused.
+    for (const auto& [sigma, prior] : {std::pair{-0.1, 0.5}, std::pair{std::nan(""), 0.5}, std::pair{INFINITY, 0.5}, std::pair{0.1, 0.0},
+                                       std::pair{0.1, 1.0}, std::pair{0.1, -0.1}, std::pair{0.0, 1.0}}) {
+        SegmentalConfig bad = config;
+        bad.fist_precise_sigma = sigma;
+        bad.fist_precise_prior = prior;
+        EXPECT_THROW(ModelTables{bad}, std::invalid_argument) << sigma << " " << prior;
+    }
+}
+
+TEST(SegmentalSearch, APreciseFistReadsEar06sShortLetterGapsWhereTheLooseOneMergesLetters) {
+    // The owner's clip ear06 (weak, a very poor fist and fading at once; measured on our decode's own edges): dots 48 ms, dashes
+    // 139 ms and element gaps 48 ms, each within about 0.1 in ln(length), but letter gaps from 1.4 to 4.7 dots, a median of 2.6
+    // (ln sd 0.21). At 2.667 ms a sample: 18, 52, 18 samples, letter gaps in turn as measured there (in dots 2.50 1.87 2.94 1.76
+    // 2.55 1.93 3.16 2.11 2.66 1.78 2.39 2.00), word gaps 105 (5.8 dots). The loose fist (sigma 0.3 for every kind) reads some of
+    // the short letter gaps as element gaps and merges letters (main read COMPLAINTS as COMPLLNB, NICE as BCE, APARTMENT as
+    // APARTGNT); the precise one reads every letter. Letters only, as the clip is scored.
+    const std::string text = "COMPLAINTS THE PLACE IS NICE THE APARTMENT HAS EVERY THING FULL KITCH";
+    const std::vector<int> letter_gaps = {45, 34, 53, 32, 46, 35, 57, 38, 48, 32, 43, 36};
+    const Keyed keyed = keyed_gaps(text, 18, 52, 18, letter_gaps, 105, 300, 600);
+    const auto letters = [](std::string t) {
+        t.erase(std::remove(t.begin(), t.end(), ' '), t.end());
+        return t;
+    };
+    SegmentalConfig config;
+    config.fist_precise_sigma = 0.1;
+    config.fist_precise_prior = 0.5;
+    const ModelTables tables(config);
+    const ModelTables loose_tables(loose_only());
+    for (const double gain : {4.0, 100.0}) {
+        RunningSums sums;
+        Search search(config, tables, sums);
+        feed(keyed, gain, sums, &search);
+        EXPECT_EQ(letters(text_of(search.best_text())), letters(text)) << "gain " << gain;
+        RunningSums loose_sums;
+        Search loose_search(loose_only(), loose_tables, loose_sums);
+        feed(keyed, gain, loose_sums, &loose_search);
+        const std::string loose = letters(text_of(loose_search.best_text()));
+        EXPECT_LT(loose.size(), letters(text).size()) << "gain " << gain << ": " << loose;  // letters merged
+        EXPECT_GT(search.best_score(), loose_search.best_score()) << "gain " << gain;
+    }
+}
+
+TEST(SegmentalSearch, AHandSendersOverStaysLoose) {
+    // VE3NEA's hand style at its medians and a spread: dashes 4.48 dots, element gaps 1 dot, but every other mark and element gap
+    // 30% off. The precise fist's story falls behind; the text is the loose fist's, and the scores differ by ln(1 - pi_p) at most a
+    // few tenths of a nat beyond.
+    const std::string text = "CQ DE W1AW PSE K TEST";
+    Keyed keyed;
+    keyed.add(0, 300);
+    {
+        bool first_letter = true;
+        int k = 0;
+        for (const char c : text) {
+            if (c == ' ') {
+                keyed.add(0, 7 * 18);
+                first_letter = true;
+                continue;
+            }
+            if (!first_letter) keyed.add(0, 3 * 18);
+            first_letter = false;
+            bool first_mark = true;
+            for (const char mark : kz4ap::morse::encode(std::string(1, c))) {
+                const double off = (k++ % 2 == 0) ? 1.3 : 1.0 / 1.3;
+                if (!first_mark) keyed.add(0, static_cast<int>(std::lround(18 * off)));
+                first_mark = false;
+                keyed.add(1, static_cast<int>(std::lround((mark == '-' ? 3.0 : 1.0) * 18 * off)));
+            }
+        }
+        keyed.add(0, 400);
+    }
+    SegmentalConfig config;
+    config.fist_precise_sigma = 0.1;
+    config.fist_precise_prior = 0.5;
+    const ModelTables tables(config);
+    const ModelTables loose_tables(loose_only());
+    for (const double gain : {4.0, 100.0}) {
+        RunningSums a, b;
+        Search with(config, tables, a), without(loose_only(), loose_tables, b);
+        feed(keyed, gain, a, &with);
+        feed(keyed, gain, b, &without);
+        EXPECT_EQ(text_of(with.best_text()), text_of(without.best_text())) << "gain " << gain;
+        EXPECT_EQ(text_of(with.best_text()), text) << "gain " << gain;
+        EXPECT_NEAR(with.best_score() - without.best_score(), std::log(1.0 - config.fist_precise_prior), 1e-6) << "gain " << gain;
     }
 }
 
