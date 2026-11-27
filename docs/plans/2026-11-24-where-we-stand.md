@@ -45,7 +45,7 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 - **CPU is parked at the goal.** The backlog lists masking the FT8 frequencies, untried. It would hide any CW sent there,
   so it would be an option for the owner.
 
-**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24, and D2's bar on 2026-11-27). It
+**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24, and D2's bar and D1a's false-call test on 2026-11-27). It
 supplements the design's order of work, which stands: D is the end point that milestone's first step, decoder robustness,
 lacked. When D is met, decoder work goes
 on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
@@ -56,8 +56,21 @@ measured anything. Any that prove trivially met or out of reach go back to the o
   - A floor only. RBN spots come from CW Skimmers, and only from stations calling CQ, so a confirmed call can show that
     we read what CW Skimmer reads, never more (owner, 2026-11-24).
   - In total, confirmed calls at least CW Skimmer's. On each recording, at least 90% of its count.
-  - In total, likely-false calls at most CW Skimmer's count. Likely false means a US-form call the FCC database says was
-    never issued, or a call one edit from a call the RBN spotted that day, as `rbn_judge.py` defines its misreadings.
+  - **False calls (the owner, 2026-11-27, replacing a count of likely-false calls).** The first test counted
+    likely-false calls: unconfirmed, and either a US-form call the FCC database says was never issued or one edit from
+    a call the RBN spotted that day. It failed (ours 518, CW Skimmer's 217), but most such calls belong to stations the
+    RBN never spots because they do not call CQ. The test now has two parts.
+    - **Calls heard calling CQ: the RBN judges.** Among the calls each program heard calling CQ (CW Skimmer: any spot
+      tagged CQ; ours: a CQ flag being added to the call list, branch `cq-flag-1`, reported with its definition and
+      each program's count of confirmed CQ calls), our RBN-unconfirmed calls are at most CW Skimmer's. The RBN is built
+      from CW Skimmers' CQ spots, so it is close to complete here: of CW Skimmer's 688 CQ-tagged no-list calls on these
+      recordings, 683 are confirmed (scratch count, 2026-11-27).
+    - **The rest: the owner's ear.** For the calls not heard calling CQ, a random sample of 50 unconfirmed calls from
+      each program, stratified in proportion to its DE-tagged and untagged calls (CW Skimmer: its spot tag DE; ours: a
+      DE flag beside the CQ flag, the call read as the sender after DE). The clips (about 8 s each at the time and
+      frequency of the call's first report) are mixed so he does not know which program reported which. He writes the
+      call he hears, or none; a call is false when he writes none or a different call. Each program's false calls are estimated as its share found false times its count of unconfirmed
+      calls in each stratum. Ours must be at most CW Skimmer's. More clips only if the result is close.
 - **D1b, skimmer: truth not from CW Skimmer.** The generated call sets, with known truth, replayed by both programs, if CW
   Skimmer accepts the files. If it does not, D1 rests on D1a alone, and that goes to the owner.
   - True calls at least CW Skimmer's.
