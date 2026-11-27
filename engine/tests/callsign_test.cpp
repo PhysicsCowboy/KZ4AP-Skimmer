@@ -3631,3 +3631,155 @@ TEST(ShortBusts2, ACheapCallIsOneStrictlyBelowTheThreshold) {
     s.search.advance(70.0);
     EXPECT_NE(s.row("K5IU"), nullptr);
 }
+
+// ---- Frames tolerant of one garbled word (frames-1)
+
+namespace {
+
+// The loose frame's bits of the first reading of `base` in `text`, with each kind's option as given (frame_pair: its level); -1
+// when there is no reading of it.
+int loose_bits(const std::string& text, const std::string& base, int keyword, int gap, int fragment, int pair, int exchange, int sign_off) {
+    const std::vector<DecodedSymbol> s = symbols(text);
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.frame_near_keyword = keyword;
+    options.frame_gap = gap;
+    options.frame_fragment = fragment;
+    options.frame_pair = pair;
+    options.frame_exchange = exchange;
+    options.frame_sign_off = sign_off;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == base) return r.loose_frame;
+    return -1;
+}
+int all_loose(const std::string& text, const std::string& base) { return loose_bits(text, base, 1, 1, 1, 1, 1, 1); }
+
+}  // namespace
+
+TEST(Frames1, WordsOneEditFromAKeyword) {
+    // CQ one edit off with a Q in it, or Morse-near (C -.-. read K -.-, or the C lost); DE Morse-near or run together (B -...);
+    // TEST one edit off. The keywords themselves, other keywords, tiny words and common words a letter away (CW, CU, OK) are none.
+    for (const char* w : {"NQ", "Q", "CQQ", "ECQ", "KQ", "CK"}) EXPECT_TRUE(near_cq(w)) << w;
+    for (const char* w : {"CQ", "CW", "CU", "C", "QRZ", "TEST", "E"}) EXPECT_FALSE(near_cq(w)) << w;
+    for (const char* w : {"B", "D", "NE", "SE", "DI", "DEK", "IDE"}) EXPECT_TRUE(near_de(w)) << w;
+    for (const char* w : {"DE", "GE", "E", "OK", "ME", "TU", "DX"}) EXPECT_FALSE(near_de(w)) << w;
+    for (const char* w : {"TES", "EST", "TETT", "TESTT"}) EXPECT_TRUE(near_test(w)) << w;
+    for (const char* w : {"TEST", "TE", "BEST5", "QRZ"}) EXPECT_FALSE(near_test(w)) << w;
+}
+
+TEST(Frames1, AGarbledKeywordBeforeTheCall) {
+    EXPECT_EQ(loose_bits("NQ NQ W1AW OK ", "W1AW", 1, 0, 0, 0, 0, 0), kLooseKeyword);
+    EXPECT_EQ(loose_bits("B W1AW OK ", "W1AW", 1, 0, 0, 0, 0, 0), kLooseKeyword);
+    EXPECT_EQ(loose_bits("TES W1AW OK ", "W1AW", 1, 0, 0, 0, 0, 0), kLooseKeyword);
+    EXPECT_EQ(loose_bits("NQ NQ W1AW OK ", "W1AW", 0, 1, 1, 1, 1, 1), 0);  // its option off
+    // CQ garbled before an event word (K0EJ on the 2026-11-18 CWT: E Q CWT K0EJ), past the stray E.
+    EXPECT_EQ(loose_bits("E Q CWT K0EJ NU1D ", "K0EJ", 1, 0, 0, 0, 0, 0), kLooseKeyword);
+    EXPECT_EQ(loose_bits("OK CWT K0EJ NU1D ", "K0EJ", 1, 0, 0, 0, 0, 0), 0);
+    EXPECT_EQ(all_loose("OK W1AW OK ", "W1AW"), 0);
+}
+
+TEST(Frames1, AKeywordOneWordBeforeTheCall) {
+    EXPECT_EQ(loose_bits("CQ OK W1AW TU ", "W1AW", 0, 1, 0, 0, 0, 0), kLooseGap);
+    EXPECT_EQ(loose_bits("DE N1A N1AO T N TEST ", "N1AO", 0, 1, 0, 0, 0, 0), kLooseGap);
+    EXPECT_EQ(loose_bits("TU OK W1AW TU ", "W1AW", 0, 1, 0, 0, 0, 0), 0);
+    EXPECT_EQ(loose_bits("CQ TU W1AW TU ", "W1AW", 0, 1, 0, 0, 0, 0), 0);  // a keyword between: its own frame or none
+}
+
+TEST(Frames1, AFragmentOfTheCallBesideIt) {
+    // N1AO on 20 m 2026-11-24: NQ NQ DE N1A N1AO T N TEST, and Q T N1AO N1A M TEST. The fragment is not framed by the call.
+    EXPECT_EQ(loose_bits("NQ NQ DE N1A N1AO T N TEST ", "N1AO", 0, 0, 1, 0, 0, 0), kLooseFragment);
+    EXPECT_EQ(loose_bits("Q T N1AO N1A M TEST ", "N1AO", 0, 0, 1, 0, 0, 0), kLooseFragment);
+    EXPECT_EQ(loose_bits("Q T N1AO N1A M TEST ", "N1A", 0, 0, 1, 0, 0, 0), 0);
+    EXPECT_EQ(loose_bits("OK 1AO N1AO OK ", "N1AO", 0, 0, 1, 0, 0, 0), kLooseFragment);  // its end
+    EXPECT_EQ(loose_bits("OK N1 N1AO OK ", "N1AO", 0, 0, 1, 0, 0, 0), 0);                // two characters are no fragment
+}
+
+TEST(Frames1, TheCallAndAnotherWordSentAgain) {
+    // K3WW on KC2LRC 2017-08-21: K3WW EN34NW K3WW EN34NW (a call and its grid square), each copy.
+    const std::string text = "K3WW EN34NW K3WW EN34NW ";
+    const std::vector<DecodedSymbol> s = symbols(text);
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.frame_pair = 1;
+    int copies = 0;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options)) {
+        EXPECT_EQ(r.base, "K3WW");
+        EXPECT_EQ(r.loose_frame, kLoosePair);
+        ++copies;
+    }
+    EXPECT_EQ(copies, 2);
+    EXPECT_EQ(loose_bits("K3WW EN34NW K3WW OK ", "K3WW", 0, 0, 0, 1, 0, 0), 0);           // the other word not sent again
+    EXPECT_EQ(loose_bits("K3WW EN34NW K3WW OK ", "K3WW", 0, 0, 0, 2, 0, 0), kLoosePair);  // at 2 the call again is enough
+    EXPECT_EQ(loose_bits("K3WW OK W1AW OK ", "K3WW", 0, 0, 0, 2, 0, 0), 0);
+}
+
+TEST(Frames1, TheCwtExchangeAfterTheCall) {
+    // A runner's reply to K0EJ in the CWT, a name and a number: K0EJ JIM 1.
+    EXPECT_EQ(loose_bits("K0EJ JIM 1 TU ", "K0EJ", 0, 0, 0, 0, 1, 0), kLooseExchange);
+    EXPECT_EQ(loose_bits("K0EJ JIM 2345 ", "K0EJ", 0, 0, 0, 0, 1, 0), kLooseExchange);
+    EXPECT_EQ(loose_bits("K0EJ JIM OK ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);      // no number
+    EXPECT_EQ(loose_bits("K0EJ UR 599 ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);      // a keyword is no name (UR names it already)
+    EXPECT_EQ(loose_bits("K0EJ JIM 3DA0RU ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);  // a call is no number
+}
+
+TEST(Frames1, SignOffsRunTogetherAfterTheCall) {
+    // EA7TG on 40 m 2026-11-23: G EA7TG ARK.
+    EXPECT_EQ(loose_bits("G EA7TG ARK ", "EA7TG", 0, 0, 0, 0, 0, 1), kLooseSignOff);
+    EXPECT_EQ(loose_bits("G EA7TG KK ", "EA7TG", 0, 0, 0, 0, 0, 1), kLooseSignOff);
+    EXPECT_EQ(loose_bits("G EA7TG AR ", "EA7TG", 0, 0, 0, 0, 0, 1), 0);  // one sign-off: an exact frame, not a loose one
+    EXPECT_EQ(loose_bits("G EA7TG ARX ", "EA7TG", 0, 0, 0, 0, 0, 1), 0);
+}
+
+TEST(Frames1, ALooseFrameMeetsTheCheapBarAsAFrame) {
+    // K5IU (14.65 nats) read twice with a garbled CQ before it: with cheap_bare_nats 16 it needs 3 points bare, 2 framed. A loose
+    // frame counts as framed (loose_frames 1), not with loose_frames 0 or with the kind's option off.
+    const auto run = [](double keyword, double loose) {
+        CallSearchConfig config;
+        config.cheap_bare_nats = 16.0;
+        config.frame_near_keyword = keyword;
+        config.loose_frames = loose;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "NQ K5IU OK ", 0.0);
+        s.text(1, 1000.0, "NQ K5IU OK ", 20.0);
+        s.search.advance(70.0);
+        return s.row("K5IU") != nullptr;
+    };
+    EXPECT_TRUE(run(1.0, 1.0));
+    EXPECT_FALSE(run(0.0, 1.0));
+    EXPECT_FALSE(run(1.0, 0.0));
+}
+
+TEST(Frames1, ALooseFrameSignsNothing) {
+    // A 1x1 needs 3 points bare, 2 signed: a garbled CQ before W6S twice leaves it at the bare bar, and the List's Signed unset.
+    const auto run = [](const std::string& lead, int times) {
+        CallSearchConfig config;
+        config.frame_near_keyword = 1.0;
+        Stage s(config);
+        s.born(1, 1000.0);
+        for (int k = 0; k < times; ++k) s.text(1, 1000.0, lead + " W6S TU ", 20.0 * k);  // TU: no joined W6SOK
+        s.search.advance(20.0 * times + 50.0);
+        const CallRow* row = s.row("W6S");
+        return row == nullptr ? -1 : (row->framed ? 1 : 0);
+    };
+    EXPECT_EQ(run("NQ", 2), -1);
+    EXPECT_EQ(run("NQ", 3), 0);
+    EXPECT_EQ(run("CQ", 2), 1);
+}
+
+TEST(Frames1, ALooseFrameDoesNotLowerAListedCallsBar) {
+    // A listed call framed needs 1 point (points_known), bare 2 (points_known_bare): a loose frame leaves it at 2.
+    const auto run = [](const std::string& lead) {
+        CallSearchConfig config;
+        config.frame_near_keyword = 1.0;
+        auto known = std::make_shared<KnownCalls>();
+        known->add("K5IU");
+        Stage s(config, known);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, lead + " K5IU OK ", 0.0);
+        s.search.advance(50.0);
+        return s.row("K5IU") != nullptr;
+    };
+    EXPECT_FALSE(run("NQ"));
+    EXPECT_TRUE(run("CQ"));
+}
