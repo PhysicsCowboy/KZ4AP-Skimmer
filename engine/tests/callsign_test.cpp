@@ -3549,7 +3549,7 @@ TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
 TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
     // The arbitration's rivals come from an index, not a scan. K5N beside K5NXY is two deletions from it, so the deletion keys find
     // it, and it holds as a prefix (prefix_held) or as a short pair (short_variant_ratio); a call two edits away (DL1AXY beside
-    // DL1ABC, far_variant_ratio) is found the same way. A prefix three characters shorter (K5N in K5NXYZ, below) is beyond the keys:
+    // DL1ABC, far_variant_ratio) is found the same way. A prefix three characters shorter (DL1A in DL1AXYZ, below) is beyond the keys:
     // only the scan of the ordered bases finds it, each way round.
     const auto prefix = [](double held, double short_ratio) {
         CallSearchConfig config;
@@ -3580,16 +3580,17 @@ TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
 }
 
 TEST(ShortBusts2, TheOrderedBasesFindAPrefixThreeCharactersShorter) {
-    // K5N and K5NXYZ (a four-letter suffix, the unusual form) are three edits apart, past the deletion keys' depth of two, so only
-    // the scans of the ordered bases find the pair. Weaker K5N beside a reported K5NXYZ: held as its prefix (the scan for calls
-    // starting with K5N); weaker K5NXYZ beside a reported K5N: held likewise (the scan of K5NXYZ's prefixes). prefix_held 0: neither.
+    // DL1A and DL1AXYZ (a four-letter suffix, the unusual form; a US call cannot have one) are three edits apart, past the deletion
+    // keys' depth of two, so only the scans of the ordered bases find the pair. Weaker DL1A beside a reported DL1AXYZ: held as its
+    // prefix (the scan for calls starting with DL1A); weaker DL1AXYZ beside a reported DL1A: held likewise (the scan of DL1AXYZ's
+    // prefixes). prefix_held 0: neither.
     const auto run = [](double held, bool short_weaker) {
         CallSearchConfig config;
         config.prefix_held = held;
-        config.truncation_evidence = 0.0;  // else the reported longer call weighs K5N down by containment, whatever the rivals
+        config.truncation_evidence = 0.0;  // else the reported longer call weighs DL1A down by containment, whatever the rivals
         Stage s(config);
         s.born(1, 1000.0);
-        const std::string strong = short_weaker ? "K5NXYZ" : "K5N", weak = short_weaker ? "K5N" : "K5NXYZ";
+        const std::string strong = short_weaker ? "DL1AXYZ" : "DL1A", weak = short_weaker ? "DL1A" : "DL1AXYZ";
         std::string text;
         for (int k = 0; k < 7; ++k) text += "DE " + strong + " ";
         s.text(1, 1000.0, text, 0.0);
