@@ -118,7 +118,7 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     scored ("way B" in `build/cws-text-1/`; the lead-in for us was the owner's request, for DeepCW my
     proposal, approved). A clip a decoder never locks on counts as every character missed (mine). Every decoder is
     scored this way only (the owner, 2026-11-27). nn-morse is dropped from D3 and from our reports (the owner,
-    2026-11-27): with the lead-in it read 23.4% against 14.5% on the clips alone, since it scales its whole input by
+    2026-11-27): with the lead-in it read 23.4% against 14.5% on the clips alone, probably because it scales its whole input by
     the loudest sample.
 - **Timebox.** If D is not met by 2026-12-15, the owner and I review it then.
 
