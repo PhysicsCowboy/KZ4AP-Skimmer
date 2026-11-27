@@ -723,10 +723,9 @@ TEST(CallSearch, TwoNearCallsFarApartAreTwoStations) {
 }
 
 // Words with a call's form in conversation (G5RV, K3S, N1MM) are calls of their own shapes since the owner's ruling (2026-11-22:
-// "No on keeping the list of calls for now"): read twice, G5RV (a 1x2 call's shape, 16.04 nats as noise text) is reported at the
-// bar of any call, N1MM (13.26 nats, cheap: cheap_bare_nats) and K3S (a 1x1) at three readings: the ruling's cost, with the
-// setting of the 5NN words (cw_word_form) whatever it is. The report glued to a keyword (TU5NN) is never reported without a
-// signed reading, and from a list only (1) never.
+// "No on keeping the list of calls for now"): read twice, G5RV and N1MM (1x2 calls' shapes) are reported at the bar of any
+// call, K3S (a 1x1) at three readings: the ruling's cost, with the setting of the 5NN words (cw_word_form) whatever it is. The
+// report glued to a keyword (TU5NN) is never reported without a signed reading, and from a list only (1) never.
 TEST(CallSearch, CommonWordsAreNoCalls) {
     const auto rows = [](double form, int times, double evidence = 1.0) {
         CallSearchConfig config;
@@ -744,7 +743,7 @@ TEST(CallSearch, CommonWordsAreNoCalls) {
     for (const double form : {1.0, 2.0}) {
         for (const double evidence : {1.0, 0.0}) {
             EXPECT_TRUE(rows(form, 1, evidence).empty()) << form << evidence;
-            EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV"})) << form << evidence;
+            EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV", "N1MM"})) << form << evidence;
             EXPECT_EQ(rows(form, 3, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
             EXPECT_EQ(rows(form, 8, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
         }
@@ -2131,7 +2130,6 @@ TEST(CallSearch, ACutNumbersShapeNeedsItsBar) {
     const auto run = [](double form, int times) {
         CallSearchConfig config;
         config.cut_number_form = form;
-        config.cheap_bare_nats = 0.0;  // 2T7A and 4T4T (14.65, 13.96 nats) are cheap: the plain bar of 2 is the one compared here
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->born(2, 3000.0);
@@ -2831,9 +2829,8 @@ TEST(FormEvidence, ACallEndingInKWithALongGapNeedsOnlyItsBar) {
 }
 
 // Running text that names a logger and an antenna with a call's form: since the owner's ruling (2026-11-22, "No on keeping the list
-// of calls for now") they are calls of their own shapes, so read three times they are reported (K9AY 15.34 and N1MM 13.26 nats as
-// noise text, cheap, read bare: cheap_bare_nats), twice not, with the frame rule or without: the ruling's cost, which the
-// false-call checks on casual-QSO recordings measure.
+// of calls for now") they are calls of their own shapes, so read twice (any call's bar) they are reported, once not, with the frame
+// rule or without: the ruling's cost, which the false-call checks on casual-QSO recordings measure.
 TEST(FormEvidence, RunningTextCountsAsBefore) {
     const auto run = [](double evidence, int times) {
         CallSearchConfig config;
@@ -2849,8 +2846,7 @@ TEST(FormEvidence, RunningTextCountsAsBefore) {
     };
     for (const double evidence : {1.0, 0.0}) {
         EXPECT_TRUE(run(evidence, 1).empty()) << evidence;
-        EXPECT_TRUE(run(evidence, 2).empty()) << evidence;
-        EXPECT_EQ(run(evidence, 3), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
+        EXPECT_EQ(run(evidence, 2), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
     }
 }
 
@@ -3336,7 +3332,6 @@ TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
     const auto run = [](double min_nats) {
         CallSearchConfig config;
         config.pool_min_nats = min_nats;
-        config.cheap_bare_nats = 0.0;  // N4EE is cheap too: the bar of 2 is the one this tests
         Stage s(config);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "N4EE ", 0.0);
@@ -3552,9 +3547,10 @@ TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
 }
 
 TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
-    // The arbitration's rivals come from an index, not a scan: K5N beside K5NXY is found as its prefix (prefix_held, through the
-    // ordered bases) and as a short pair two edits away (short_variant_ratio, through the deletion keys); a call two edits away
-    // (DL1AXY beside DL1ABC, far_variant_ratio) is found too.
+    // The arbitration's rivals come from an index, not a scan. K5N beside K5NXY is two deletions from it, so the deletion keys find
+    // it, and it holds as a prefix (prefix_held) or as a short pair (short_variant_ratio); a call two edits away (DL1AXY beside
+    // DL1ABC, far_variant_ratio) is found the same way. A prefix three characters shorter (K5N in K5NXYZ, below) is beyond the keys:
+    // only the scan of the ordered bases finds it, each way round.
     const auto prefix = [](double held, double short_ratio) {
         CallSearchConfig config;
         config.prefix_held = held;
@@ -3581,4 +3577,56 @@ TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
     };
     EXPECT_TRUE(far(4));    // 4 against 2: not more than twice
     EXPECT_FALSE(far(5));   // 5 against 2
+}
+
+TEST(ShortBusts2, TheOrderedBasesFindAPrefixThreeCharactersShorter) {
+    // K5N and K5NXYZ (a four-letter suffix, the unusual form) are three edits apart, past the deletion keys' depth of two, so only
+    // the scans of the ordered bases find the pair. Weaker K5N beside a reported K5NXYZ: held as its prefix (the scan for calls
+    // starting with K5N); weaker K5NXYZ beside a reported K5N: held likewise (the scan of K5NXYZ's prefixes). prefix_held 0: neither.
+    const auto run = [](double held, bool short_weaker) {
+        CallSearchConfig config;
+        config.prefix_held = held;
+        config.truncation_evidence = 0.0;  // else the reported longer call weighs K5N down by containment, whatever the rivals
+        Stage s(config);
+        s.born(1, 1000.0);
+        const std::string strong = short_weaker ? "K5NXYZ" : "K5N", weak = short_weaker ? "K5N" : "K5NXYZ";
+        std::string text;
+        for (int k = 0; k < 7; ++k) text += "DE " + strong + " ";
+        s.text(1, 1000.0, text, 0.0);
+        s.search.advance(80.0);
+        EXPECT_NE(s.row(strong), nullptr);
+        s.text(1, 1000.0, "DE " + weak + " OK DE " + weak + " OK DE " + weak + " OK ", 90.0);
+        s.search.advance(160.0);
+        return s.row(weak) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, true));
+    EXPECT_FALSE(run(1.0, true));
+    EXPECT_TRUE(run(0.0, false));
+    EXPECT_FALSE(run(1.0, false));
+}
+
+TEST(ShortBusts2, PruningEmptiesTheIndex) {
+    // Candidates never reported are pruned window_s + variant_s (3 600 s) after their last reading, and leave the index with them,
+    // so that a long live run's index does not grow without bound.
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K1ABC OK W2XYZ OK ", 0.0);
+    s.search.advance(30.0);
+    EXPECT_GT(s.search.index_entries(), 0u);
+    EXPECT_EQ(s.search.calls().size(), 0u);
+    s.search.advance(3700.0);
+    EXPECT_EQ(s.search.candidates().size(), 0u);
+    EXPECT_EQ(s.search.index_entries(), 0u);
+}
+
+TEST(ShortBusts2, ACheapCallIsOneStrictlyBelowTheThreshold) {
+    // A call whose cost equals cheap_bare_nats is not cheap: K5IU read bare twice with the threshold at K5IU's own cost is reported.
+    CallSearchConfig config;
+    config.cheap_bare_nats = noise_text_nats("K5IU");
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K5IU OK ", 0.0);
+    s.text(1, 1000.0, "K5IU OK ", 20.0);
+    s.search.advance(70.0);
+    EXPECT_NE(s.row("K5IU"), nullptr);
 }

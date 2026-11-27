@@ -551,14 +551,13 @@ struct CallSearchConfig {
     // 1.3 s that died quiet and unproven: a caller's single over is such a track, and the RBN spots no caller.
     double unproven_takes_back = 0.0;
     // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
-    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0; 0, the rule before. 16 nats takes
-    // four characters of at most 14 dots and dashes (K5IU 14.65 nats; KR8L, 15 elements, 16.04, is not cheap) and five of at most
-    // 12. CW Skimmer's practice in kind, more repeats for a less plausible call (RBN 2021), plausibility here being the noise
-    // text's, the measure short-busts-1's pooling rule reads. Heuristic, chosen on the tuning half of the 23 real recordings (the
-    // 1st, 3rd, ... by start time) and reported on the other (A.12): at 15, 16 and 17 nats the tuning half lost 2, 4 and 11
-    // confirmed calls for 24, 32 and 51 likely-false calls fewer; 16, the last step to remove 4 likely-false calls a confirmed
-    // call lost; the held-out half at 16, no confirmed call lost, 30 likely-false calls fewer.
-    double cheap_bare_nats = 16.0;
+    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0. 0, the rule before, and the
+    // default: a variant (the coordinator's ruling on short-busts-2's review). At 16 nats (four characters of at most 14 dots and
+    // dashes, K5IU 14.65 nats; five of at most 12) it removed 62 likely-false calls net on the 23 real recordings for 4 confirmed
+    // calls lost, but those four were sending a frame the decoder garbled (NQ NQ DE N1A N1AO; D ETZ G EA7TG; E Q CWT K0EJ; K3WW
+    // EN34NW K3WW EN34NW), about 54 of the 95 calls it removed show evidence of being real against about 45 busts, and it raises
+    // the bar on 489 of the 1 435 confirmed calls. To be measured again on top of a frame rule tolerant of a garbled word (A.12).
+    double cheap_bare_nats = 0.0;
     double cheap_bare_points = 3.0;
 };
 
@@ -625,6 +624,8 @@ public:
     void set_reading_log(std::function<void(const CallReading&, double)> log) { reading_log_ = std::move(log); }
     // Every candidate still held, reported or not, as rows (for looking into a run: kz4ap-calls --candidates).
     std::vector<CallRow> candidates() const;
+    // The near-variant index's entries, its deletion keys and its ordered bases (for tests: they leave with pruned candidates).
+    std::size_t index_entries() const { return near_index_.size() + bases_.size(); }
 
 private:
     struct Occurrence {
