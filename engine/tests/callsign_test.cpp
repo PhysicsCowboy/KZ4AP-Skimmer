@@ -3446,3 +3446,188 @@ TEST(ShortBusts, ADitRunAtOneIsFromAListOnly) {
     EXPECT_FALSE(run(false));
     EXPECT_TRUE(run(true));
 }
+
+// ---- short-busts-2
+
+TEST(ShortBusts2, RepeatsMustComeWithinTheSpan) {
+    // K1ABC (pooled) and W8T (at one place) read bare, the second reading gap_s after the first. Without a span, 2 points anywhere
+    // in the window pass K1ABC; with repeat_span_s 120 its two readings must start within 120 s. W8T needs its three there likewise.
+    const auto run = [](double span_s, const std::string& call, int readings, double gap_s, bool far) {
+        CallSearchConfig config;
+        config.repeat_span_s = span_s;
+        Stage s(config);
+        for (int k = 0; k < readings; ++k) {
+            const double f = far ? 1000.0 + 5000.0 * k : 1000.0;
+            s.born(static_cast<std::uint32_t>(k + 1), f);
+            s.text(static_cast<std::uint32_t>(k + 1), f, call + " ", gap_s * k);
+        }
+        s.search.advance(gap_s * readings + 30.0);
+        return s.row(call) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, "K1ABC", 2, 600.0, false));
+    EXPECT_FALSE(run(120.0, "K1ABC", 2, 600.0, false));
+    EXPECT_TRUE(run(120.0, "K1ABC", 2, 60.0, false));
+    EXPECT_TRUE(run(120.0, "K1ABC", 2, 60.0, true));    // pooled: two places, within the span
+    EXPECT_FALSE(run(120.0, "K1ABC", 2, 130.0, true));
+    EXPECT_TRUE(run(0.0, "W8T", 3, 200.0, false));
+    EXPECT_FALSE(run(120.0, "W8T", 3, 200.0, false));
+    EXPECT_TRUE(run(120.0, "W8T", 3, 50.0, false));
+}
+
+TEST(ShortBusts2, ASpannedCallIsNotWithdrawnByItsOwnAge) {
+    // Reported on two readings 60 s apart; read once more 900 s later. With repeat_span_s 120 the early pair still passes within the
+    // window, so the row stays.
+    CallSearchConfig config;
+    config.repeat_span_s = 120.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K1ABC ", 0.0);
+    s.text(1, 1000.0, "K1ABC ", 60.0);
+    s.search.advance(100.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    s.text(1, 1000.0, "K1ABC ", 960.0);
+    s.search.advance(1000.0);
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+}
+
+TEST(ShortBusts2, AnUnprovenTrackTakesBackItsReadings) {
+    // K1ABC read twice on track 1, which then dies: proven, the row stays; unproven, with unproven_takes_back, it leaves, unless
+    // another track read the same transmission (track 2 at 1 010 Hz, the second reading), when that occurrence stays and one
+    // reading elsewhere (track 3) brings it back to its two points.
+    const auto run = [](double take_back, bool proven, bool shared) {
+        CallSearchConfig config;
+        config.unproven_takes_back = take_back;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "K1ABC ", 0.0);
+        s.text(1, 1000.0, "K1ABC ", 20.0);
+        if (shared) {
+            s.born(2, 1010.0);
+            s.text(2, 1010.0, "K1ABC ", 20.0);
+        }
+        s.search.advance(45.0);
+        EXPECT_NE(s.row("K1ABC"), nullptr);
+        TrackEvent e{};
+        e.kind = TrackEvent::Kind::Died;
+        e.track.id = 1;
+        e.proven = proven;
+        s.search.apply(e);
+        s.search.advance(46.0);
+        if (shared) {
+            s.born(3, 1000.0);
+            s.text(3, 1000.0, "K1ABC ", 60.0);
+            s.search.advance(90.0);
+        }
+        return s.row("K1ABC") != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, false, false));
+    EXPECT_TRUE(run(1.0, true, false));
+    EXPECT_FALSE(run(1.0, false, false));
+    EXPECT_TRUE(run(1.0, false, true));
+}
+
+TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
+    // K5IU costs 14.65 nats as noise text, K1ABC 19.52. With cheap_bare_nats 16 K5IU read bare twice (an unrelated word after it,
+    // so not sent twice) is not reported, three times it is, and signed twice it is (the framed bar); K1ABC read bare twice still is.
+    EXPECT_NEAR(noise_text_nats("K5IU"), 14.65, 0.01);
+    const auto run = [](double nats, const std::string& text, const std::string& call, int times) {
+        CallSearchConfig config;
+        config.cheap_bare_nats = nats;
+        Stage s(config);
+        s.born(1, 1000.0);
+        for (int k = 0; k < times; ++k) s.text(1, 1000.0, text, 20.0 * k);
+        s.search.advance(20.0 * times + 30.0);
+        return s.row(call) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, "K5IU OK ", "K5IU", 2));
+    EXPECT_FALSE(run(16.0, "K5IU OK ", "K5IU", 2));
+    EXPECT_TRUE(run(16.0, "K5IU OK ", "K5IU", 3));
+    EXPECT_TRUE(run(16.0, "DE K5IU ", "K5IU", 2));
+    EXPECT_TRUE(run(16.0, "K1ABC OK ", "K1ABC", 2));
+}
+
+TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
+    // The arbitration's rivals come from an index, not a scan. K5N beside K5NXY is two deletions from it, so the deletion keys find
+    // it, and it holds as a prefix (prefix_held) or as a short pair (short_variant_ratio); a call two edits away (DL1AXY beside
+    // DL1ABC, far_variant_ratio) is found the same way. A prefix three characters shorter (DL1A in DL1AXYZ, below) is beyond the keys:
+    // only the scan of the ordered bases finds it, each way round.
+    const auto prefix = [](double held, double short_ratio) {
+        CallSearchConfig config;
+        config.prefix_held = held;
+        config.short_variant_ratio = short_ratio;
+        config.truncation_evidence = 0.0;  // else K5NXY weighs K5N down by containment, whatever the rivals
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE K5NXY DE K5NXY DE K5NXY DE K5NXY DE K5NXY DE K5NXY DE K5NXY ", 0.0);  // 7 > 2 x 3
+        s.text(1, 1000.0, "K5N OK K5N OK K5N OK ", 70.0);
+        s.search.advance(120.0);
+        EXPECT_NE(s.row("K5NXY"), nullptr);
+        return s.row("K5N") != nullptr;
+    };
+    EXPECT_TRUE(prefix(0.0, 0.0));
+    EXPECT_FALSE(prefix(1.0, 0.0));
+    EXPECT_FALSE(prefix(0.0, 2.0));
+    const auto far = [](int strong) {
+        Stage s;
+        s.born(1, 1000.0);
+        for (int k = 0; k < strong; ++k) s.text(1, 1000.0, "DE DL1ABC ", 10.0 * k);
+        s.text(1, 1000.0, "DL1AXY OK DL1AXY OK ", 10.0 * strong);
+        s.search.advance(10.0 * strong + 60.0);
+        return s.row("DL1AXY") != nullptr;
+    };
+    EXPECT_TRUE(far(4));    // 4 against 2: not more than twice
+    EXPECT_FALSE(far(5));   // 5 against 2
+}
+
+TEST(ShortBusts2, TheOrderedBasesFindAPrefixThreeCharactersShorter) {
+    // DL1A and DL1AXYZ (a four-letter suffix, the unusual form; a US call cannot have one) are three edits apart, past the deletion
+    // keys' depth of two, so only the scans of the ordered bases find the pair. Weaker DL1A beside a reported DL1AXYZ: held as its
+    // prefix (the scan for calls starting with DL1A); weaker DL1AXYZ beside a reported DL1A: held likewise (the scan of DL1AXYZ's
+    // prefixes). prefix_held 0: neither.
+    const auto run = [](double held, bool short_weaker) {
+        CallSearchConfig config;
+        config.prefix_held = held;
+        config.truncation_evidence = 0.0;  // else the reported longer call weighs DL1A down by containment, whatever the rivals
+        Stage s(config);
+        s.born(1, 1000.0);
+        const std::string strong = short_weaker ? "DL1AXYZ" : "DL1A", weak = short_weaker ? "DL1A" : "DL1AXYZ";
+        std::string text;
+        for (int k = 0; k < 7; ++k) text += "DE " + strong + " ";
+        s.text(1, 1000.0, text, 0.0);
+        s.search.advance(80.0);
+        EXPECT_NE(s.row(strong), nullptr);
+        s.text(1, 1000.0, "DE " + weak + " OK DE " + weak + " OK DE " + weak + " OK ", 90.0);
+        s.search.advance(160.0);
+        return s.row(weak) != nullptr;
+    };
+    EXPECT_TRUE(run(0.0, true));
+    EXPECT_FALSE(run(1.0, true));
+    EXPECT_TRUE(run(0.0, false));
+    EXPECT_FALSE(run(1.0, false));
+}
+
+TEST(ShortBusts2, PruningEmptiesTheIndex) {
+    // Candidates never reported are pruned window_s + variant_s (3 600 s) after their last reading, and leave the index with them,
+    // so that a long live run's index does not grow without bound.
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K1ABC OK W2XYZ OK ", 0.0);
+    s.search.advance(30.0);
+    EXPECT_GT(s.search.index_entries(), 0u);
+    EXPECT_EQ(s.search.calls().size(), 0u);
+    s.search.advance(3700.0);
+    EXPECT_EQ(s.search.candidates().size(), 0u);
+    EXPECT_EQ(s.search.index_entries(), 0u);
+}
+
+TEST(ShortBusts2, ACheapCallIsOneStrictlyBelowTheThreshold) {
+    // A call whose cost equals cheap_bare_nats is not cheap: K5IU read bare twice with the threshold at K5IU's own cost is reported.
+    CallSearchConfig config;
+    config.cheap_bare_nats = noise_text_nats("K5IU");
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K5IU OK ", 0.0);
+    s.text(1, 1000.0, "K5IU OK ", 20.0);
+    s.search.advance(70.0);
+    EXPECT_NE(s.row("K5IU"), nullptr);
+}

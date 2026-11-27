@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -532,6 +533,32 @@ struct CallSearchConfig {
     double dit_run_form = 2.0;
     double dit_run_points = 4.0;
     double dit_run_points_signed = 3.0;
+    // ---- Short busts, continued (short-busts-2).
+    //
+    // s: an unlisted call's repeats must come within this span of one another, when above 0: the support its report test (and the
+    // withdrawal's) weighs is the best over its occurrences a of the support from occurrences starting in [start_a, start_a +
+    // repeat_span_s] (at a's place, or pooled when the call pools), not over the whole window_s. CW Skimmer counts a call's repeats
+    // within its decoder's buffer of 256 characters (RBN 2021), about 100 s at 25 WPM. 0, the rule before, and the default: a
+    // variant. Measured (A.12): at 300 s 40 confirmed calls lost for 98 likely-false calls fewer, 2 more recordings under 90% of CW
+    // Skimmer's confirmed calls; at 120 s 95 for 161: a real call's repeats are minutes apart as often as a misreading's.
+    double repeat_span_s = 0.0;
+    // A track that dies unproven (TrackEvent::proven false: the track judge never found its text plausible) takes back its readings,
+    // when not 0: every occurrence only it read leaves its call, and a reported call that then no longer passes is withdrawn. Noise
+    // tracks read dit runs and short junk (E5E on 30 m 2026-11-17: 10 of 12 readings from such tracks). The stage reads text 10 s
+    // old and the judge retires an unproven track within 14 s (TrackJudge::kUnprovenS), so a reading is taken back within seconds of
+    // its report. 0, the rule before, and the default: a variant. Measured (A.12): 12 likely-false calls fewer on the 23 real
+    // recordings and no confirmed call lost, but on the generated contest (fresh seed) N1I lost, his one reply on its own track of
+    // 1.3 s that died quiet and unproven: a caller's single over is such a track, and the RBN spots no caller.
+    double unproven_takes_back = 0.0;
+    // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
+    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0. 0, the rule before, and the
+    // default: a variant (the coordinator's ruling on short-busts-2's review). At 16 nats (four characters of at most 14 dots and
+    // dashes, K5IU 14.65 nats; five of at most 12) it removed 62 likely-false calls net on the 23 real recordings for 4 confirmed
+    // calls lost, but those four were sending a frame the decoder garbled (NQ NQ DE N1A N1AO; D ETZ G EA7TG; E Q CWT K0EJ; K3WW
+    // EN34NW K3WW EN34NW), about 54 of the 95 calls it removed show evidence of being real against about 45 busts, and it raises
+    // the bar on 489 of the 1 435 confirmed calls. To be measured again on top of a frame rule tolerant of a garbled word (A.12).
+    double cheap_bare_nats = 0.0;
+    double cheap_bare_points = 3.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -597,6 +624,8 @@ public:
     void set_reading_log(std::function<void(const CallReading&, double)> log) { reading_log_ = std::move(log); }
     // Every candidate still held, reported or not, as rows (for looking into a run: kz4ap-calls --candidates).
     std::vector<CallRow> candidates() const;
+    // The near-variant index's entries, its deletion keys and its ordered bases (for tests: they leave with pruned candidates).
+    std::size_t index_entries() const { return near_index_.size() + bases_.size(); }
 
 private:
     struct Occurrence {
@@ -612,6 +641,8 @@ private:
         std::string covers;  // CallReading::covers of a joined reading it holds, the first one
         bool sender = false;  // some reading of it had the role Sender (CallSearchConfig::short_points_signed, cut_number_points_signed)
         bool qso = false;  // some reading of it was in a QSO's frame (CallReading::qso_frame)
+        std::uint32_t track = 0;  // the track of its first reading (CallSearchConfig::unproven_takes_back)
+        bool shared = false;      // another track read it too
     };
     struct Candidate {
         std::string base;
@@ -646,6 +677,8 @@ private:
         std::size_t read_to = 0;             // the whole list's index up to which words have been read
         std::size_t rewind_to = static_cast<std::size_t>(-1);  // the whole list's index of the first symbol changed behind read_to, if any
         double freq_hz = 0;
+        std::uint32_t id = 0;
+        std::vector<std::string> bases;  // the calls it gave an occurrence (CallSearchConfig::unproven_takes_back)
     };
     struct Support {
         double points = 0;
@@ -663,7 +696,9 @@ private:
     };
 
     void read_track(TrackText& track, bool all);
-    void add(const CallReading& reading, double freq_hz);
+    void add(const CallReading& reading, TrackText& track);
+    // A track died unproven: its own occurrences leave (CallSearchConfig::unproven_takes_back).
+    void take_back(const TrackText& track);
     void evaluate(Candidate& candidate, double freq_hz, double now_s);
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
@@ -706,8 +741,9 @@ private:
     // weigh: a contained occurrence weighed down (truncation_evidence); false, as if no call contained it.
     // place_hz: only occurrences within same_place_hz of it (CallSearchConfig::pool_min_nats); held: whether each of recent is held,
     // when already known.
+    // span: only occurrences starting within [first, second] (CallSearchConfig::repeat_span_s).
     Support pooled_support(const Candidate& candidate, double now_s, bool weigh = true, std::optional<double> place_hz = std::nullopt,
-                           const std::vector<char>* held = nullptr);
+                           const std::vector<char>* held = nullptr, std::optional<std::pair<double, double>> span = std::nullopt);
     // Whether the call pools across places (CallSearchConfig::pool_min_chars, pool_min_nats).
     bool pools(const Candidate& candidate) const;
     // Whether the call passes on the support its tests use: pooled, or for a call that does not pool, at some one place; the
@@ -727,6 +763,15 @@ private:
     std::function<void(const CallReading&, double)> reading_log_;
     std::map<std::uint32_t, TrackText> tracks_;  // in the order of their ids, so that the order of reading does not depend on the library
     std::unordered_map<std::string, Candidate> candidates_;
+    // The candidates near a call, found without a scan of them all (the stage's cost at density): every base with up to two of its
+    // characters deleted, to the bases that give it (two strings within two edits share such a key: symmetric deletion), and the
+    // bases in order, for the calls a call starts or that start with it (CallSearchConfig::prefix_held).
+    std::unordered_map<std::string, std::vector<std::string>> near_index_;
+    std::set<std::string> bases_;
+    void index_add(const std::string& base);
+    void index_remove(const std::string& base);
+    // Every other candidate within two edits of this one, or starting it, or starting with it, in the order of their first readings.
+    std::vector<Candidate*> near_candidates(const Candidate& candidate);
     std::vector<CallRow> rows_;
     std::uint64_t version_ = 0;
     std::uint64_t withdrawn_ = 0;

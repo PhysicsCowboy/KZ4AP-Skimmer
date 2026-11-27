@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -246,6 +247,25 @@ Role role_from(std::string_view prev, std::string_view next) {
     if (named_before(next)) return Role::Named;
     if (sender_after(prev) || sender_before(next)) return Role::Sender;
     return Role::Unknown;
+}
+
+// The strings a base gives with up to two of its characters deleted, itself among them, each once (CallSearch::near_index_).
+std::vector<std::string> deletion_keys(const std::string& base) {
+    std::vector<std::string> keys{base};
+    const std::size_t n = base.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        std::string one = base;
+        one.erase(i, 1);
+        keys.push_back(one);
+        for (std::size_t j = i; j + 1 < n; ++j) {
+            std::string two = one;
+            two.erase(j, 1);
+            keys.push_back(two);
+        }
+    }
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    return keys;
 }
 
 }  // namespace
@@ -994,13 +1014,30 @@ void CallSearch::apply(const TrackEvent& event) {
     if (event.kind == TrackEvent::Kind::Born) {
         TrackText t;
         t.freq_hz = event.track.freq_hz;
+        t.id = event.track.id;
         tracks_[event.track.id] = std::move(t);
         return;
     }
     const auto it = tracks_.find(event.track.id);
     if (it == tracks_.end()) return;
     read_track(it->second, true);
+    if (config_.unproven_takes_back != 0.0 && !event.proven) take_back(it->second);
     tracks_.erase(it);
+}
+
+void CallSearch::take_back(const TrackText& t) {
+    for (const std::string& base : t.bases) {
+        const auto it = candidates_.find(base);
+        if (it == candidates_.end()) continue;
+        Candidate& c = it->second;
+        const std::size_t before = c.recent.size();
+        std::erase_if(c.recent, [&](const Occurrence& o) { return o.track == t.id && !o.shared; });
+        const std::size_t gone = before - c.recent.size();
+        if (gone == 0) continue;
+        c.count -= static_cast<std::uint32_t>(std::min<std::size_t>(gone, c.count));
+        if (c.reported && !stands(c, std::min(now_s_, c.last_s))) withdraw(c);
+    }
+    recheck_fragments(now_s_);
 }
 
 void CallSearch::apply(const DecodedTextEvent& event) {
@@ -1121,7 +1158,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
         double least = std::numeric_limits<double>::infinity();
         for (std::size_t i = a; i < b; ++i) least = std::min(least, margin_of(t.symbols[i].probability));
         r.margin_nats = std::isfinite(least) ? least : CallReading::kUnknownMargin;
-        add(r, t.freq_hz);
+        add(r, t);
     }
     t.read_to = t.base + words[to - 1].last;
     // Keep the context, eight words back (heuristic: a call's frame is at most a few words), and what a correction may yet change.
@@ -1136,7 +1173,8 @@ void CallSearch::read_track(TrackText& t, bool all) {
     }
 }
 
-void CallSearch::add(const CallReading& reading, double freq_hz) {
+void CallSearch::add(const CallReading& reading, TrackText& track) {
+    const double freq_hz = track.freq_hz;
     // Around a slash with a call on both sides, the list decides when it holds exactly one of them (N4A/K4SV, K1A/W1AW).
     CallReading r = reading;
     if (!r.other_base.empty() && known_ && known_->contains(r.other_base) && !known_->contains(r.base)) {
@@ -1161,6 +1199,7 @@ void CallSearch::add(const CallReading& reading, double freq_hz) {
     auto [it, fresh] = candidates_.try_emplace(r.base);
     Candidate& c = it->second;
     if (fresh) {
+        index_add(r.base);
         c.base = r.base;
         c.made = ++made_;
         c.known = known_ && known_->contains(r.base);
@@ -1201,6 +1240,7 @@ void CallSearch::add(const CallReading& reading, double freq_hz) {
             if (r.role != Role::Named) o.own = true;
             if (r.role == Role::Sender) o.sender = true;
             if (r.qso_frame) o.qso = true;
+            if (o.track != track.id) o.shared = true;
             if (r.role != Role::Unknown && o.role == Role::Unknown) o.role = r.role;
             o.margin = std::max(o.margin, margin);
             if (o.covers.empty() && !r.covers.empty()) o.covers = r.covers;
@@ -1224,6 +1264,8 @@ void CallSearch::add(const CallReading& reading, double freq_hz) {
     o.margin = margin;
     o.flat = flat;
     o.covers = r.covers;
+    o.track = track.id;
+    if (std::find(track.bases.begin(), track.bases.end(), c.base) == track.bases.end()) track.bases.push_back(c.base);
     c.covers = c.covers || !r.covers.empty();
     c.recent.push_back(o);
     while (!c.recent.empty() && r.end_s - c.recent.front().end_s > config_.window_s) c.recent.pop_front();
@@ -1416,7 +1458,10 @@ bool CallSearch::passes(const Candidate& c, const Support& s) const {
     if (only_tiny_pieces(c.base)) return counted >= config_.tiny_points;
     if (s.named && counted >= config_.points_named && (c.known || !known_ || config_.named_listed_only == 0.0)) return true;
     if (c.known) return points >= (s.framed || s.sure ? config_.points_known : config_.points_known_bare);
-    return counted >= (s.framed ? config_.points_framed : config_.points_bare);
+    if (s.framed) return counted >= config_.points_framed;
+    // A cheap call read bare needs more (CallSearchConfig::cheap_bare_nats).
+    const bool cheap = config_.cheap_bare_nats > 0.0 && noise_text_nats(c.base) < config_.cheap_bare_nats;
+    return counted >= (cheap ? std::max(config_.points_bare, config_.cheap_bare_points) : config_.points_bare);
 }
 
 bool CallSearch::stands_elsewhere(const Candidate& c, double freq_hz, double now_s) const {
@@ -1440,7 +1485,7 @@ bool CallSearch::stands_elsewhere(const Candidate& c, double freq_hz, double now
 }
 
 CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s, bool weigh, std::optional<double> place_hz,
-                                               const std::vector<char>* held) {
+                                               const std::vector<char>* held, std::optional<std::pair<double, double>> span) {
     Support s;
     std::vector<const Occurrence*> counted;
     const std::vector<const Candidate*> by = weigh ? containers(c) : std::vector<const Candidate*>();
@@ -1449,6 +1494,7 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
         const Occurrence& o = c.recent[k];
         if (std::abs(now_s - o.end_s) > config_.window_s) continue;
         if (place_hz && std::abs(o.freq_hz - *place_hz) > config_.same_place_hz) continue;
+        if (span && (o.start_s < span->first || o.start_s > span->second)) continue;
         if (held ? (*held)[k] != 0 : held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
         counted.push_back(&o);
         s.framed = s.framed || o.framed;
@@ -1495,24 +1541,31 @@ bool CallSearch::pools(const Candidate& c) const {
 }
 
 bool CallSearch::stands(const Candidate& c, double now_s, bool weigh, Support* out) {
-    if (pools(c)) {
+    const bool pooled = pools(c);
+    const bool spans = !c.known && config_.repeat_span_s > 0.0;
+    if (pooled && !spans) {
         const Support s = pooled_support(c, now_s, weigh);
         if (out) *out = s;
         return passes(c, s);
     }
-    // At one place at a time: each place an occurrence within the window gives, the held occurrences found once.
+    // At one place at a time: each place an occurrence within the window gives, the held occurrences found once. With repeat_span_s,
+    // each occurrence opens a span of its own, at its place or pooled.
     std::vector<char> held(c.recent.size(), 0);
-    std::vector<double> places;
+    std::vector<std::size_t> anchors;
     for (std::size_t k = 0; k < c.recent.size(); ++k) {
         const Occurrence& o = c.recent[k];
         if (std::abs(now_s - o.end_s) > config_.window_s) continue;
         held[k] = held_at(c, o.freq_hz, now_s, nullptr, nullptr) ? 1 : 0;
+        if (held[k]) continue;
         // A place once: a track's occurrences share its frequency (within 1 Hz, the same support).
-        if (!held[k] && std::none_of(places.begin(), places.end(), [&](double f) { return std::abs(f - o.freq_hz) < 1.0; }))
-            places.push_back(o.freq_hz);
+        if (spans || std::none_of(anchors.begin(), anchors.end(), [&](std::size_t a) { return std::abs(c.recent[a].freq_hz - o.freq_hz) < 1.0; }))
+            anchors.push_back(k);
     }
-    for (const double place : places) {
-        const Support s = pooled_support(c, now_s, weigh, place, &held);
+    for (const std::size_t a : anchors) {
+        const Occurrence& o = c.recent[a];
+        const std::optional<double> place = pooled ? std::nullopt : std::optional<double>(o.freq_hz);
+        const auto span = spans ? std::optional<std::pair<double, double>>({o.start_s, o.start_s + config_.repeat_span_s}) : std::nullopt;
+        const Support s = pooled_support(c, now_s, weigh, place, &held, span);
         if (passes(c, s)) {
             if (out) *out = s;
             return true;
@@ -1534,15 +1587,12 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
     bool held = false;
     const Support mine_s = support(c, freq_hz, now_s, config_.variant_hz);
     const double mine = mine_s.points;
-    for (auto& [base, other] : candidates_) {
+    for (Candidate* rival : near_candidates(c)) {
+        Candidate& other = *rival;
         if (&other == &c || other.recent.empty()) continue;
         // An unlisted call of a form with its own bar, not yet reported, holds nothing back (CallSearchConfig::form_rival_reported);
         // not reported, it is no row for this call to withdraw either.
         if (holds_nothing(other)) continue;
-        // Its occurrences' span must come within variant_s of now, on either side (now is a loser's last reading when a withdrawal is judged).
-        const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
-                                                          [](const Occurrence& a, const Occurrence& b) { return a.end_s < b.end_s; });
-        if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
         // A call of one letter after its digit and another with the same prefix and digit: two edits apart count (K1T, K1BX).
         const bool short_pair = config_.short_variant_ratio > 0.0 && (one_letter_suffix(c.base) || one_letter_suffix(other.base)) &&
                                 call_area(c.base) == call_area(other.base);
@@ -1550,6 +1600,11 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         const bool prefix = config_.prefix_held != 0.0 && (c.base.starts_with(other.base) || other.base.starts_with(c.base));
         const int distance = edit_distance(c.base, other.base, limit);  // cheap when the lengths differ by more than limit
         if (distance > limit && !prefix) continue;
+        // Its occurrences' span must come within variant_s of now, on either side (now is a loser's last reading when a withdrawal is
+        // judged). Tested after the distance, which rules out nearly every candidate at less cost than this scan.
+        const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
+                                                          [](const Occurrence& a, const Occurrence& b) { return a.end_s < b.end_s; });
+        if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
         const Support theirs_s = support(other, freq_hz, now_s, config_.variant_hz);
         const double theirs = theirs_s.points;
         if (theirs <= 0) continue;  // an established rival heard here has points here too (heard_near)
@@ -1735,11 +1790,50 @@ void CallSearch::prune(double now_s) {
     for (auto it = candidates_.begin(); it != candidates_.end();) {
         Candidate& c = it->second;
         if (!c.reported && now_s - c.last_s > keep) {
+            index_remove(c.base);
             it = candidates_.erase(it);
         } else {
             ++it;
         }
     }
+}
+
+void CallSearch::index_add(const std::string& base) {
+    for (const std::string& key : deletion_keys(base)) near_index_[key].push_back(base);
+    bases_.insert(base);
+}
+
+void CallSearch::index_remove(const std::string& base) {
+    for (const std::string& key : deletion_keys(base)) {
+        const auto it = near_index_.find(key);
+        if (it == near_index_.end()) continue;
+        std::erase(it->second, base);
+        if (it->second.empty()) near_index_.erase(it);
+    }
+    bases_.erase(base);
+}
+
+std::vector<CallSearch::Candidate*> CallSearch::near_candidates(const Candidate& c) {
+    std::vector<Candidate*> out;
+    const auto take = [&](const std::string& base) {
+        if (base == c.base) return;
+        const auto it = candidates_.find(base);
+        if (it != candidates_.end()) out.push_back(&it->second);
+    };
+    for (const std::string& key : deletion_keys(c.base)) {
+        const auto it = near_index_.find(key);
+        if (it == near_index_.end()) continue;
+        for (const std::string& base : it->second) take(base);
+    }
+    // The calls it starts (any length) and those that start it.
+    for (auto it = bases_.upper_bound(c.base); it != bases_.end() && it->starts_with(c.base); ++it) take(*it);
+    for (std::size_t n = 1; n < c.base.size(); ++n) {
+        const std::string prefix = c.base.substr(0, n);
+        if (bases_.contains(prefix)) take(prefix);
+    }
+    std::sort(out.begin(), out.end(), [](const Candidate* a, const Candidate* b) { return a->made < b->made; });
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
 }
 
 std::vector<CallRow> CallSearch::candidates() const {
