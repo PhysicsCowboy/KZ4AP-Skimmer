@@ -291,7 +291,8 @@ struct SegmentalConfig {
     // gaps, the keyer-timed lengths; letter and word gaps as weight 0's, the operator's. 0 leaves it out. Heuristic chosen by
     // measurement (docs/signal-processing.md A.8e, "A precise fist"): the owner's ear clips' machine and paddle senders measure 0.01 to
     // 0.13 in ln(length) for these lengths on our decodes' own edges, VE3NEA's generator draws 0.016 to 0.05 for his computer and paddle
-    // styles; 0.1 read the clips' sender ear06 (letter gaps down to 1.4 dots) where 0.15 and 0.2 did not, and 0.05 to 0.1 read alike.
+    // styles; at a pure tail (eta 0) 0.05 to 0.1 read the clips' sender ear06 (letter gaps down to 1.4 dots) at 6 edits, 0.12 and 0.15 at 8.
+    // With the default tail, eta sets the element/letter boundary (1.434 dots at 0.1, derived) and sigma_p moves it about 0.01 dot.
     double fist_precise_sigma = 0.1;
     // probability: that a weight-0 story's fist is precise, ln 0.5 = -0.69 nats once per over either way. Heuristic: 0.1, 0.5 and 0.9
     // read the ear clips alike (13 to 14 edits); VE3NEA's style mix puts 0.75 of senders on keyers (computer and paddle).
@@ -301,9 +302,11 @@ struct SegmentalConfig {
     bool fist_precise_stretched = true;
     // probability: the precise fist's tail, the share eta of its keyer-timed lengths drawn from the loose fist: an epsilon-contaminated
     // log-normal, P = (1 - eta) LN(sigma_p) + eta LN(0.3), over the loose fist's range (a fade or a noise burst moves an edge; Huber's
-    // contamination model). 0 leaves it pure. Heuristic chosen by measurement: pure, a precise story under the auroral night's fading
-    // (f_D 6 to 10 Hz) broke within an over and went on at g = 1, adding 57 to 76 word spaces to W1AW's 10 WPM passage; 0.1 and 0.2
-    // read it as without the precise fist, 0.05 did not; 0.2 lost ear06's short letter gaps again (12 edits against 8 at 0.1).
+    // contamination model). 0 leaves it pure. Heuristic chosen by measurement, and it sets the element/letter boundary (A.8e): before
+    // the tail rule, pure and 0.05 broke the auroral night's 10 WPM W1AW passage (+57 to +76 word spaces) and 0.2 lost ear06's short
+    // letter gaps (12 edits against 8 at 0.1); with it, 0, 0.05, 0.1 read the ear clips 13, 12, 14 edits, W1AW's ordinary nights with
+    // spaces 348, 244, 228 (main 239), DEV2 seed 1's slice 97 355, 96 981, 97 443: a pure precise story still breaks on the 40 m
+    // Farnsworth passages, and 0.1 alone reads W1AW better than main.
     double fist_precise_tail = 0.1;
     // on or off: a precise fist where the channel's tail (echo_*) is on too; off, there a birth or a rescue takes the loose fists only
     // and a precise story goes on at its loose twin from its next letter or word gap (the tail's scatter, and the tail model's error

@@ -1036,6 +1036,49 @@ TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
     }
 }
 
+TEST(SegmentalSearch, TheDefaultSearchIsPinned) {
+    // The defaults (weak-fist-1: the precise fist and the change of spacing on; these keys have no channel tail, so the tail rule is not
+    // reached): texts and best scores on the keys above and an ear06-like sender, printed by the branch's own build (Linux, g++ 11.4),
+    // to a relative 1e-8 as above. "N O W": the first word after the spacing changes, read letter by
+    // letter (A.8e, Limitations, "Letter and word gaps stretch together").
+    struct Pinned {
+        const char* name;
+        double gain;
+        const char* text;
+        double score;
+    };
+    const Pinned pinned[] = {
+        {"standard", 4.0, "CQ CQ DE W1AW W1AW K", 7219.1559957994796},
+        {"standard", 100.0, "CQ CQ DE W1AW W1AW K", 187925.71599115466},
+        {"farnsworth", 4.0, "PARIS PARIS PARIS", 4081.6655722416222},
+        {"farnsworth", 100.0, "PARIS PARIS PARIS", 108614.14556825993},
+        {"sender", 4.0, "CQ DE W1AW PSE K TEST N O W SLOWER THE TEXT GOES ON", 12188.606148710296},
+        {"sender", 100.0, "CQ DE W1AW PSE K TEST N O W SLOWER THE TEXT GOES ON", 320713.40613970684},
+        {"ear06", 4.0, "COMPLAINTS THE PLACE IS NICE", 6617.8269906565902},
+        {"ear06", 100.0, "COMPLAINTS THE PLACE IS NICE", 174779.10698477944},
+    };
+    const SegmentalConfig config;
+    const ModelTables tables(config);
+    for (const Pinned& p : pinned) {
+        Keyed keyed;
+        const std::string name = p.name;
+        if (name == "standard") keyed = keyed_text("CQ CQ DE W1AW W1AW K", 18, 300, 400);
+        if (name == "farnsworth") keyed = keyed_text("PARIS PARIS PARIS", 18, 300, 400, 34);
+        if (name == "sender") {
+            keyed = keyed_text("CQ DE W1AW PSE K TEST", 18, 300, 0, 34);
+            const Keyed rest = keyed_text("NOW SLOWER THE TEXT GOES ON", 18, 7 * 34, 400, 60);
+            keyed.key.insert(keyed.key.end(), rest.key.begin(), rest.key.end());
+        }
+        if (name == "ear06")
+            keyed = keyed_gaps("COMPLAINTS THE PLACE IS NICE", 18, 52, 18, {45, 34, 53, 32, 46, 35, 57, 38, 48, 32, 43, 36}, 105, 300, 600);
+        RunningSums sums;
+        Search search(config, tables, sums);
+        feed(keyed, p.gain, sums, &search);
+        EXPECT_EQ(text_of(search.best_text()), p.text) << name << ", gain " << p.gain;
+        EXPECT_NEAR(search.best_score(), p.score, 1e-8 * std::abs(p.score)) << name << ", gain " << p.gain;
+    }
+}
+
 TEST(SegmentalSearch, StandardAndFarnsworthSpacingReadTheSameWithTheStretchChange) {
     // Where the spacing does not change, the same text as without the change.
     SegmentalConfig with_change = weightless();

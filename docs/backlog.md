@@ -985,7 +985,7 @@ Open:
   the weightless reading scores higher under the model. *Answered by weak-fist-1 (2026-11-27):* ear06's sender is not weighted
   (dots 48 ms, element gaps 48 ms on our own edges); +0.4 helped only by moving the element/letter-gap boundary from 1.73 to 1.33
   dots, under his short letter gaps, at 167 nats' cost on his marks. The precise fist (A.8e, "A precise fist") moves the boundary
-  without the misfit: ear06 reads 8 edits, ear09 0.
+  without the misfit: ear06 reads 8 edits, ear09 0 (tuning clips, not held out).
 - **The scaled form** (`fist_weight_scaled`): the weight moves the medians, not the lengths. It read VE3NEA's conditions a little
   better at high levels and everything else alike (A.8e's provenance); to take it, run it on the whole set and the replay sets.
 - **The weight within an over** changes only by a rescue.

@@ -79,8 +79,9 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         throw std::invalid_argument("segmental: fist_weight_prior must lie in [0, 1)");
     if (weights.size() > 1 && !(config.fist_weight_prior > 0.0))
         throw std::invalid_argument("segmental: weights other than 0 need fist_weight_prior above 0");
-    // A precise fist (weak-fist-1): weight 0 at g = 1 with fist_precise_sigma in place of the model's sigma for dots, dashes and element
-    // gaps, the keyer-timed lengths; letter and word gaps as weight 0's. It is one more variant after the weights, k = weights.
+    // A precise fist (weak-fist-1): weight 0 at every stretch (g = 1 only with fist_precise_stretched off) with fist_precise_sigma in place
+    // of the model's sigma for dots, dashes and element gaps, the keyer-timed lengths; letter and word gaps as weight 0's. It is one more
+    // variant after the weights, k = weights.
     if (!(config.fist_precise_sigma >= 0.0 && std::isfinite(config.fist_precise_sigma)))
         throw std::invalid_argument("segmental: fist_precise_sigma must be finite and at least 0 (0 for none)");
     const bool precise_on = config.fist_precise_sigma > 0.0;
