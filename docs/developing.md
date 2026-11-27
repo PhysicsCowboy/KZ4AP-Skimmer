@@ -85,7 +85,7 @@ level:
 ## kz4ap-bench
 
 `kz4ap-bench` runs the engine over an I/Q recording and, given the generator's
-labels, scores the decoded text (CER, detection) and reports CPU time in ms per
+labels, scores the decoded text (character error rate, CER, and detection) and reports CPU time in ms per
 channel-second:
 
     build\windows\bench\Release\kz4ap-bench.exe build/synth/band.wav --labels build/synth/band.json

@@ -26,6 +26,9 @@ CMake) and Qt 6. Linux: GCC 11.4+ or Clang 17+, CMake 3.25+, Ninja, and Qt 6
 for the app. The first configure downloads its other dependencies, so it needs
 network access.
 
+On Windows, run these from a Developer PowerShell, or put Build Tools' CMake on
+PATH first ([developing.md](docs/developing.md)).
+
     cmake --preset windows -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/msvc2022_64    # or: linux
     cmake --build --preset windows
     ctest --preset windows

@@ -18,7 +18,7 @@ radio's serial number in **Radio serial** and press **Start radio**.
   scale's floor 5 dB below the median bin power; **Range** sets the scale's
   span in dB above the floor.
 - **Track list** (left table): one row per signal found, with its frequency in
-  kHz, speed in WPM, level at birth (dB above the waterfall floor) and decoded
+  kHz, speed in WPM, level at birth (dB above the noise floor, in one 23.4 Hz bin) and decoded
   text. Data and speech signals also open rows here, and some stay; the call
   list does not take them.
 - **Call list** (right table, skimmer mode only): one row per call read well
@@ -33,7 +33,7 @@ radio's serial number in **Radio serial** and press **Start radio**.
   signal's text as it is decoded, with its frequency in kHz, speed in WPM and
   whether it is still live. It keeps following the station when its track ends
   and a new one starts within 30 Hz.
-- **Calls on the waterfall** (skimmer mode): each listed call whose own station
+- **Calls on the waterfall** (skimmer mode): each call in the call list whose own station
   was heard at its frequency (within 300 Hz) in the last 60 s of stream is
   written at the top of the waterfall beside that frequency: white if heard in
   the last 16 s, gray before that, in up to three rows. A call only named by
@@ -53,11 +53,11 @@ at least once after DE, CQ or TEST, or before K, KN or AR (`--signed-only`).
 
 A call is reported once its readings add up within 30 min, anywhere in the
 band. A call not on the known-call list needs two readings. A call on the list
-needs one reading that is signed, named or sent twice, or two bare ones. Less
+needs one reading that is signed, named, sent twice or beside 5NN, or two bare ones. Less
 common forms need more readings unless they are on the list: four letters
 after the digit (VK3FABC), no digit but the prefix's (C6AGU, E7DX), two or
 more digits (W100AW), words of CW with a call's form (DJ5NN), 1x1 calls
-(N4A) and shapes of numbers sent in cut digits (5T7R); fewer if signed. A call
+(N4A), calls made of dit runs (E5E) and shapes of numbers sent in cut digits (5T7R); fewer if signed. Words like R5NN need a signed reading. A call
 appears about 10 s after the reading that qualifies it. The rules and their
 values are in [signal-processing.md](signal-processing.md), section 11.
 
@@ -74,7 +74,7 @@ without one.
   press the button again.
 - **No list** goes without.
 
-The download is the only time the program uses the network. It sends two
+The download is the only time the program uses the network. It normally sends two
 HTTPS GET requests to supercheckpartial.com: one for its file listing
 (`/api/v1/files`), then one for MASTER.SCP under `/downloads/`. Besides the
 host and connection headers every request carries, they send only
