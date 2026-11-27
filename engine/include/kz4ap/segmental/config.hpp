@@ -80,6 +80,15 @@ struct SegmentalConfig {
     double level_walk_high_nepers_per_sqrt_s = 0.0;
     double level_walk_rise_from_db_s500 = 20.0;
     double level_walk_rise_to_db_s500 = 40.0;
+    // nepers per square root of a second: a second, steady regime of the level (slow-weak-1). The level filter's state is then
+    // (regime, key, level): in one regime ln a walks at level_walk_nepers_per_sqrt_s (or the Doppler's walk, or the level-dependent
+    // one), in the other at this, and the regime changes at level_regime_switch_per_s, so a steady carrier's level is held over
+    // seconds where a fading one's still follows its fades. The belief over levels sums the regime out, so nothing past the level
+    // filter changes. 0 leaves the regime out (one walk, as before). A weak, slow sender needs it: with one walk of 4.8, a steady
+    // carrier at -7 dB S500, 10 WPM, has its level forgotten within a few dots (DEV2's A2 below 2 dB S500 and S2: docs/signal-processing.md A.8e).
+    double level_steady_walk_nepers_per_sqrt_s = 0.0;
+    // 1/s: the rate at which the regime changes, either way; both regimes start equally likely. Heuristic.
+    double level_regime_switch_per_s = 0.1;
 
     // --- The walk set by the channel's Doppler spread (DopplerEstimator, evidence.hpp; text-fast-1) ---
     // s: the frame when the fading is fast; level_frame_s is a whole number of them (the frame then a whole share of it, at least a

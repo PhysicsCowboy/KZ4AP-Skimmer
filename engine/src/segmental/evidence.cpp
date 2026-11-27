@@ -554,27 +554,62 @@ LevelEvidence::LevelEvidence(const SegmentalConfig& config, const LevelTables& t
         throw std::invalid_argument("segmental: echo_level_margin_db must be finite (dB re the level)");
     // 1000 dB or more leaves the bound out
     echo_margin_ = config.echo_level_margin_db >= 1000.0 ? 1e300 : std::pow(10.0, config.echo_level_margin_db / 10.0);
+    const double steady_walk = config.level_steady_walk_nepers_per_sqrt_s;
+    if (!(std::isfinite(steady_walk) && steady_walk >= 0.0))
+        throw std::invalid_argument("segmental: level_steady_walk_nepers_per_sqrt_s must be finite and not negative (nepers per square root of a second)");
+    if (steady_walk > 0.0) {
+        const double frame_duration_s = frame_samples_ * config.model.sample_interval_s;
+        const double rate = config.level_regime_switch_per_s;
+        if (!(std::isfinite(rate) && rate >= 0.0))
+            throw std::invalid_argument("segmental: level_regime_switch_per_s must be finite and not negative (1/s)");
+        regimes_ = 2;
+        // The steady walk's variance over a time T is W^2 T nepers^2; one pass of (p, 1 - 2 p, p) adds 2 p step^2 (as LevelTables).
+        const double step_nepers = tables.step_db() / 20.0 * std::log(10.0);
+        const auto passes = [&](double duration_s, double& p, int& count) {
+            const double total = steady_walk * steady_walk * duration_s / (2.0 * step_nepers * step_nepers);
+            count = std::max(1, static_cast<int>(std::ceil(total / 0.33)));
+            p = total / count;
+        };
+        passes(config.level_frame_s, steady_p_block_, steady_passes_block_);
+        passes(frame_duration_s, steady_p_frame_, steady_passes_frame_);
+        // A two-state chain changing at rate r either way: over T it has changed with probability (1 - e^(-2 r T)) / 2 (derived).
+        regime_switch_block_ = 0.5 * (1.0 - std::exp(-2.0 * rate * config.level_frame_s));
+        regime_switch_frame_ = 0.5 * (1.0 - std::exp(-2.0 * rate * frame_duration_s));
+    }
+    const std::size_t regimes = static_cast<std::size_t>(regimes_);
     const std::size_t levels = static_cast<std::size_t>(levels_);
     const std::size_t ring = static_cast<std::size_t>(ring_frames_);
     const std::size_t ring_samples = ring * static_cast<std::size_t>(frame_samples_);
-    alpha_.assign(2 * levels, 0.5 / levels_);
-    entering_.assign(ring * levels, 0.0);
+    alpha_.assign(2 * regimes * levels, 0.5 / (regimes_ * levels_));
+    entering_.assign(ring * regimes * levels, 0.0);
     x_.assign(ring_samples * levels, 0.0f);
     z_.assign(ring_samples, 0.0);
     shift_.assign(ring_samples, 0);
     top_.assign(ring_samples, 0.0);
-    beta_.assign(2 * levels, 1.0 / (2 * levels_));
+    beta_.assign(2 * regimes * levels, 1.0 / (2 * regimes_ * levels_));
     belief_.assign(ring * levels, 0.0);
     block_start_.assign(ring, 0);
     step_after_.assign(ring, 0);
-    beta_block_.assign(levels, 0.0);
+    beta_block_.assign(regimes * levels, 0.0);
     block_frames_ = slow_block_;
     fast_jump_ = config.level_jump_per_s * frame_samples_ * config.model.sample_interval_s;
     fast_block_jump_ = tables.jump();
     frame_s_ = frame_samples_ * config.model.sample_interval_s;
-    // The forward message's prediction into frame 0.
-    std::copy_n(alpha_.begin(), levels, entering_.begin());
-    for (std::size_t level = 0; level < levels; ++level) entering_[level] += alpha_[levels + level];
+    // The forward message's prediction into frame 0, by regime.
+    for (std::size_t r = 0; r < regimes; ++r)
+        for (std::size_t level = 0; level < levels; ++level)
+            entering_[r * levels + level] = alpha_[2 * r * levels + level] + alpha_[(2 * r + 1) * levels + level];
+}
+
+double LevelEvidence::steady_probability() const {
+    if (regimes_ == 1) return 0.0;
+    const std::size_t half = alpha_.size() / 2;
+    double steady = 0.0, total = 0.0;
+    for (std::size_t i = 0; i < alpha_.size(); ++i) {
+        total += alpha_[i];
+        if (i >= half) steady += alpha_[i];
+    }
+    return total > 0.0 ? steady / total : 0.0;
 }
 
 void LevelEvidence::set_walk(bool fast, double walk_nepers_per_sqrt_s, bool short_frames) {
@@ -649,23 +684,27 @@ void LevelEvidence::push(double e_fs, double sigma2_fs2, double floor_fs2) {
     // One step of the key, then the sample: key-up scores 0, key-down x; relative to the largest, to stay in range.
     const double stay = 1.0 - key_switch_;
     const double up_scale = fast::exp_neg(-top);
+    double down_scale[256];
+    for (int level = 0; level < levels_; ++level) down_scale[level] = fast::exp_neg(common + x[level] - top);
     double total = 0.0;
-    double* up = alpha_.data();
-    double* down = alpha_.data() + levels_;
-    for (int level = 0; level < levels_; ++level) {
-        const double from_up = up[level];
-        const double from_down = down[level];
-        const double new_up = (stay * from_up + key_switch_ * from_down) * up_scale;
-        const double new_down = (stay * from_down + key_switch_ * from_up) * fast::exp_neg(common + x[level] - top);
-        up[level] = new_up;
-        down[level] = new_down;
-        total += new_up + new_down;
+    for (int r = 0; r < regimes_; ++r) {
+        double* up = alpha_.data() + static_cast<std::size_t>(2 * r * levels_);
+        double* down = up + levels_;
+        for (int level = 0; level < levels_; ++level) {
+            const double from_up = up[level];
+            const double from_down = down[level];
+            const double new_up = (stay * from_up + key_switch_ * from_down) * up_scale;
+            const double new_down = (stay * from_down + key_switch_ * from_up) * down_scale[level];
+            up[level] = new_up;
+            down[level] = new_down;
+            total += new_up + new_down;
+        }
     }
     // What cannot be scaled (an exponent past a double's range, at about +100 dB S500 and above) starts the message over:
     // a NaN here would stay in the message for good, and the channel would be deaf.
     if (!(total > 0.0) || !std::isfinite(total)) {
         std::fill(alpha_.begin(), alpha_.end(), 1.0);
-        total = 2.0 * levels_;
+        total = 2.0 * regimes_ * levels_;
     }
     const double scale = 1.0 / total;
     for (double& value : alpha_) value *= scale;
@@ -728,7 +767,30 @@ void apply_matrix(const std::vector<double>& kernel, int n, double* x, bool back
 
 }  // namespace
 
-void LevelEvidence::step_kind(double* x, int kind, bool backward) const {
+void LevelEvidence::step_message(double* message, int kind, bool backward) const {
+    const std::size_t n = static_cast<std::size_t>(levels_);
+    // M: each regime keeps itself with 1 - q and takes the other's with q, over the block's length; symmetric.
+    const auto mix = [&] {
+        if (regimes_ < 2) return;
+        const double q = kind == 2 ? regime_switch_frame_ : regime_switch_block_;
+        double* a = message;
+        double* b = message + 2 * n;
+        for (std::size_t i = 0; i < 2 * n; ++i) {
+            const double from_a = a[i], from_b = b[i];
+            a[i] = (1.0 - q) * from_a + q * from_b;
+            b[i] = (1.0 - q) * from_b + q * from_a;
+        }
+    };
+    if (backward) mix();
+    for (int r = 0; r < regimes_; ++r) {
+        double* up = message + static_cast<std::size_t>(2 * r) * n;
+        step_kind(up, kind, backward, r);
+        step_kind(up + n, kind, backward, r);
+    }
+    if (!backward) mix();
+}
+
+void LevelEvidence::step_kind(double* x, int kind, bool backward, int regime) const {
     const int n = levels_;
     // J: x <- (1 - jump) x + jump x mean over the levels, the jump over the block's length.
     const auto jump_step = [&] {
@@ -741,7 +803,7 @@ void LevelEvidence::step_kind(double* x, int kind, bool backward) const {
     // The fast walk's matrix (text-fast-1), or the walk from each level its own (level_walk_high_nepers_per_sqrt_s): x' = J K x
     // forward, K^T J x backward. K's columns sum to 1, its rows need not, so the order matters (review of text-level-1).
     const std::vector<double>& kernel = kind == 2 ? fast_kernel_ : kind == 3 ? fast_block_kernel_ : tables_.walk_kernel();
-    if (!kernel.empty()) {
+    if (regime == 0 && !kernel.empty()) {
         if (backward) jump_step();
         apply_matrix(kernel, n, x, backward);
         if (!backward) jump_step();
@@ -749,12 +811,14 @@ void LevelEvidence::step_kind(double* x, int kind, bool backward) const {
     }
     {
         double buffer[256];
-        const double p = tables_.walk_p();
+        // The steady regime walks by its own passes over the block's length (a frame for kind 2), the configured walk by the tables'.
+        const double p = regime == 0 ? tables_.walk_p() : kind == 2 ? steady_p_frame_ : steady_p_block_;
+        const int passes = regime == 0 ? tables_.walk_passes() : kind == 2 ? steady_passes_frame_ : steady_passes_block_;
         const double keep = 1.0 - 2.0 * p;
         // Three taps, ends reflecting, from one buffer into the other: a loop a compiler can make into vectors, as an update in place is not.
         double* from = x;
         double* to = buffer;
-        for (int pass = 0; n > 1 && pass < tables_.walk_passes(); ++pass) {
+        for (int pass = 0; n > 1 && pass < passes; ++pass) {
             to[0] = keep * from[0] + p * (from[0] + from[1]);
             for (int i = 1; i < n - 1; ++i) to[i] = keep * from[i] + p * (from[i - 1] + from[i + 1]);
             to[n - 1] = keep * from[n - 1] + p * (from[n - 2] + from[n - 1]);
@@ -774,8 +838,7 @@ void LevelEvidence::end_frame() {
     int kind = 0;
     if (++block_fill_ >= block_frames_) {
         kind = !fast_ ? 1 : block_frames_ == 1 ? 2 : 3;
-        step_kind(alpha_.data(), kind);
-        step_kind(alpha_.data() + levels, kind);
+        step_message(alpha_.data(), kind);
         fast_ = fast_next_;
         short_ = short_next_;
         if (fast_ && fast_walk_next_ != fast_walk_) {
@@ -797,7 +860,10 @@ void LevelEvidence::end_frame() {
     // The prediction into the next frame; the belief over levels it gives that frame sums the key out.
     const std::size_t slot = static_cast<std::size_t>(frames_ % ring_frames_);
     block_start_[slot] = block_first_;
-    for (std::size_t level = 0; level < levels; ++level) entering_[slot * levels + level] = alpha_[level] + alpha_[levels + level];
+    const std::size_t regimes = static_cast<std::size_t>(regimes_);
+    for (std::size_t r = 0; r < regimes; ++r)
+        for (std::size_t level = 0; level < levels; ++level)
+            entering_[(slot * regimes + r) * levels + level] = alpha_[2 * r * levels + level] + alpha_[(2 * r + 1) * levels + level];
 }
 
 void LevelEvidence::commit(bool all) {
@@ -806,20 +872,24 @@ void LevelEvidence::commit(bool all) {
     const std::size_t ring_samples = static_cast<std::size_t>(ring_frames_) * static_cast<std::size_t>(frame_samples_);
     const std::int64_t last = frames_ - 1;
     const std::int64_t last_committed = all ? last : next_commit_ + commit_frames_ - 1;
-    std::fill(beta_.begin(), beta_.end(), 1.0 / static_cast<double>(2 * levels));
-    double* up = beta_.data();
-    double* down = beta_.data() + levels;
+    const std::size_t regimes = static_cast<std::size_t>(regimes_);
+    std::fill(beta_.begin(), beta_.end(), 1.0 / static_cast<double>(2 * regimes * levels));
     const double stay = 1.0 - key_switch_;
     for (std::int64_t t = last; t >= next_commit_; --t) {
         const std::size_t slot = static_cast<std::size_t>(t % ring_frames_);
-        // The belief this frame's samples read: what enters its block from each side, the block's own samples left out.
+        // The belief this frame's samples read: what enters its block from each side, the block's own samples left out, the regime
+        // summed out.
         if (t == last || step_after_[slot] != 0)
-            for (std::size_t level = 0; level < levels; ++level) beta_block_[level] = up[level] + down[level];
+            for (std::size_t r = 0; r < regimes; ++r)
+                for (std::size_t level = 0; level < levels; ++level)
+                    beta_block_[r * levels + level] = beta_[2 * r * levels + level] + beta_[(2 * r + 1) * levels + level];
         if (t <= last_committed) {
             const std::size_t first = static_cast<std::size_t>(block_start_[slot] % ring_frames_);
             double total = 0.0;
             for (std::size_t level = 0; level < levels; ++level) {
-                const double value = entering_[first * levels + level] * beta_block_[level];
+                double value = entering_[first * regimes * levels + level] * beta_block_[level];
+                for (std::size_t r = 1; r < regimes; ++r)
+                    value += entering_[(first * regimes + r) * levels + level] * beta_block_[r * levels + level];
                 belief_[slot * levels + level] = value;
                 total += value;
             }
@@ -834,15 +904,21 @@ void LevelEvidence::commit(bool all) {
             const double common = tables_.w() * z_[sample_slot] * z_[sample_slot];
             const double top = top_[sample_slot];
             const double up_scale = fast::exp_neg(-top);
+            double down_scale[256];
+            for (std::size_t level = 0; level < levels; ++level) down_scale[level] = fast::exp_neg(common + x[level] - top);
             double total = 0.0;
-            for (std::size_t level = 0; level < levels; ++level) {
-                const double seen_up = up[level] * up_scale;
-                const double seen_down = down[level] * fast::exp_neg(common + x[level] - top);
-                const double new_up = stay * seen_up + key_switch_ * seen_down;
-                const double new_down = stay * seen_down + key_switch_ * seen_up;
-                up[level] = new_up;
-                down[level] = new_down;
-                total += new_up + new_down;
+            for (std::size_t r = 0; r < regimes; ++r) {
+                double* up = beta_.data() + 2 * r * levels;
+                double* down = up + levels;
+                for (std::size_t level = 0; level < levels; ++level) {
+                    const double seen_up = up[level] * up_scale;
+                    const double seen_down = down[level] * down_scale[level];
+                    const double new_up = stay * seen_up + key_switch_ * seen_down;
+                    const double new_down = stay * seen_down + key_switch_ * seen_up;
+                    up[level] = new_up;
+                    down[level] = new_down;
+                    total += new_up + new_down;
+                }
             }
             const double scale = 1.0 / total;
             for (double& value : beta_) value *= scale;
@@ -850,10 +926,7 @@ void LevelEvidence::commit(bool all) {
         // The step at this frame's start, if a block ended there.
         if (t > 0) {
             const int kind = step_after_[static_cast<std::size_t>((t - 1) % ring_frames_)];
-            if (kind != 0) {
-                step_kind(up, kind, true);
-                step_kind(down, kind, true);
-            }
+            if (kind != 0) step_message(beta_.data(), kind, true);
         }
     }
     for (std::int64_t t = next_commit_; t <= last_committed; ++t) {

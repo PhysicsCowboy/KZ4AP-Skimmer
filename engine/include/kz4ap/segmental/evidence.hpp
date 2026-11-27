@@ -397,13 +397,22 @@ public:
     // jump, (1 - jump) I + jump / levels, which is symmetric. With the three-tap passes K is symmetric and its rows sum to 1, so
     // J and K commute and the step is the same both ways. Public for the tests.
     void step_level(double* x, bool backward = false) const { step_kind(x, 1, backward); }
+    // The level's regimes (SegmentalConfig::level_steady_walk_nepers_per_sqrt_s): 1, or 2 with the steady one; and the forward
+    // message's probability of the steady regime now (0 with one regime).
+    int regimes() const { return regimes_; }
+    double steady_probability() const;
+    // The whole step at a block's end of the given kind (as step_kind), on a message laid out as alpha's (by regime, then key, then
+    // level): forward each regime's walk then the regimes' mixing, x' = M D x, D = diag(J K_r); backward the transpose, x' = D^T M x
+    // (M is symmetric). Public for the tests.
+    void step_message(double* message, int kind, bool backward = false) const;
 
 private:
     void end_frame();
     void commit(bool all);
     // The step at a block's end, kind 1 (the configured walk over level_frame_s, step_level's), 2 (the fast walk over one frame) or 3
     // (the fast walk over level_frame_s): forward x' = J K x, backward x' = K^T J x, K the walk (the passes or a matrix) and J the jump.
-    void step_kind(double* x, int kind, bool backward = false) const;
+    // Regime 1 (the steady one) walks at the steady walk over the same time (three-tap passes), with the same jump.
+    void step_kind(double* x, int kind, bool backward = false, int regime = 0) const;
     void commit_frame(std::int64_t frame, const double* belief);
 
     const LevelTables& tables_;
@@ -415,18 +424,24 @@ private:
     int commit_frames_;
     int ring_frames_;
     double key_switch_;  // probability per sample that the key changes state
+    // The steady regime (slow-weak-1): regimes, its walk's three-tap passes over level_frame_s and over one frame, and the
+    // probability that the regime changes over each.
+    int regimes_ = 1;
+    double steady_p_block_ = 0.0, steady_p_frame_ = 0.0;
+    int steady_passes_block_ = 1, steady_passes_frame_ = 1;
+    double regime_switch_block_ = 0.0, regime_switch_frame_ = 0.0;
 
     std::int64_t samples_ = 0;
     std::int64_t frames_ = 0;       // frames ended
     std::int64_t next_commit_ = 0;  // the first frame not committed
     int frame_fill_ = 0;
-    std::vector<double> alpha_;      // forward message: key up by level, then key down by level
-    std::vector<double> entering_;   // by frame in the ring, then level: the forward message into the frame, key summed out
+    std::vector<double> alpha_;      // forward message: by regime, key up by level, then key down by level
+    std::vector<double> entering_;   // by frame in the ring, then regime, then level: the forward message into the frame, key summed out
     std::vector<float> x_;           // by sample in the ring, then level: x_k(l) less w z^2
     std::vector<double> z_;          // by sample in the ring: e / sigma_y
     std::vector<std::uint8_t> shift_;  // by sample in the ring: grid steps sigma^2 stands above the floor
     std::vector<double> top_;        // by sample in the ring: the largest of 0 and w z^2 + x_k(l), nats
-    std::vector<double> beta_;       // backward message: key up by level, then key down by level
+    std::vector<double> beta_;       // backward message: by regime, key up by level, then key down by level
     std::vector<double> belief_;     // by frame in the ring, then level: what its samples read
     // Blocks of frames over which the level is held (text-fast-1): by frame in the ring, the block's first frame and the step at
     // the frame's end (0 none, 1 slow, 2 fast); the block being filled; the mode and the fast walk's three-tap passes.
@@ -443,7 +458,7 @@ private:
     // the fast walk over a frame and over level_frame_s (where a tail keeps the frame long), as K[to][from]
     std::vector<double> fast_kernel_, fast_block_kernel_;
     double frame_s_ = 0.0;  // s
-    std::vector<double> beta_block_;  // the backward message at the end of the block being read back, key summed out
+    std::vector<double> beta_block_;  // the backward message at the end of the block being read back, key summed out, by regime
 
     // The tail (set_echo): on, its fall terms by position and table level, and its tail terms (rho / (1 + rho), ln(1 + rho)) by
     // position and table level.
