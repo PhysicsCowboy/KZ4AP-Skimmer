@@ -39,8 +39,7 @@ PATH first ([developing.md](docs/developing.md)).
 
 With no argument the app opens idle: press Open..., or enter your radio's
 serial number and press Start radio. The SDRplay API (3.x) must be installed
-for the radio. `--help` lists the options. The app reaches the network only
-when you press Download MASTER.SCP.
+for the radio. `--help` lists the options.
 
 ## More
 
