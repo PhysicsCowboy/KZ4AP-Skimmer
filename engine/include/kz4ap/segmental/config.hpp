@@ -296,6 +296,9 @@ struct SegmentalConfig {
     bool fist_precise_stretched = true;
     // on or off: the precise sigma for dots and dashes too; off, for element gaps alone (marks at the model's sigma).
     bool fist_precise_marks = true;
+    // probability: that a precise story goes on loose at a letter or word gap, ln p once (a fade or a sloppy letter); 0 leaves it out,
+    // a precise story then keeps its fist to the over's end.
+    double fist_precise_switch_prior = 0.0;
 
     // --- The front filter's widths (segmental_decoder.hpp) ---
 
