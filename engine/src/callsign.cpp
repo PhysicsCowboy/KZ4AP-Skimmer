@@ -794,13 +794,22 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         return none;
     };
     const auto word_at = [&](std::size_t i) -> std::string_view { return i == none ? std::string_view() : std::string_view(words[i].text); };
-    // Whether a call whose first word is `first` is read as the station calling CQ (CallReading::cq), past its repeats.
+    // Whether a call whose first word is `first` is read as the station calling CQ (CallReading::cq) and as the sender after DE
+    // (CallReading::de), past its repeats.
     const bool cq_garbled = options.cq_garbled != 0;
+    struct SenderMarks {
+        bool cq = false;
+        bool de = false;
+    };
+    const auto mark = [](CallReading& r, SenderMarks m) {
+        r.cq = m.cq;
+        r.de = m.de;
+    };
     const auto cq_of = [&](const std::string& text, std::size_t first) {
         std::size_t a = first;
         while (a > 0 && words[a - 1].text == text) --a;
         const std::size_t p1 = prev_index(a), p2 = prev_index(p1);
-        return cq_sender(word_at(p1), word_at(p2), word_at(prev_index(p2)), cq_garbled);
+        return SenderMarks{cq_sender(word_at(p1), word_at(p2), word_at(prev_index(p2)), cq_garbled), word_at(p1) == "DE"};
     };
     // The same for a piece of word i, given the tokens before it in the word, nearest first: those that are no copy of it and no stray
     // E, T, I, then the words before word i.
@@ -813,7 +822,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             p[n++] = t;
         }
         for (std::size_t j = prev_index(i); n < p.size() && j != none; j = prev_index(j)) p[n++] = word_at(j);
-        return cq_sender(p[0], p[1], p[2], cq_garbled);
+        return SenderMarks{cq_sender(p[0], p[1], p[2], cq_garbled), p[0] == "DE"};
     };
     // The frames tolerant of one garbled word a call has in words [first, last) (CallReading::loose_frame), past its repeats.
     const auto loose_of = [&](const std::string& text, const std::string& base, std::size_t first, std::size_t last) {
@@ -939,7 +948,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             emit(w, Reading::Whole, i, i + 1, role_of(w, i, i + 1), twice);
             if (out.size() > before_emit) {
                 out.back().qso_frame = frame_of(w, i, i + 1);
-                out.back().cq = cq_of(w, i);
+                mark(out.back(), cq_of(w, i));
             }
             direct = true;
         }
@@ -992,14 +1001,14 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 readings.push_back(s.text);
                 std::vector<std::string_view> earlier;
                 for (std::size_t e = a; e > 0; --e) earlier.push_back(segs[e - 1].text);
-                const bool cq = cq_in_word(earlier, s.text, i);
+                const SenderMarks marks = cq_in_word(earlier, s.text, i);
                 for (const std::string& text : readings) {
                     const std::size_t before_emit = out.size();
                     emit(text, how, i, i + 1, role_with(prev, next, a == 0, i), twice);
                     if (out.size() > before_emit) {
                         segmented = true;
                         out.back().qso_frame = qso_frame_from(prev, next, twice);
-                        out.back().cq = cq;
+                        mark(out.back(), marks);
                         if (timed) {
                             out.back().start_s = symbols[word.first + offset].start_s;
                             out.back().end_s = symbols[word.first + offset + text.size() - 1].end_s;
@@ -1029,7 +1038,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                     out.back().qso_frame = qso_frame_from(prev, next, twice);
                     std::vector<std::string_view> earlier;
                     for (std::size_t e = k; e > 0; --e) earlier.push_back(pieces[e - 1]);
-                    out.back().cq = cq_in_word(earlier, pieces[k], i);
+                    mark(out.back(), cq_in_word(earlier, pieces[k], i));
                 }
                 if (timed && out.size() > before_emit && offset + pieces[k].size() <= w.size() &&
                     w.compare(offset, pieces[k].size(), pieces[k]) == 0) {
@@ -1049,7 +1058,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 if (out.size() > before_emit) {
                     out.back().stripped_front = w.substr(0, n);
                     out.back().qso_frame = frame_of(rest, i, i + 1);
-                    out.back().cq = cq_of(rest, i);
+                    mark(out.back(), cq_of(rest, i));
                 }
             }
             if (stray_end(w.back())) {
@@ -1058,7 +1067,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 if (parse_call(rest)) emit(rest, Reading::Stripped, i, i + 1, role_of(rest, i, i + 1));
                 if (out.size() > before_emit) {
                     out.back().qso_frame = frame_of(rest, i, i + 1);
-                    out.back().cq = cq_of(rest, i);
+                    mark(out.back(), cq_of(rest, i));
                 }
             }
         }
@@ -1094,7 +1103,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 emit(joined, Reading::Joined, i, j + 1, role_of(joined, i, j + 1));
                 if (out.size() > before_emit) {
                     out.back().qso_frame = frame_of(joined, i, j + 1);
-                    out.back().cq = cq_of(joined, i);
+                    mark(out.back(), cq_of(joined, i));
                 }
                 // Sign-offs and rogers after a call (W4PM K, N4A K K, W4PM R R) are no letters of it: no cover.
                 bool sign_off = true;
@@ -1380,6 +1389,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     c.heard = c.heard || r.role != Role::Named;
     c.framed = c.framed || r.role == Role::Sender;
     c.cq = c.cq || r.cq;
+    c.de = c.de || r.de;
     const double margin = word ? r.margin_nats : 0.0;
     // A reading made by stripping a stray off the front gets no listed weight in the arbitration (CallSearchConfig::flat_stripped).
     const bool flat = !r.stripped_front.empty() &&
@@ -1942,6 +1952,7 @@ void CallSearch::update_row(const Candidate& c) {
     it->heard = c.heard;
     it->framed = c.framed;
     it->cq = c.cq;
+    it->de = c.de;
 }
 
 void CallSearch::prune(double now_s) {
@@ -2016,6 +2027,7 @@ std::vector<CallRow> CallSearch::candidates() const {
         r.heard = c.heard;
         r.framed = c.framed;
         r.cq = c.cq;
+        r.de = c.de;
         out.push_back(std::move(r));
     }
     std::sort(out.begin(), out.end(), [](const CallRow& a, const CallRow& b) { return a.freq_hz < b.freq_hz; });
@@ -2024,7 +2036,7 @@ std::vector<CallRow> CallSearch::candidates() const {
 
 std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> center_hz, std::optional<std::int64_t> start_unix_ms) {
     std::ostringstream out;
-    out << "call,base,freq_hz,freq_khz,first_s,reported_s,last_s,count,points,known,heard,framed,first_utc,last_utc,cq\n";
+    out << "call,base,freq_hz,freq_khz,first_s,reported_s,last_s,count,points,known,heard,framed,first_utc,last_utc,cq,de\n";
     char line[256];
     const auto utc = [&](double stream_s) {
         return start_unix_ms ? utc_text(*start_unix_ms + static_cast<std::int64_t>(std::llround(1000.0 * stream_s))) : std::string();
@@ -2034,7 +2046,7 @@ std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> ce
         std::snprintf(line, sizeof line, ",%.1f,%s,%.1f,%.1f,%.1f,%u,%.1f,%d,%d,%d,", r.freq_hz,
                       center_hz ? std::to_string(khz).c_str() : "", r.first_s, r.reported_s, r.last_s, r.count, r.points,
                       r.known ? 1 : 0, r.heard ? 1 : 0, r.framed ? 1 : 0);
-        out << r.call << ',' << r.base << line << utc(r.first_s) << ',' << utc(r.last_s) << ',' << (r.cq ? 1 : 0) << '\n';
+        out << r.call << ',' << r.base << line << utc(r.first_s) << ',' << utc(r.last_s) << ',' << (r.cq ? 1 : 0) << ',' << (r.de ? 1 : 0) << '\n';
     }
     return out.str();
 }

@@ -1332,8 +1332,8 @@ TEST(CallsCsv, ColumnsAndValues) {
     EXPECT_NE(csv.find("K1ABC/P,K1ABC,-1500.2"), std::string::npos);
     const std::string absolute = calls_csv({r}, 7031500.0);
     EXPECT_NE(absolute.find("7029.9"), std::string::npos);
-    EXPECT_NE(csv.find(",framed,first_utc,last_utc,cq\n"), std::string::npos);
-    EXPECT_NE(csv.find(",0,1,0,,,0\n"), std::string::npos);  // known, heard, framed; no times without a start; cq
+    EXPECT_NE(csv.find(",framed,first_utc,last_utc,cq,de\n"), std::string::npos);
+    EXPECT_NE(csv.find(",0,1,0,,,0,0\n"), std::string::npos);  // known, heard, framed; no times without a start; cq, de
 }
 
 TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
@@ -1342,7 +1342,7 @@ TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
     r.first_s = 12.25;
     r.last_s = 3600.0;
     const std::string csv = calls_csv({r}, std::nullopt, 1503338400093);  // 2017-08-21 18:00:00.093 UTC
-    EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z,0\n"), std::string::npos);
+    EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z,0,0\n"), std::string::npos);
 }
 
 TEST(Words, ANeighborsSymbolsEndAWordAndBelongToNone) {
@@ -3914,9 +3914,10 @@ TEST(CqFlag1, AGarbledCqOnlyAsTheVariant) {
     EXPECT_EQ(cq_flag("OK W1AW ", "W1AW", 1), 0);
 }
 
-TEST(CqFlag1, TheRowsFlagAndTheCsvColumn) {
-    // A call read once calling CQ keeps the flag through readings that are not; a call only answering never gets it. The flag
-    // changes no call: the same rows, points and signing with the garbled CQ's variant on or off.
+TEST(CqFlag1, TheRowsFlagsAndTheCsvColumns) {
+    // A call read once calling CQ keeps the flag through readings that are not; a call only answering never gets it; a call read
+    // after DE is flagged DE, calling CQ or not; one read only bare is neither. The flags change no call: the same rows, points and
+    // signing with the garbled CQ's variant on or off.
     const auto run = [](double garbled) {
         CallSearchConfig config;
         config.cq_garbled = garbled;
@@ -3927,14 +3928,22 @@ TEST(CqFlag1, TheRowsFlagAndTheCsvColumn) {
         s->text(1, 1000.0, "W1AW DE K1ABC K ", 40.0);
         s->text(1, 1000.0, "NQ DE K2XYZ K2XYZ K ", 60.0);
         s->text(1, 1000.0, "NQ DE K2XYZ K ", 80.0);
-        s->search.advance(200.0);
+        s->text(1, 1000.0, "TU K3LR ", 100.0);
+        s->text(1, 1000.0, "TU K3LR ", 120.0);
+        s->search.advance(300.0);
         return s;
     };
     const auto off = run(0.0), on = run(1.0);
     ASSERT_NE(off->row("K1ABC"), nullptr);
     ASSERT_NE(off->row("W1AW"), nullptr);
     ASSERT_NE(off->row("K2XYZ"), nullptr);
+    ASSERT_NE(off->row("K3LR"), nullptr);
     EXPECT_TRUE(off->row("K1ABC")->cq);
+    EXPECT_TRUE(off->row("K1ABC")->de);
+    EXPECT_TRUE(off->row("W1AW")->de);
+    EXPECT_TRUE(off->row("K2XYZ")->de);
+    EXPECT_FALSE(off->row("K3LR")->cq);
+    EXPECT_FALSE(off->row("K3LR")->de);
     EXPECT_FALSE(off->row("W1AW")->cq);
     EXPECT_TRUE(off->row("W1AW")->framed);
     EXPECT_FALSE(off->row("K2XYZ")->cq);
@@ -3945,16 +3954,37 @@ TEST(CqFlag1, TheRowsFlagAndTheCsvColumn) {
         ASSERT_NE(other, nullptr) << r.base;
         EXPECT_EQ(r.points, other->points) << r.base;
         EXPECT_EQ(r.framed, other->framed) << r.base;
+        EXPECT_EQ(r.de, other->de) << r.base;
         EXPECT_EQ(r.freq_hz, other->freq_hz) << r.base;
     }
     std::vector<CallRow> rows = off->search.calls();
     std::sort(rows.begin(), rows.end(), [](const CallRow& a, const CallRow& b) { return a.base < b.base; });
     const std::string csv = calls_csv(rows);
-    EXPECT_NE(csv.find(",first_utc,last_utc,cq\n"), std::string::npos);
+    EXPECT_NE(csv.find(",first_utc,last_utc,cq,de\n"), std::string::npos);
     EXPECT_NE(csv.find("\nK1ABC,K1ABC,"), std::string::npos);
-    EXPECT_NE(csv.find(",,,1\nK2XYZ,K2XYZ,"), std::string::npos);  // K1ABC's row ends in cq 1 (no times without a start)
-    EXPECT_NE(csv.find(",,,0\nW1AW,W1AW,"), std::string::npos);    // K2XYZ's in 0
-    EXPECT_EQ(csv.substr(csv.size() - 4), ",,0\n");                // and W1AW's
+    EXPECT_NE(csv.find(",,,1,1\nK2XYZ,K2XYZ,"), std::string::npos);  // K1ABC's row ends in cq 1, de 1 (no times without a start)
+    EXPECT_NE(csv.find(",,,0,1\nK3LR,K3LR,"), std::string::npos);    // K2XYZ's in 0, 1
+    EXPECT_NE(csv.find(",,,0,0\nW1AW,W1AW,"), std::string::npos);    // K3LR's in 0, 0
+    EXPECT_EQ(csv.substr(csv.size() - 6), ",,0,1\n");                 // and W1AW's in 0, 1
     for (const CallRow& r : off->search.candidates())
-        if (r.base == "K1ABC") EXPECT_TRUE(r.cq);
+        if (r.base == "K1ABC") EXPECT_TRUE(r.cq && r.de);
+}
+
+TEST(CqFlag1, TheSenderAfterDe) {
+    // DE right before the call, past its repeats and stray letters, in any reading; a garbled DE, DE after the call, or none is not.
+    const auto de = [](const std::string& text, const std::string& base) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.segment_joined = 1;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == base) found = std::max(found, r.de ? 1 : 0);
+        return found;
+    };
+    for (const char* text : {"K1ABC DE W1AW K ", "DE W1AW ", "CQ CQ DE W1AW W1AW K ", "DE E W1AW ", "DEW1AW ", "DE W 1AW ", "DE EW1AW ",
+                             "K1ABCDEW1AW "})
+        EXPECT_EQ(de(text, "W1AW"), 1) << text;
+    for (const char* text : {"CQ W1AW ", "W1AW DE K1ABC ", "B W1AW ", "NE W1AW ", "TU W1AW ", "W1AW K "})
+        EXPECT_EQ(de(text, "W1AW"), 0) << text;
 }

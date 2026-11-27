@@ -162,6 +162,9 @@ struct CallReading {
     // CQ (CQ DX K1ABC, CQ CWT K1ABC); or that word is DE and the words before DE are so, or are CQ and any one other word that is no
     // call (CQ CQ DE K1ABC, CQ EU DE K1ABC; not CQ W1AW DE K1ABC). CQCQ and TESTTEST count as CQ and TEST; with ReadOptions::cq_garbled, a word one edit from them too.
     bool cq = false;
+    // Read as the sender after DE (cq-flag-1; a heuristic, read only into CallRow::de): past its repeats and stray E, T, I, the word
+    // before it is DE (K1ABC DE W1AW, DE W1AW, CQ DE W1AW). A garbled DE is none.
+    bool de = false;
 };
 
 // The kinds of a frame tolerant of one garbled word (CallReading::loose_frame), each its own bit.
@@ -661,6 +664,9 @@ struct CallRow {
     // that it never goes back to false: the CSV's column `cq`. A heuristic, for comparison with CW Skimmer's CQ-tagged spots and the
     // Reverse Beacon Network, which spots only stations calling CQ; nothing the stage decides reads it.
     bool cq = false;
+    // Some reading of it was read as the sender after DE (CallReading::de), likewise: the CSV's column `de`, for comparison with CW
+    // Skimmer's spots tagged DE (D1a's strata: CQ; DE and not CQ; neither). Nothing the stage decides reads it.
+    bool de = false;
 };
 
 // Whether the call signed: some reading of it had the role Sender (CallRow::framed). The list's option "signed calls only" shows these
@@ -737,6 +743,7 @@ private:
         bool heard = false;
         bool framed = false;
         bool cq = false;  // CallRow::cq
+        bool de = false;  // CallRow::de
         bool covers = false;  // some occurrence covers a fragment (Occurrence::covers)
         // Its form's marks (ParsedCall): the forms with their own bar when unlisted (CallSearchConfig::unusual_form and the like).
         bool special = false;
@@ -858,7 +865,7 @@ private:
 
 // The list as the scoring tool (training/kz4ap_proto/calls_score.py) reads it: CSV, a header line, one row per call. center_hz, when
 // the radio's frequency is known, adds the absolute frequency; start_unix_ms, the stream's first sample in ms since 1970 UTC when
-// known, adds first_utc and last_utc (ISO 8601); the columns stay, empty, when they are not. The last column, `cq`, is CallRow::cq.
+// known, adds first_utc and last_utc (ISO 8601); the columns stay, empty, when they are not. The last two columns, `cq` and `de`, are CallRow::cq and CallRow::de.
 std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> center_hz = std::nullopt,
                       std::optional<std::int64_t> start_unix_ms = std::nullopt);
 

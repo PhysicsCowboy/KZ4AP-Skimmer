@@ -168,14 +168,14 @@ int main(int argc, char** argv) {
         std::ofstream readings;
         if (!o.readings.empty()) {
             readings.open(o.readings);
-            readings << "call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,loose_frame,cq\n";
+            readings << "call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,loose_frame,cq,de\n";
             stage.set_reading_log([&](const CallReading& r, double freq_hz) {
                 static constexpr const char* kHow[] = {"whole", "glued", "stripped", "joined"};
                 static constexpr const char* kRole[] = {"unknown", "sender", "named"};
                 readings << r.full << ',' << kHow[static_cast<int>(r.reading)] << ',' << kRole[static_cast<int>(r.role)] << ',' << (r.doubled ? 1 : 0) << ','
                          << r.start_s << ',' << r.end_s << ',' << freq_hz << ',' << r.margin_nats  // nats; -1: unknown
                          << ',' << (r.qso_frame ? 1 : 0) << ',' << r.loose_frame  // loose_frame: LooseFrame's bits, 0 none
-                         << ',' << (r.cq ? 1 : 0) << '\n';
+                         << ',' << (r.cq ? 1 : 0) << ',' << (r.de ? 1 : 0) << '\n';
             });
         }
         double stage_s = 0.0, channel_seconds = 0.0, stream_s = 0.0;

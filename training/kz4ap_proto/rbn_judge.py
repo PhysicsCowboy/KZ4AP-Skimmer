@@ -46,12 +46,14 @@ A spotted word with no base call's form (the RBN's own busts, W6SSEQP; S5S) is m
 A run's FILE is our call list (kz4ap-calls --out or kz4ap-skimmer --calls: its `base` column) or CW Skimmer's telnet spots
 (`DX de ...` lines, an optional leading local time; the call is the word after the frequency). Its kind is read from its first lines.
 
-With `--cq` the table gains, after the run columns, one column per run, `LABEL_cq` (1 or 0, every row): whether that run read the
-call as a station calling CQ at least once. For our list, its column `cq` (CallRow::cq, a heuristic: docs/signal-processing.md, A.12);
-a list without the column is refused, since it would read as no CQ at all. For CW Skimmer, any spot of the base call whose tag, the
-field after `WPM`, is `CQ` (its other tag is `DE`; most spots have none). The counts can then be taken over the calls with the flag or
-without it (`counts(..., cq=True)` or `cq=False`). The RBN spots only stations calling CQ, so for the flagged calls it is nearly a
-complete judge (CW Skimmer's no-list calls on checkpoint 5's 23 real recordings: 683 of its 688 CQ-tagged ones confirmed).
+With `--cq` the table gains, after the run columns, two columns per run, `LABEL_cq` for each run and then `LABEL_de` for each run
+(1 or 0, every row): whether that run read the call as a station calling CQ at least once, and as the sender after DE at least once.
+For our list, its columns `cq` and `de` (CallRow::cq and CallRow::de, heuristics: docs/signal-processing.md, A.12); a list without
+them is refused, since it would read as no CQ or DE at all. For CW Skimmer, any spot of the base call whose tag, the field after
+`WPM`, is `CQ`, or `DE` (most spots have none). The counts can then be taken by flag (`counts(..., cq=True)`, `cq=False, de=True`) and
+each row given its stratum (`stratum`): `cq` when the run flagged it CQ, whatever its DE; else `de` when flagged DE; else `neither`.
+The RBN spots only stations calling CQ, so for the CQ stratum it is nearly a complete judge (CW Skimmer's no-list calls on checkpoint
+5's 23 real recordings: 683 of its 688 CQ-tagged ones confirmed).
 """
 
 from __future__ import annotations
@@ -77,6 +79,8 @@ MISREADS = ("misread_window", "misread_day")
 _SPOT_LINE = re.compile(r"^\s*(?:\d\d:\d\d:\d\d(?:\.\d+)?\s+)?DX\s+de\s+\S*\s+(-?\d+(?:\.\d+)?)\s+(\S+)", re.IGNORECASE)
 _SPOT_TAG = re.compile(r"\bWPM\s+([A-Z]+)\s+\d{4}Z")   # CW Skimmer's tag, CQ or DE, between the speed and the UTC time
 CQ_SUFFIX = "_cq"
+DE_SUFFIX = "_de"
+STRATA = ("cq", "de", "neither")
 
 
 @dataclass(frozen=True)
@@ -196,11 +200,12 @@ def us_license(call: str, licenses: dict[str, str]) -> str:
     return licenses.get(call, "never") if US_FORM.match(call) else ""
 
 
-def columns(run_labels: list[str], known: bool = False, us: bool = False, cq: bool = False) -> list[str]:
+def columns(run_labels: list[str], known: bool = False, us: bool = False, cq: bool = False, de: bool = False) -> list[str]:
     """The table's header: with a known-call list `in_known_list`, with the FCC's licenses `us_license`, after one_edit_from; with
-    `cq`, a column LABEL_cq per run after the run columns."""
+    `cq`, a column LABEL_cq per run after the run columns, and with `de` a column LABEL_de per run after those."""
     return (list(COLUMNS) + ([KNOWN_COLUMN] if known else []) + ([US_COLUMN] if us else []) + list(run_labels)
-            + ([label + CQ_SUFFIX for label in run_labels] if cq else []))
+            + ([label + CQ_SUFFIX for label in run_labels] if cq else [])
+            + ([label + DE_SUFFIX for label in run_labels] if de else []))
 
 
 def north_american_window_calls(spots: list[Spot], window: Window) -> set[str]:
@@ -225,21 +230,31 @@ def read_run(path: str | Path) -> set[str]:
 def read_run_cq(path: str | Path) -> set[str]:
     """The base calls a run read as a station calling CQ: our call list's rows with `cq` 1, or CW Skimmer's calls with a spot tagged
     CQ. A call list without the column `cq` (one written before cq-flag-1) is refused."""
+    return _read_run_flag(path, "cq")
+
+
+def read_run_de(path: str | Path) -> set[str]:
+    """The base calls a run read as the sender after DE: our call list's rows with `de` 1, or CW Skimmer's calls with a spot tagged
+    DE. A call list without the column `de` is refused."""
+    return _read_run_flag(path, "de")
+
+
+def _read_run_flag(path: str | Path, flag: str) -> set[str]:
     text = Path(path).read_text(encoding="utf-8", errors="replace")
     first = text.lstrip("\ufeff").split("\n", 1)[0]
     header = [c.strip() for c in first.split(",")]
     if "," in first and "base" in header:
-        if "cq" not in header:
-            raise ValueError(f"{path}: a call list with no column cq (written before cq-flag-1)")
+        if flag not in header:
+            raise ValueError(f"{path}: a call list with no column {flag} (written before cq-flag-1)")
         return {r["base"].strip() for r in csv.DictReader(text.lstrip("\ufeff").splitlines())
-                if r.get("base", "").strip() and (r.get("cq") or "").strip() == "1"}
+                if r.get("base", "").strip() and (r.get(flag) or "").strip() == "1"}
     calls = set()
     for line in text.splitlines():
         m = _SPOT_LINE.match(line)
         if not m:
             continue
         tag = _SPOT_TAG.search(line, m.end())
-        if tag and tag.group(1).upper() == "CQ":
+        if tag and tag.group(1).upper() == flag.upper():
             word = m.group(2).upper()
             calls.add(base_call(word) or word)
     return calls
@@ -247,9 +262,10 @@ def read_run_cq(path: str | Path) -> set[str]:
 
 def rows(recording: str, role: str, runs: dict[str, set[str]], spots: list[Spot], window: Window,
          na_window: bool = False, known: set[str] | None = None, us: dict[str, str] | None = None,
-         cq: dict[str, set[str]] | None = None) -> list[list]:
+         cq: dict[str, set[str]] | None = None, de: dict[str, set[str]] | None = None) -> list[list]:
     """The table's rows for one recording, sorted by call; with `known` and `us`, each row's membership after one_edit_from; with
-    `cq` (each run's CQ calls, read_run_cq, by the runs' labels), a 0/1 column per run after the run columns."""
+    `cq` (each run's CQ calls, read_run_cq, by the runs' labels) a 0/1 column per run after the run columns, and with `de` (read_run_de)
+    one more per run after those."""
     bases = set().union(*runs.values()) if runs else set()
     if na_window:
         bases |= north_american_window_calls(spots, window)
@@ -261,25 +277,34 @@ def rows(recording: str, role: str, runs: dict[str, set[str]], spots: list[Spot]
                    + ([int(b in known)] if known is not None else [])
                    + ([us_license(b, us)] if us is not None else [])
                    + [int(b in calls) for calls in runs.values()]
-                   + ([int(b in cq.get(label, set())) for label in runs] if cq is not None else []))
+                   + ([int(b in cq.get(label, set())) for label in runs] if cq is not None else [])
+                   + ([int(b in de.get(label, set())) for label in runs] if de is not None else []))
     return out
 
 
 def write_rows(path: str | Path, run_labels: list[str], table: list[list], append: bool = False, known: bool = False,
-               us: bool = False, cq: bool = False) -> None:
+               us: bool = False, cq: bool = False, de: bool = False) -> None:
     path = Path(path)
     new = not (append and path.exists())
     with path.open("w" if new else "a", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         if new:
-            w.writerow(columns(run_labels, known, us, cq))
+            w.writerow(columns(run_labels, known, us, cq, de))
         w.writerows(table)
 
 
-def counts(table_rows: list[dict], column: str, cq: bool | None = None) -> dict[str, int]:
+def stratum(row: dict, column: str) -> str:
+    """A row's stratum for run `column`: `cq` when the run flagged the call CQ (its DE flag aside), else `de` when it flagged it DE, else
+    `neither`."""
+    if str(row[column + CQ_SUFFIX]) == "1":
+        return "cq"
+    return "de" if str(row[column + DE_SUFFIX]) == "1" else "neither"
+
+
+def counts(table_rows: list[dict], column: str, cq: bool | None = None, de: bool | None = None) -> dict[str, int]:
     """calls, confirmed (rbn_window), unconfirmed and each class, over the rows whose `column` is 1; with an `in_known_list` column
     also unknown_listed, unknown_unlisted and misread_listed; with a `us_license` column also us_never and unknown_us_active. With
-    `cq` True or False, only the rows whose `column`_cq is 1, or 0: the run's calls with the CQ flag, or without it."""
+    `cq` True or False, only the rows whose `column`_cq is 1, or 0: the run's calls with the CQ flag, or without it; `de` likewise."""
     listed = bool(table_rows) and KNOWN_COLUMN in table_rows[0]
     licensed = bool(table_rows) and US_COLUMN in table_rows[0]
     c = {"calls": 0, "confirmed": 0, "unconfirmed": 0, **{k: 0 for k in CLASSES}}
@@ -291,6 +316,8 @@ def counts(table_rows: list[dict], column: str, cq: bool | None = None) -> dict[
         if str(r[column]) != "1":
             continue
         if cq is not None and (str(r[column + CQ_SUFFIX]) == "1") != cq:
+            continue
+        if de is not None and (str(r[column + DE_SUFFIX]) == "1") != de:
             continue
         c["calls"] += 1
         c[r["class"]] += 1
@@ -319,11 +346,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--na-window", action="store_true", help="add North American skimmers' window calls as rows")
     p.add_argument("--known", type=Path, help="a known-call list (MASTER.SCP's form): adds in_known_list and splits the counts")
     p.add_argument("--us-licenses", type=Path, help="the FCC's HD.dat (l_amat.zip): adds us_license and its counts")
-    p.add_argument("--cq", action="store_true", help="add each run's CQ flag (LABEL_cq) and its counts with the flag and without")
+    p.add_argument("--cq", action="store_true",
+                   help="add each run's CQ and DE flags (LABEL_cq, LABEL_de) and its counts by stratum: CQ, DE and not CQ, neither")
     p.add_argument("--out", type=Path)
     p.add_argument("--append", action="store_true", help="append to --out without a header if it exists")
     a = p.parse_args(argv)
-    runs, cq = {}, {}
+    runs, cq, de = {}, {}, {}
     for item in a.run:
         label, sep, path = item.partition("=")
         if not sep:
@@ -331,19 +359,21 @@ def main(argv: list[str] | None = None) -> int:
         runs[label] = read_run(path)
         if a.cq:
             cq[label] = read_run_cq(path)
+            de[label] = read_run_de(path)
     window = Window(parse_utc(a.start), a.seconds, a.center_khz)
     known = read_known(a.known) if a.known else None
     us = read_us_licenses(a.us_licenses) if a.us_licenses else None
-    table = rows(a.recording, a.role, runs, read_rbn(a.rbn), window, a.na_window, known, us, cq if a.cq else None)
+    table = rows(a.recording, a.role, runs, read_rbn(a.rbn), window, a.na_window, known, us, cq if a.cq else None,
+                 de if a.cq else None)
     if a.out:
-        write_rows(a.out, list(runs), table, a.append, known is not None, us is not None, a.cq)
-    named = [dict(zip(columns(list(runs), known is not None, us is not None, a.cq), map(str, r))) for r in table]
+        write_rows(a.out, list(runs), table, a.append, known is not None, us is not None, a.cq, a.cq)
+    named = [dict(zip(columns(list(runs), known is not None, us is not None, a.cq, a.cq), map(str, r))) for r in table]
     for label in runs:
         c = counts(named, label)
         print(f"{a.recording} {label}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
         if a.cq:
-            for flag, name in ((True, "cq"), (False, "not cq")):
-                c = counts(named, label, cq=flag)
+            for name, flags in (("cq", (True, None)), ("de, not cq", (False, True)), ("neither", (False, False))):
+                c = counts(named, label, *flags)
                 print(f"{a.recording} {label} {name}: " + ", ".join(f"{k} {v}" for k, v in c.items()))
     return 0
 
