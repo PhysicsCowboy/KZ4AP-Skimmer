@@ -4049,3 +4049,93 @@ TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
         EXPECT_EQ(r.points, off->row(r.base)->points) << r.base;
     }
 }
+
+namespace {
+
+// Symbols for TEST, a pause of pause_s, then the call's words, each character char_s long and the words char_s apart; with untimed,
+// the call's characters all at one instant (no duration).
+std::vector<DecodedSymbol> paced(const std::vector<std::string>& after, double char_s, double pause_s, bool untimed = false) {
+    std::vector<DecodedSymbol> out;
+    double t = 0.0;
+    const auto word = [&](const std::string& w, bool still) {
+        for (const char c : w) {
+            DecodedSymbol s;
+            s.text = std::string(1, c);
+            s.start_s = t;
+            s.end_s = still ? t : t + char_s;
+            if (!still) t += char_s;
+            out.push_back(s);
+        }
+    };
+    const auto space = [&](double gap_s) {
+        DecodedSymbol s;
+        s.text = " ";
+        s.start_s = t;
+        s.end_s = t + gap_s;
+        t += gap_s;
+        out.push_back(s);
+    };
+    word("TEST", false);
+    space(pause_s);
+    for (const std::string& w : after) {
+        word(w, untimed);
+        space(char_s);
+    }
+    return out;
+}
+
+int paced_cq(const std::vector<DecodedSymbol>& s, const std::string& base, double gap_spaces) {
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.cq_max_gap_spaces = gap_spaces;
+    int found = -1;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+    return found;
+}
+
+}  // namespace
+
+TEST(CqFlag1, TheGapRuleScalesWithTheSendersSpeed) {
+    // A 3 s pause after TEST: at 0.1 s a character W3ABC's word space is 7 x 0.5 s / 59 dits = 0.059 s, so 3 s is 51 of them and the
+    // frame is none at 10; at 1 s a character the space is 0.59 s and 3 s is 5.1 of them, inside 10.
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 0.1, 3.0), "W3ABC", 10.0), 0);
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 1.0, 3.0), "W3ABC", 10.0), 1);
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 0.1, 3.0), "W3ABC", 0.0), 1);  // no limit
+}
+
+TEST(CqFlag1, AnUntimedCallKeepsItsFrame) {
+    // The call's word of no duration gives no word space to measure by: the gap is not tested, whatever the earlier words' times.
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 0.1, 3.0, true), "W3ABC", 10.0), 1);
+    std::vector<DecodedSymbol> none = paced({"W3ABC", "K"}, 0.1, 3.0);
+    for (DecodedSymbol& s : none) s.start_s = s.end_s = 0.0;
+    EXPECT_EQ(paced_cq(none, "W3ABC", 10.0), 1);
+}
+
+TEST(CqFlag1, APauseBetweenTheCallsRepeats) {
+    // The frame is measured from the call's first copy past its repeats: TEST W3ABC, a pause, W3ABC again, flags both copies; a pause
+    // before the first copy does not.
+    std::vector<DecodedSymbol> s = paced({"W3ABC"}, 0.1, 0.1);
+    std::vector<DecodedSymbol> again = paced({"W3ABC"}, 0.1, 0.1);  // to append: the call after a 3 s pause
+    const double shift = s.back().end_s + 3.0;
+    for (std::size_t i = 4; i < again.size(); ++i) {  // past TEST: the pause symbol, then W3ABC and its space
+        DecodedSymbol x = again[i];
+        x.start_s += shift;
+        x.end_s += shift;
+        if (i == 4) x.text = " ";
+        s.push_back(x);
+    }
+    const std::vector<Word> w = words_of(s);
+    ASSERT_EQ(w.size(), 3u);  // TEST W3ABC W3ABC
+    ReadOptions options;
+    options.cq_max_gap_spaces = 10.0;
+    int flagged = 0, readings = 0;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options)) {
+        if (r.base != "W3ABC" || r.reading != Reading::Whole) continue;
+        ++readings;
+        flagged += r.cq ? 1 : 0;
+    }
+    EXPECT_EQ(readings, 2);
+    EXPECT_EQ(flagged, 2);
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "W3ABC"}, 0.1, 3.0), "W3ABC", 10.0), 0);
+}

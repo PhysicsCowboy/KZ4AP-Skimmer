@@ -850,7 +850,8 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             const double dits = morse_dits(cw.text);
             const double space_s = dits > 0.0 ? 7.0 * (cw.end_s - cw.start_s) / dits : 0.0;
             double later_s = call_start_s;
-            for (int t = 0; t < k && m.cq; ++t) {
+            // An untimed call (its word of no duration: no word space to measure by) keeps its frame (the re-review of cq-flag-1).
+            for (int t = 0; t < k && m.cq && space_s > 0.0 && std::isfinite(space_s); ++t) {
                 if (later_s - p[static_cast<std::size_t>(t)].end_s > options.cq_max_gap_spaces * space_s) m.cq = false;
                 later_s = p[static_cast<std::size_t>(t)].start_s;
             }
