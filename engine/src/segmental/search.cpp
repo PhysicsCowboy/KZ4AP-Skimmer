@@ -342,6 +342,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.mark_hi = mark_hi(f);
         r.gap_hi = gap_hi(f);
         r.stretched = stretch_of(f) > 1.0;
+        if (precise_of(f)) r.twin = first_fist(speed_of(f)) + (f - first_of_group(group_of(f)));
         ChangeRow& c = change_rows_[static_cast<std::size_t>(f)];
         c.stretch_down = stretch_down[static_cast<std::size_t>(f)];
         c.stretch_up = stretch_up[static_cast<std::size_t>(f)];
@@ -798,6 +799,9 @@ void Search::Impl::boundary(std::int64_t j) {
     double best_dropped = -kInf;
     std::int32_t best_dropped_text = viterbi::SharedText::kEmpty;
 
+    // Where the channel's tail is on, no precise fist goes on (weak-fist-1; SegmentalConfig::fist_precise_under_tail).
+    const bool precise_off = !config.fist_precise_under_tail && sums.tail_length(j) > 0;
+
     // 1. The open elements: each offers its ends here, and its partial score.
     for (std::int32_t index = 0; index < gap_count; ++index) {
         const Element& e = gaps[static_cast<std::size_t>(index)];
@@ -819,14 +823,18 @@ void Search::Impl::boundary(std::int64_t j) {
                       index, kEndElement, stamp);
             if (letter_ends || word_ends) {
                 const double letter = ended_gap + model.letter_end(node) + letter_start;
+                // A precise story goes on loose at a letter or word gap where the channel's tail is on (weak-fist-1): the next letter
+                // opens at its loose twin, whose letter and word gaps are its own.
+                const int next_fist = row.twin >= 0 && precise_off ? row.twin : static_cast<int>(e.speed);
+                const std::size_t letter_slot = static_cast<std::size_t>(next_fist) * nodes;
                 if (letter_ends)
-                    offer(mark_table, mark_second, mark_touched, first_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
+                    offer(mark_table, mark_second, mark_touched, letter_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
                 if (word_ends)
-                    offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
+                    offer(mark_table, mark_second, mark_touched, letter_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
                 // A change of spacing (farnsworth-1), off the hot path: only where the story has a letter or word end of its own,
                 // which the local test reads against (review of farnsworth-1, M1). Never true with the change off (an empty range).
                 if (length >= row.change_lo && length <= row.change_hi)
-                    offer_changes(e.speed, index, length, letter,
+                    offer_changes(next_fist, index, length, letter,
                                   std::max(letter_ends ? -letter_gap_cost + end_cost(lg, length) : -kInf,
                                            word_ends ? -word_gap_cost + end_cost(wg, length) : -kInf), stamp);
             }
@@ -864,13 +872,11 @@ void Search::Impl::boundary(std::int64_t j) {
             }
         } else {  // a birth's first mark: the best speed's survival, and its end offers every speed, each at g = 1 here
             const std::span<const ModelTables::OpenEnd> ends = model.open_ends(length);
-            // No precise fist where the channel's tail is on (weak-fist-1): its scatter moves the edges the precise fist reads.
-            const bool precise_allowed = config.fist_precise_under_tail || sums.tail_length(j) == 0;
             if (!ends.empty()) {
                 const double ended = e.base + mark_end + model.log_first_speed() + model.log_plain() +
                                      (length < kEdgeCount ? correction(false, length, j) : 0.0);
                 for (const ModelTables::OpenEnd& open : ends) {
-                    if (open.precise && !precise_allowed) continue;
+                    if (open.precise && precise_off) continue;  // no precise fist under the channel's tail
                     const double end = ended + open.log_end;
                     if (open.weighted) {
                         stretched.push_back(Stretched{end, index, open.group, open.child, true, open.stretched});

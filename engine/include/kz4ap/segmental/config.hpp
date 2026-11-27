@@ -305,10 +305,11 @@ struct SegmentalConfig {
     // (f_D 6 to 10 Hz) broke within an over and went on at g = 1, adding 57 to 76 word spaces to W1AW's 10 WPM passage; 0.1 and 0.2
     // read it as without the precise fist, 0.05 did not; 0.2 lost ear06's short letter gaps again (12 edits against 8 at 0.1).
     double fist_precise_tail = 0.1;
-    // on or off: a precise fist offered where the channel's tail (echo_*) is on too; off, a birth or a rescue there takes the loose
-    // fists only (the tail's scatter, and the tail model's error where its level is another station's, move the edges the precise
-    // fist reads). Heuristic chosen by measurement: on, a weaker station after a strong one with a tail read its first words as rows
-    // of E and T (CER up to 0.59, SegmentalTail's tests), at every prior from 0.02 to 0.5.
+    // on or off: a precise fist where the channel's tail (echo_*) is on too; off, there a birth or a rescue takes the loose fists only
+    // and a precise story goes on at its loose twin from its next letter or word gap (the tail's scatter, and the tail model's error
+    // where its level is another station's, move the edges the precise fist reads). Heuristic chosen by measurement: on, a weaker
+    // station after a strong one with a tail read its first words as rows of E and T (CER up to 0.59, SegmentalTail's tests) at every
+    // prior from 0.02 to 0.5, and one caller of 12 between a run station's turns.
     bool fist_precise_under_tail = false;
 
     // --- The front filter's widths (segmental_decoder.hpp) ---

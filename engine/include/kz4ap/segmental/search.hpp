@@ -124,6 +124,9 @@ public:
         int change_lo = 1;
         int change_hi = 0;
         bool stretched = false;  // g above 1
+        // A precise fist's loose twin (weight 0 at the same speed and stretch, the model's sigmas), at which its story goes on from a
+        // letter or word gap where the channel's tail is on (SegmentalConfig::fist_precise_under_tail off); -1 for a loose fist.
+        int twin = -1;
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     // A fist's change of spacing (SegmentalConfig::gap_stretch_change_prior; farnsworth-1).
