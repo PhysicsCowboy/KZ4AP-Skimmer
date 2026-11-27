@@ -3544,10 +3544,12 @@ TEST(ShortBusts2, AnUnprovenTrackTakesBackItsReadings) {
 TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
     // K5IU costs 14.65 nats as noise text, K1ABC 19.52. With cheap_bare_nats 16 K5IU read bare twice (an unrelated word after it,
     // so not sent twice) is not reported, three times it is, and signed twice it is (the framed bar); K1ABC read bare twice still is.
+    // The pair frame is off here: K5IU OK K5IU OK is the call and the next word resent, a loose frame (frames-1), below.
     EXPECT_NEAR(noise_text_nats("K5IU"), 14.65, 0.01);
-    const auto run = [](double nats, const std::string& text, const std::string& call, int times) {
+    const auto run = [](double nats, const std::string& text, const std::string& call, int times, double pair = 0.0) {
         CallSearchConfig config;
         config.cheap_bare_nats = nats;
+        config.frame_pair = pair;
         Stage s(config);
         s.born(1, 1000.0);
         for (int k = 0; k < times; ++k) s.text(1, 1000.0, text, 20.0 * k);
@@ -3559,6 +3561,7 @@ TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
     EXPECT_TRUE(run(16.0, "K5IU OK ", "K5IU", 3));
     EXPECT_TRUE(run(16.0, "DE K5IU ", "K5IU", 2));
     EXPECT_TRUE(run(16.0, "K1ABC OK ", "K1ABC", 2));
+    EXPECT_TRUE(run(16.0, "K5IU OK ", "K5IU", 2, 1.0));  // the default: loosely framed by the pair
 }
 
 TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {

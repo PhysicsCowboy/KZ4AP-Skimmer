@@ -1,11 +1,11 @@
 # Signal Processing Pipeline
 
-How KZ4AP Skimmer turns a radio's I/Q samples into Morse text. It covers the stages before the decoders (sections 1–7)
+How KZ4AP Skimmer turns a radio's I/Q samples into Morse text: the stages before the decoders (sections 1–7)
 and, in full, the chains under development or discussion: the segmental
 decoder (8e), its live operation (10), the callsign stage
-(11), and the viterbi decoder with the model the two share (8d). Every other chain gets a short summary pointing to its
+(11), and the viterbi decoder with the model the two share (8d); every other chain in a short summary pointing to its
 appendix. Every value carries its unit and its class: **derived**
-(it follows from the mathematics), **measured** (set by an experiment),
+(follows from the mathematics), **measured** (set by an experiment),
 **heuristic** (a judgment call; "chosen by measurement" where a test set
 picked among candidates), **placeholder** (kept until an experiment settles
 it), **owner** (the owner's decision) or **sourced** (from a named
@@ -60,10 +60,9 @@ I/Q (fs) ─┬─► spectrum analyzer ─┬─► signal detector ─► trac
                                                 callsign stage ─► list of calls
 ```
 
-The input is the radio's 192 kHz band or a receiver's audio made analytic (section 1). The **spectrum
-analyzer and detector** (every 21.33 ms; segmental's, 85.3 ms) make each station a *track*; the
-**channelizer** cuts it a stream about ±150 Hz wide at 1500 samples/s, and a **decoder** per channel
-turns it into characters (five decoders, section 8).
+Input: the radio's 192 kHz band or a receiver's analytic audio (1). The **analyzer and detector** make each station a
+*track* (4, 6); the **channelizer** cuts it a stream of about ±150 Hz at 1500 samples/s (7); a **decoder** per channel, one
+of five, makes characters (8).
 
 ## 1. Input
 
@@ -171,9 +170,8 @@ below the threshold, and dies after **10 s** inactive. At most **400**
 tracks; a stronger newcomer replaces the weakest. A variant, off: no track within
 30 Hz × 10^((ΔL − 12 dB)/20) of one ΔL dB stronger (A.6).
 
-**Copies of a neighbor.** A channel ±150 Hz wide hears a strong station
-tens of Hz away; its own station silent, or none, its decoder prints
-the neighbor's text: a second row of one station. Once a second each track
+**Copies of a neighbor.** A channel ±150 Hz wide prints a strong neighbor's
+text when its own station is silent or absent: a second row of one station. Once a second each track
 W is compared with each older, proven track S within 150 Hz and **15 dB**
 or more above it at the detector. e is a decoder's mean envelope power at
 its leading filter per 21.33 ms block (FS²), x the last **6 s** of it less
@@ -196,8 +194,8 @@ Appendix: A.6.
 
 ## 7. Channelizer: one stream per station
 
-For each track the channelizer makes its decoder's stream: in effect it
-shifts the station to 0 Hz, low-pass filters and keeps one sample in 128: **r = 1500 samples/s**.
+For each track the channelizer shifts the station to 0 Hz, low-pass filters and keeps one
+sample in 128 (in effect: below): its decoder's stream, **r = 1500 samples/s**.
 
 - **Center.** The track's birth frequency rounded to a bin (±11.7 Hz); for
   Envelope, Matched and the bank it never moves, nor reads the time before.
@@ -346,7 +344,7 @@ the filter's dot, Δ and the fastest dot; the slowest stays within a step:
 
 Taps and bandwidths derived; m = 2 selectable; edges at m = 3 E = T/4 = 9 ms (heuristic). Below, m = 1's values; others: A.8e.
 
-**Stage 1: channel, filter, samples.** As section 8d. No sample is pushed while N₀ = 0.
+**Stage 1: channel, filter, samples.** As section 8d.
 
 **Stage 2: the channel's floor.** A key-up sample scores 0 at whatever noise it is told; told 4.8 dB or more below the channel's
 real floor (the hiss reads quiet bins ±2 kHz around), a story earns by bridging gaps (measured). So, per sample,
@@ -367,8 +365,8 @@ its peak over 0.2 s (9 blocks), per stream; P_k the spectrum's bins |k| = 3 to 1
 derived; +3 dB re the leak and 0.2 s by measurement; 60 Hz, 320 Hz heuristics. A strong station's own keying, spread by the
 analyzer, reads as such a leak (noise only, stage 3); a variant subtracts it (A.8e).
 
-*The channel's tail.* Scattered power follows a mark's fall (the owner's 80 m clips: −10 to
-−15 dB re the mark for 40 ms, incoherent, 0.06 to 0.24 dB per dB of the mark's power). Per stream, runs above +10 dB re F
+*The channel's tail.* Incoherent scattered power follows a mark's fall (the owner's 80 m clips: −10 to
+−15 dB re the mark for 40 ms, hardly following its level; A.8e). Per stream, runs above +10 dB re F
 with median M ≥ +20 dB re F give e² − F from their last sample ≥ M/4 (h = 7, the template's half point; derived) to the next run,
 at m − h, memory 200 runs: the tail is g_m min(M̄, 4a²), g_m = Σ(e² − F)/ΣM, M̄ every run's M over 20 runs, 4a² 6 dB above
 the belief's level (the station's own tail). On if the mean of (e² − F)/M at m = 11 is ≥ −15 dB re the mark, to −25 dB re the mark
@@ -522,6 +520,9 @@ Viterbi cuts unsplit words (DEK8DXK8DXK); a call there needs a repeat, DE before
 last E, I, K: both (0.5).
 
 **Role.** Before DE or 5NN: *named*. After DE, CQ (and an event word), TEST, or before K: *signed*. Else *bare*.
+Loosely framed (`frames-1`; unlisted bars, never signed): CQ, DE, TEST one edit off before it (NQ; Q CWT) or one
+word back; a 3+-character fragment beside (N1A N1AO); the call and next word resent; after it a name and number
+(CWT) or run-together sign-offs (ARK).
 
 **Evidence.** Readings overlapping within 300 Hz are one. Points add band-wide over 30 min, a transmission once, none
 where a variant holds it. Reported at 2 points, a named word too; listed, 1 framed (signed, named, doubled), else 2.
@@ -529,20 +530,21 @@ ETISHANMU5 alone: 2 whole words. Unlisted, bare (signed): 1x1 3 (2); cut number 
 lone prefix digit, two digits (W100AW), 5NN word (DJ5NN), dit run (E5E) 4 (3; variant: list only), whole or glued
 only (dit runs, tiny pieces: whole only); keyword+5NN (UR5NN) signed; a 5NN word also passes framed in two overs. Half toward the 1x1, prefix-digit and
 general bars: an unlisted call's occurrences within 10 Hz (measured) and 120 s of a reported call's own reading
-containing it (DL3I; other forms: starting or ending it, WB4HR), unless reported signed. Listed calls skip bars.
+containing it (DL3I; other forms: at an end, WB4HR), unless reported signed. Listed calls skip bars.
 
-**Short calls** (`short-busts-1`). An unlisted call whose characters cost under 12.5 nats as noise text (Σ(e ln 2 +
-1.41), e a character's elements: E5E 9.08) is judged at one place, never pooled: readings within 300 Hz of one
-of them (up to 600 Hz across). Chance text reads such a string about e^(8.23 − cost) times per 30 min over a band
-(measured; slope −1 per nat derived); 12.5 chosen in-sample. Dit runs never pool.
+**Cheap calls** (`short-busts-1`, `-2`). An unlisted call whose characters cost under 12.5 nats as noise text (Σ(e ln 2 +
+1.41), e a character's elements: E5E 9.08, K5IU 14.65) is judged at one place, never pooled: readings within 300 Hz of one
+of them (up to 600 Hz across); 12.5 chosen in-sample, against chance text's measured rate (A.10).
+Dit runs never pool. Under 16 nats, unframed even loosely:
+3 (tuned on half the set).
 
 **Variants.** A call one edit from, prefix of or extension of a better-supported call within 150 Hz is held there; two
 edits (4+ characters, or K1T and K1BX) need over twice the points. One-edit ties: the earlier, or within 1 s the later.
 Listed calls weigh triple (not X-stripped); the five forms hold nothing unreported. A word joined to letters after it
-(K4VR T) counts for the longer given 1.5 points besides (variants: always, neither). Rows leave when the points their
-report used (pooled, or at one place) fail. Off, variants: a reported Morse-near rival heard within 30 Hz with twice
-the points holds a garble; a sure listed word passes alone; an unlisted call under 16 nats, no framed reading
-counted, needs 3 points; repeats within 300 s; unproven tracks' readings taken back.
+(K4VR T) counts for the longer given 1.5 points besides (variants: always, neither). A row leaves when its report's
+points (pooled, or at one place) fail. Off, variants: a reported Morse-near rival heard within 30 Hz with twice
+the points holds a garble; a sure listed word passes alone; repeats within 300 s; unproven tracks' readings taken back;
+CQ or TEST within 256 characters frames loosely.
 
 **List.** A row per base call, placed where last signed, else bare, else named; *signed* if any reading was.
 
@@ -6206,15 +6208,26 @@ places where `held_at` holds the call, so a fragment held there under the covers
 
 (d) *Truncation for every form* (`truncation_all`). With `truncation_evidence` 1, `containers` gives, for an unlisted call that is neither a 1x1 nor a prefix-digit call, the reported longer calls that start or end with its base (WB4HR in WB4HRL, K0FUX in IK0FUX; for those two forms, any longer call containing it, as before), and the general bars of the report test (`points_framed`, `points_bare`, `points_named`, `tiny_points`) are tested on the points truncation weighs (`Support::truncation_points`: a contained occurrence at `contained_weight`), as the 1x1's and the prefix-digit form's bars already were. The bars of the cut-number, unusual, CW-word, special and dit-run forms are not: they count every occurrence in full, and a contained signed occurrence lowers them (limitations below). The withdrawal of fragments and their rechecking (`withdraw_fragments`, `recheck_fragments`) reach these calls too.
 
-**Short busts, continued** (`short-busts-2`). Three variants, each with its own setting, **all off by default** (at 0 each is the rule before), and an index that changes no rule.
+**Short busts, continued** (`short-busts-2`). Three rules, each with its own setting (at 0 each is the rule before), off by default but for (e), on since `frames-1` (below), and an index that changes no rule.
 
-(e) *A cheap call read bare* (`cheap_bare_nats`, 0 by default: **a variant, not the default**, measured at 16 nats; `cheap_bare_points` 3). With `cheap_bare_nats` above 0, in `passes`, after the tiny call's bar, the named word's and the listed call's: an unlisted call whose support counted has no framed occurrence (no role, not sent twice: `Support::framed`) needs `counted` ≥ max(`points_bare`, `cheap_bare_points`) when `noise_text_nats`(base) < `cheap_bare_nats`, else `points_bare`, `counted` being the points truncation weighs ((d)). It is tested on the support the call is judged by: pooled, or at one place ((a)). With ν(c) = e(c) ln 2 + ln 4.09375 nats a character, 16 nats takes a call of four characters of at most 14 dots and dashes (K5IU and W1AW 14.65 nats; KR8L, 15 elements, 16.04 nats, is not cheap), of five of at most 12 (15.37 nats), and every call of three (at most 13 elements, 13.24 nats), whose 1x1 bar of 3 already asks as much. The form bars above apply as before; the highest bar wins.
+(e) *A cheap call read bare* (`cheap_bare_nats` 16 nats, the default since `frames-1`, off from the review of `short-busts-2` until then; `cheap_bare_points` 3). With `cheap_bare_nats` above 0, in `passes`, after the tiny call's bar, the named word's and the listed call's: an unlisted call whose support counted has no framed occurrence (no role, not sent twice: `Support::framed`) and no loosely framed one (`Support::loose`, with `loose_frames` 1; below) needs `counted` ≥ max(`points_bare`, `cheap_bare_points`) when `noise_text_nats`(base) < `cheap_bare_nats`, else `points_bare`, `counted` being the points truncation weighs ((d)). It is tested on the support the call is judged by: pooled, or at one place ((a)). With ν(c) = e(c) ln 2 + ln 4.09375 nats a character, 16 nats takes a call of four characters of at most 14 dots and dashes (K5IU and W1AW 14.65 nats; KR8L, 15 elements, 16.04 nats, is not cheap), of five of at most 12 (15.37 nats), and every call of three (at most 13 elements, 13.24 nats), whose 1x1 bar of 3 already asks as much. The form bars above apply as before; the highest bar wins.
 
 (f) *Repeats within a span* (`repeat_span_s` s, 0: off, a variant). Above 0, `stands` judges an unlisted call by spans: for each unheld occurrence a within `window_s`, the support of the unheld occurrences that start within [start_a, start_a + `repeat_span_s`], pooled for a call that pools, else at a's place ((a)); the call stands when some span's support passes. The report test and the withdrawal both read it. Cost: the spans make `stands` quadratic in a call's occurrences.
 
 (g) *An unproven track's readings* (`unproven_takes_back`, 0: off, a variant). Each occurrence records the track of its first reading (`Occurrence::track`) and whether another track's reading of the same transmission bettered it (`shared`); each track the bases it gave an occurrence (`TrackText::bases`). When a track dies with `TrackEvent::proven` false and the setting at 1, after its last words are read (`take_back`), each of those calls loses the occurrences only that track read, its count of readings with them, and a reported one that then fails `stands`, judged at the earlier of now and its last reading, is withdrawn; the fragments of withdrawn calls are rechecked. `kz4ap-calls --replay` reads the judge's verdict from a log's death line (`"p"`; a log without it: proven).
 
 *Near variants by index* (`short-busts-2`; no rule changed). `held_at` takes its rivals from `near_candidates`, not from a scan of every candidate: an index (`near_index_`) from each base with up to two of its characters deleted (`deletion_keys`, the base itself among them) to the bases that give it, since two strings within two edits share such a key (symmetric deletion: a substitution deletes the same position from both, an insertion deletes from the longer; derived), and an ordered set of the bases (`bases_`) for the calls that start the call or start with it, at any length (`prefix_held`). Every rival the scan reached, within the distance limit (at most 2) or by prefix, is among them, and the comparison that follows is the scan's. The rivals are taken in the order of their first readings (`Candidate::made`), not in the hash table's order, so the order in which a call withdraws the calls it beats no longer depends on the library (`Order and clock`, below); and the span of a rival's readings (`variant_s`) is tested after its distance, which rules out nearly every candidate first. A pruned candidate leaves the index (`prune`). *Measured, not guaranteed:* `main` iterated an `unordered_map`, whose order depends on the library and on the map's history of inserts and erases, and the order of `beaten` feeds the withdrawal loop in `evaluate`, where withdrawing one call can change the next one's `stands` (`holds_nothing`, `established`); so the output can differ from `main` when one call beats two reported near calls, one of a form with its own bar. On the 23 real recordings' logs (04e058e), the 46 generated sets' and checkpoint 5's 25 logs (94 in all) every call list is byte for byte `main`'s, and the review's mutant with the rival order reversed gives the same lists on all 94: on these data the order matters nowhere.
+
+**Loose frames** (`frames-1`; frames tolerant of one garbled word). In `read_calls`, every reading gets `CallReading::loose_frame`, the sum of the bits (`LooseFrame`) of the kinds that hold, each read when its option is not 0 (`ReadOptions::frame_near_keyword`, `frame_gap`, `frame_fragment`, `frame_pair`, `frame_exchange`, `frame_sign_off`, `frame_buffer_chars`; the stage's `CallSearchConfig` settings of the same names, 1 by default but the buffer's, 0; `read_calls`'s own defaults 0). The words around are taken past the call's repeats, as the Role rule takes them: p₁ the word before, p₂ the one before that, n₁ the word after, n₂ the one after that, stray E, T, I, EE, TT, IE, EI, ET, TE skipped (`tiny_word`); for a glued or segmented piece the words around its word.
+- *A garbled keyword* (`kLooseKeyword`, 1): p₁ is `near_cq`, `near_de` or `near_test`, or p₁ is an event word (`is_cq_event_word`) and p₂ is `near_cq`. None of the three takes the keyword itself, any other keyword (`is_keyword`: GE, DX, TU), a tiny word or a prosign. `near_cq`: a word one edit from CQ (Levenshtein) with a Q in it (Q, NQ, EQ, CQQ, ECQ), or Morse-near CQ (`morse_near`, two characters or more: KQ, RQ, FQ, BQ, YQ for C, CK, CG, CX, CZ for Q); so CW, CU and a lone C are none. `near_de`: Morse-near DE (D, NE, BE, SE, KE, XE, LE, ZE for D; DT, DI, DA, DN for E; DE with a letter added at either end, DEK, IDE) or B (-...: DE, -.. ., with its letter space lost). `near_test`: one edit from TEST, three characters or more (TES, EST, TETT, TESTT). N1AO on 20 m 2026-11-24: `Q T N1AO`; K0EJ on the 20 m CWT: `E Q CWT K0EJ`.
+- *A keyword one word back* (`kLooseGap`, 2): p₂ is CQ, DE or TEST exactly and p₁ is no keyword and no prosign: `DE N1A N1AO`, `TEST AI5IN K0EJ` (K0EJ answering AI5IN in the CWT).
+- *A fragment beside it* (`kLooseFragment`, 4): p₁ or n₁ is a proper start or end of the call's base of 3 characters or more: `DE N1A N1AO`, `N1AO N1A M TEST`. The fragment itself gets no such frame from the call.
+- *Resent with the next word* (`kLoosePair`, 8): with the words as they stand (stray letters not skipped), the call and the word after it sent again right after (`K3WW EN34NW K3WW EN34NW`, the first copy), or sent right before (the second); at 2 (a variant) also the call again after any one other word (`K3WW X K3WW`).
+- *An exchange after it* (`kLooseExchange`, 16): n₁ a *name*, 2 to 8 letters, no keyword, and n₂ a *number*, at most 5 characters, a digit first, not itself a call: `K0EJ JIM 1`, the CWT's exchange (name and member number) sent to the call.
+- *Sign-offs run together after it* (`kLooseSignOff`, 32): n₁ made of two or more of K, KN, AR, SK, BK (`sign_offs_run_together`: ARK, KK, SKK, ARKN; one alone is the Role rule's exact frame). EA7TG on 40 m 2026-11-23: `G EA7TG ARK`.
+- *CQ or TEST in the buffer* (`kLooseBuffer`, 64; a variant, `frame_buffer_chars` 0): the word CQ or TEST within so many characters of the call, before or after it, each word walked (the keyword's own included) counting its length and one for its space. Before, the stage keeps at least eight words of a track's text and back to `history_s` (200 s); after, only what the track has decoded beyond the word, about `settle_s` (10 s) of it, so a CQ sent after the call counts only when it follows within that.
+
+In the stage (`add`), an occurrence holding a reading with any loose frame is *loosely framed* (`Occurrence::loose`; `Support::loose` when a counted occurrence is). In `passes`, with `loose_frames` 1 (the default), an unlisted call whose support is loosely framed is held to `points_framed`, as a framed one, past the forms' bars: so the cheap bar ((e) above) does not apply to it. That is all a loose frame does: it gives no role and no Sender (`Occurrence::sender`, `CallRow::framed`), so the bars of the 1x1, the cut number and the forms and `keyword_report_signed` see it as unsigned, the List's *Signed* is unset, and the row's place (`freq_rank`) is unchanged; a listed call's bar reads only `Support::framed` (`points_known` against `points_known_bare`). With `points_framed` and `points_bare` both 2, loose frames change a list only through the cheap bar: with `cheap_bare_nats` 0 every list on the 23 real recordings and the 46 generated sets is the same with them or without (measured, byte for byte). The reading log (`kz4ap-calls --readings`) prints the bits (`loose_frame`, last column).
 
 **Order and clock.** Tracks are read in the order of their ids, and a call's rivals in the order of their first readings (since `short-busts-2`; before, in the hash table's order), so the result does not depend on a library's hash. The app's stage gets the clock among the events: `DisplayFeed` puts a `StreamClock` in the updates at the first spectrum frame of each whole second, and `MainWindow` applies them in order, so the stage reads at the same place in the events as `kz4ap-calls` whatever the display's pace.
 
