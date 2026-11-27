@@ -586,26 +586,31 @@ struct CallSearchConfig {
     // 1.3 s that died quiet and unproven: a caller's single over is such a track, and the RBN spots no caller.
     double unproven_takes_back = 0.0;
     // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
-    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0. 0, the rule before, and the
-    // default: a variant (the coordinator's ruling on short-busts-2's review). At 16 nats (four characters of at most 14 dots and
-    // dashes, K5IU 14.65 nats; five of at most 12) it removed 62 likely-false calls net on the 23 real recordings for 4 confirmed
-    // calls lost, but those four were sending a frame the decoder garbled (NQ NQ DE N1A N1AO; D ETZ G EA7TG; E Q CWT K0EJ; K3WW
-    // EN34NW K3WW EN34NW), about 54 of the 95 calls it removed show evidence of being real against about 45 busts, and it raises
-    // the bar on 489 of the 1 435 confirmed calls. To be measured again on top of a frame rule tolerant of a garbled word (A.12).
-    double cheap_bare_nats = 0.0;
+    // points_bare, when no occurrence counted is framed (no role, not sent twice, no loose frame: loose_frames), when above 0; 0,
+    // the rule before. 16 nats, the default since frames-1 (four characters of at most 14 dots and dashes, K5IU 14.65 nats; five of
+    // at most 12). Alone (short-busts-2, then off by the coordinator's ruling) it removed 62 likely-false calls net on the 23 real
+    // recordings for 4 confirmed calls lost, each sending a frame the decoder garbled (NQ NQ DE N1A N1AO; G EA7TG ARK; E Q CWT
+    // K0EJ; K3WW EN34NW K3WW EN34NW). With the loose frames below, which recognize those four, measured (A.12): no confirmed call
+    // lost, 49 likely-false calls fewer, on the tuning half 26, the step from 16 to 17 nats not taken (4 lost for 15). About as
+    // many of the removed calls show outside evidence of being real as not. Heuristic, chosen by measurement.
+    double cheap_bare_nats = 16.0;
     double cheap_bare_points = 3.0;
     // ---- Frames tolerant of one garbled word (frames-1; ReadOptions::frame_*, CallReading::loose_frame).
     //
     // Each kind is read when its setting is not 0 (frame_pair 2: also the call again after one other word). An occurrence holding a
-    // reading with a loose frame counts as framed for an unlisted call's general bars (points_framed, and so not cheap_bare_nats's),
+    // reading with a loose frame counts as framed for an unlisted call's general bars (points_framed, so not cheap_bare_nats's),
     // when loose_frames is not 0; never as signed (the forms' signed bars, the List's Signed), and not for a listed call's bar
-    // (points_known). Heuristics (A.12).
-    double frame_near_keyword = 0.0;
-    double frame_gap = 0.0;
-    double frame_fragment = 0.0;
-    double frame_pair = 0.0;
-    double frame_exchange = 0.0;
-    double frame_sign_off = 0.0;
+    // (points_known). Heuristics, chosen by measurement (A.12): with points_framed equal to points_bare they change a list only
+    // through cheap_bare_nats (with it at 0, every list on the 23 real recordings and the 46 generated sets is the same with them
+    // or without). Each kind alone, on top of the cheap bar, on the tuning half: one or two confirmed calls saved for at most 3
+    // likely-false calls regained. frame_pair 2 saved nothing frame_pair 1 did not; the buffer (frame_buffer_chars, CW Skimmer's 256
+    // characters, and 128 and 64) saved 3 for 13 to 18, a variant, off.
+    double frame_near_keyword = 1.0;
+    double frame_gap = 1.0;
+    double frame_fragment = 1.0;
+    double frame_pair = 1.0;
+    double frame_exchange = 1.0;
+    double frame_sign_off = 1.0;
     double frame_buffer_chars = 0.0;  // characters (ReadOptions::frame_buffer_chars)
     double loose_frames = 1.0;
 };

@@ -723,9 +723,10 @@ TEST(CallSearch, TwoNearCallsFarApartAreTwoStations) {
 }
 
 // Words with a call's form in conversation (G5RV, K3S, N1MM) are calls of their own shapes since the owner's ruling (2026-11-22:
-// "No on keeping the list of calls for now"): read twice, G5RV and N1MM (1x2 calls' shapes) are reported at the bar of any
-// call, K3S (a 1x1) at three readings: the ruling's cost, with the setting of the 5NN words (cw_word_form) whatever it is. The
-// report glued to a keyword (TU5NN) is never reported without a signed reading, and from a list only (1) never.
+// "No on keeping the list of calls for now"): read twice, G5RV (a 1x2 call's shape, 16.04 nats as noise text) is reported at the
+// bar of any call, N1MM (13.26 nats, cheap and unframed: cheap_bare_nats) and K3S (a 1x1) at three readings: the ruling's cost,
+// with the setting of the 5NN words (cw_word_form) whatever it is. The report glued to a keyword (TU5NN) is never reported
+// without a signed reading, and from a list only (1) never.
 TEST(CallSearch, CommonWordsAreNoCalls) {
     const auto rows = [](double form, int times, double evidence = 1.0) {
         CallSearchConfig config;
@@ -743,7 +744,7 @@ TEST(CallSearch, CommonWordsAreNoCalls) {
     for (const double form : {1.0, 2.0}) {
         for (const double evidence : {1.0, 0.0}) {
             EXPECT_TRUE(rows(form, 1, evidence).empty()) << form << evidence;
-            EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV", "N1MM"})) << form << evidence;
+            EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV"})) << form << evidence;
             EXPECT_EQ(rows(form, 3, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
             EXPECT_EQ(rows(form, 8, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
         }
@@ -2130,6 +2131,7 @@ TEST(CallSearch, ACutNumbersShapeNeedsItsBar) {
     const auto run = [](double form, int times) {
         CallSearchConfig config;
         config.cut_number_form = form;
+        config.cheap_bare_nats = 0.0;  // 2T7A and 4T4T (14.65, 13.96 nats) are cheap: the plain bar of 2 is the one compared here
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->born(2, 3000.0);
@@ -2640,6 +2642,16 @@ TEST(FormBars, TheDefaults) {
     EXPECT_EQ(d.keyword_report_signed, 1.0);
     EXPECT_EQ(d.form_rival_reported, 1.0);
     EXPECT_EQ(d.cq_event_signed, 1.0);
+    // frames-1: the loose frames on, the buffer off, the cheap bar at 16 nats.
+    EXPECT_EQ(d.frame_near_keyword, 1.0);
+    EXPECT_EQ(d.frame_gap, 1.0);
+    EXPECT_EQ(d.frame_fragment, 1.0);
+    EXPECT_EQ(d.frame_pair, 1.0);
+    EXPECT_EQ(d.frame_exchange, 1.0);
+    EXPECT_EQ(d.frame_sign_off, 1.0);
+    EXPECT_EQ(d.frame_buffer_chars, 0.0);
+    EXPECT_EQ(d.loose_frames, 1.0);
+    EXPECT_EQ(d.cheap_bare_nats, 16.0);
 }
 
 // ---- BK run together, the abbreviation BK as one symbol (branches calls-list-1, bk-text-1)
@@ -2829,8 +2841,9 @@ TEST(FormEvidence, ACallEndingInKWithALongGapNeedsOnlyItsBar) {
 }
 
 // Running text that names a logger and an antenna with a call's form: since the owner's ruling (2026-11-22, "No on keeping the list
-// of calls for now") they are calls of their own shapes, so read twice (any call's bar) they are reported, once not, with the frame
-// rule or without: the ruling's cost, which the false-call checks on casual-QSO recordings measure.
+// of calls for now") they are calls of their own shapes, so read three times they are reported (K9AY 15.34 and N1MM 13.26 nats as
+// noise text, cheap, read bare: cheap_bare_nats), twice not, with the frame rule or without: the ruling's cost, which the
+// false-call checks on casual-QSO recordings measure.
 TEST(FormEvidence, RunningTextCountsAsBefore) {
     const auto run = [](double evidence, int times) {
         CallSearchConfig config;
@@ -2846,7 +2859,8 @@ TEST(FormEvidence, RunningTextCountsAsBefore) {
     };
     for (const double evidence : {1.0, 0.0}) {
         EXPECT_TRUE(run(evidence, 1).empty()) << evidence;
-        EXPECT_EQ(run(evidence, 2), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
+        EXPECT_TRUE(run(evidence, 2).empty()) << evidence;
+        EXPECT_EQ(run(evidence, 3), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
     }
 }
 
@@ -3332,6 +3346,7 @@ TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
     const auto run = [](double min_nats) {
         CallSearchConfig config;
         config.pool_min_nats = min_nats;
+        config.cheap_bare_nats = 0.0;  // N4EE is cheap too: the bar of 2 is the one this tests
         Stage s(config);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "N4EE ", 0.0);
@@ -3654,6 +3669,15 @@ int loose_bits(const std::string& text, const std::string& base, int keyword, in
 }
 int all_loose(const std::string& text, const std::string& base) { return loose_bits(text, base, 1, 1, 1, 1, 1, 1); }
 
+// A stage's settings with every loose frame off but the garbled keyword's, at `keyword`.
+CallSearchConfig keyword_frame_only(double keyword) {
+    CallSearchConfig config;
+    config.frame_near_keyword = keyword;
+    config.frame_gap = config.frame_fragment = config.frame_pair = config.frame_exchange = config.frame_sign_off = 0.0;
+    config.frame_buffer_chars = 0.0;
+    return config;
+}
+
 }  // namespace
 
 TEST(Frames1, WordsOneEditFromAKeyword) {
@@ -3719,7 +3743,8 @@ TEST(Frames1, TheCwtExchangeAfterTheCall) {
     EXPECT_EQ(loose_bits("K0EJ JIM 2345 ", "K0EJ", 0, 0, 0, 0, 1, 0), kLooseExchange);
     EXPECT_EQ(loose_bits("K0EJ JIM OK ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);      // no number
     EXPECT_EQ(loose_bits("K0EJ UR 599 ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);      // a keyword is no name (UR names it already)
-    EXPECT_EQ(loose_bits("K0EJ JIM 3DA0RU ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);  // a call is no number
+    EXPECT_TRUE(is_call("3B8CF"));
+    EXPECT_EQ(loose_bits("K0EJ JIM 3B8CF ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);  // a call is no number
 }
 
 TEST(Frames1, SignOffsRunTogetherAfterTheCall) {
@@ -3753,9 +3778,8 @@ TEST(Frames1, ALooseFrameMeetsTheCheapBarAsAFrame) {
     // K5IU (14.65 nats) read twice with a garbled CQ before it: with cheap_bare_nats 16 it needs 3 points bare, 2 framed. A loose
     // frame counts as framed (loose_frames 1), not with loose_frames 0 or with the kind's option off.
     const auto run = [](double keyword, double loose) {
-        CallSearchConfig config;
+        CallSearchConfig config = keyword_frame_only(keyword);
         config.cheap_bare_nats = 16.0;
-        config.frame_near_keyword = keyword;
         config.loose_frames = loose;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3772,8 +3796,7 @@ TEST(Frames1, ALooseFrameMeetsTheCheapBarAsAFrame) {
 TEST(Frames1, ALooseFrameSignsNothing) {
     // A 1x1 needs 3 points bare, 2 signed: a garbled CQ before W6S twice leaves it at the bare bar, and the List's Signed unset.
     const auto run = [](const std::string& lead, int times) {
-        CallSearchConfig config;
-        config.frame_near_keyword = 1.0;
+        const CallSearchConfig config = keyword_frame_only(1.0);
         Stage s(config);
         s.born(1, 1000.0);
         for (int k = 0; k < times; ++k) s.text(1, 1000.0, lead + " W6S TU ", 20.0 * k);  // TU: no joined W6SOK
@@ -3789,8 +3812,7 @@ TEST(Frames1, ALooseFrameSignsNothing) {
 TEST(Frames1, ALooseFrameDoesNotLowerAListedCallsBar) {
     // A listed call framed needs 1 point (points_known), bare 2 (points_known_bare): a loose frame leaves it at 2.
     const auto run = [](const std::string& lead) {
-        CallSearchConfig config;
-        config.frame_near_keyword = 1.0;
+        const CallSearchConfig config = keyword_frame_only(1.0);
         auto known = std::make_shared<KnownCalls>();
         known->add("K5IU");
         Stage s(config, known);
