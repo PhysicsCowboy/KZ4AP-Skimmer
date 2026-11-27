@@ -405,6 +405,10 @@ public:
     // level): forward each regime's walk then the regimes' mixing, x' = M D x, D = diag(J K_r); backward the transpose, x' = D^T M x
     // (M is symmetric). Public for the tests.
     void step_message(double* message, int kind, bool backward = false) const;
+    // With SegmentalConfig::judge_fading_only and two regimes: each committed sample's L1 under the fading regime's belief alone,
+    // ln sum_l P_0(l) e^(x(l)), P_0 proportional to entering_0 x beta_0, in commit order, for the caller to take (and clear).
+    std::vector<double>& fading_l1() { return fading_l1_; }
+    bool keeps_fading_l1() const { return keep_fading_; }
 
 private:
     void end_frame();
@@ -413,7 +417,7 @@ private:
     // (the fast walk over level_frame_s): forward x' = J K x, backward x' = K^T J x, K the walk (the passes or a matrix) and J the jump.
     // Regime 1 (the steady one) walks at the steady walk over the same time (three-tap passes), with the same jump.
     void step_kind(double* x, int kind, bool backward = false, int regime = 0) const;
-    void commit_frame(std::int64_t frame, const double* belief);
+    void commit_frame(std::int64_t frame, const double* belief, const double* fading_belief);
 
     const LevelTables& tables_;
     RunningSums& sums_;
@@ -430,6 +434,9 @@ private:
     double steady_p_block_ = 0.0, steady_p_frame_ = 0.0;
     int steady_passes_block_ = 1, steady_passes_frame_ = 1;
     double regime_switch_block_ = 0.0, regime_switch_frame_ = 0.0;
+    bool keep_fading_ = false;            // judge_fading_only with two regimes
+    std::vector<double> fading_belief_;   // by frame in the ring, then level: the fading regime's belief alone
+    std::vector<double> fading_l1_;       // committed samples' L1 under it, not yet taken
 
     std::int64_t samples_ = 0;
     std::int64_t frames_ = 0;       // frames ended

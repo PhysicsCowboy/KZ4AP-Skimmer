@@ -2817,18 +2817,29 @@ TEST(LevelEvidence, TheSteadyRegimesStepKeepsTheMassAndStepsBackByItsTranspose) 
         a[i] = draw(rng);
         b[i] = draw(rng);
     }
-    std::vector<double> fa = a, tb = b;
-    evidence.step_message(fa.data(), 1);
-    evidence.step_message(tb.data(), 1, true);
-    double sum_a = 0.0, sum_fa = 0.0, left = 0.0, right = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-        sum_a += a[i];
-        sum_fa += fa[i];
-        left += b[i] * fa[i];
-        right += tb[i] * a[i];
-    }
-    EXPECT_NEAR(sum_fa, sum_a, 1e-12 * sum_a);
-    EXPECT_NEAR(left, right, 1e-12 * left);
+    const auto check = [&](const LevelEvidence& e, int kind) {
+        std::vector<double> fa = a, tb = b;
+        e.step_message(fa.data(), kind);
+        e.step_message(tb.data(), kind, true);
+        double sum_a = 0.0, sum_fa = 0.0, left = 0.0, right = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            sum_a += a[i];
+            sum_fa += fa[i];
+            left += b[i] * fa[i];
+            right += tb[i] * a[i];
+        }
+        EXPECT_NEAR(sum_fa, sum_a, 1e-12 * sum_a) << "kind " << kind;
+        EXPECT_NEAR(left, right, 1e-12 * left) << "kind " << kind;
+    };
+    check(evidence, 1);
+    // Kinds 2 and 3, the Doppler's fast walk over a frame and over level_frame_s: its matrices exist once a block has ended with the
+    // fast walk asked for (set_walk), here 10 nepers per square root of a second.
+    RunningSums fast_sums;
+    LevelEvidence fast(config, shared.level_tables, fast_sums);
+    fast.set_walk(true, 10.0, true);
+    for (int k = 0; k < 16; ++k) fast.push(1.0, 1.0);
+    ASSERT_TRUE(fast.fast());
+    for (const int kind : {2, 3}) check(fast, kind);
     // A regime's mass moves to the other at (1 - e^(-2 r T)) / 2 over a block T = 21.33 ms: 2.11e-2 at the default r = 1/s.
     std::vector<double> only(n, 0.0);
     for (std::size_t i = 0; i < n / 2; ++i) only[i] = 1.0;

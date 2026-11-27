@@ -93,6 +93,11 @@ struct SegmentalConfig {
     // 1/s: the rate at which the regime changes, either way; both regimes start equally likely. Heuristic by measurement: 0.1 and 1
     // read the slice alike in all (7.58% and 7.59% without spaces), 1 B2 better (17.5% against 18.0%), E2 worse (48.7% against 46.8%).
     double level_regime_switch_per_s = 1.0;
+    // 0 or 1: a variant, off (slow-weak-1's review). With the steady regime, the track judge's evidence (KeyingEvidence) is read
+    // as the fading regime alone would give it: a second free key runs on each sample's evidence under the fading regime's belief
+    // alone, F_f, and the decoder reports F_f as the free key and S - (F - F_f) as the Morse story, the regime's surplus on the
+    // channel as the free key measures it taken off the story's score (an approximation: the story's own path is not re-scored).
+    double judge_fading_only = 0.0;
 
     // --- The walk set by the channel's Doppler spread (DopplerEstimator, evidence.hpp; text-fast-1) ---
     // s: the frame when the fading is fast; level_frame_s is a whole number of them (the frame then a whole share of it, at least a

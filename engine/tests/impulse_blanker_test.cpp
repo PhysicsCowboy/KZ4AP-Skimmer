@@ -293,7 +293,9 @@ TEST(ImpulseBlanker, AClickTrainThroughAKeyedSignalLeavesItsText) {
     const Outcome on = run(x, true, {-20000.0});
     EXPECT_EQ(squeeze(on.text), "CQCQDEW1AWW1AWK") << on.text;
     // The check that the clicks matter: with the steady regime (slow-weak-1) this train no longer breaks the text without the blanker
-    // (measured), so it is made with the level's walk alone.
+    // (measured), so the pair, blanker on and off, is also made with the level's walk alone.
+    const Outcome on_walk = run(x, true, {-20000.0}, 0.0, 0.0);
+    EXPECT_EQ(squeeze(on_walk.text), "CQCQDEW1AWW1AWK") << on_walk.text;
     const Outcome off = run(x, false, {-20000.0}, 0.0, 0.0);
     EXPECT_NE(squeeze(off.text), "CQCQDEW1AWW1AWK") << off.text;
 }

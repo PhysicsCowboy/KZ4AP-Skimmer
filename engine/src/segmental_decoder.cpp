@@ -214,6 +214,8 @@ SegmentalDecoder::Stream::Stream(const SegmentalParts& p, int m)
       sampler(p.front_taps, p.channel_samples_per_sample) {
     free_key.change = kFreeKeySwitchPerS * p.config.model.sample_interval_s;
     free_key.stay = 1.0 - free_key.change;
+    free_key_fading.change = free_key.change;
+    free_key_fading.stay = free_key.stay;
 }
 
 SegmentalDecoder::SegmentalDecoder(double rate_hz, std::shared_ptr<const SegmentalShared> shared)
@@ -334,22 +336,31 @@ void SegmentalDecoder::Stream::advance_free_key() {
         const double top = std::max(0.0, l1);
         free_key.step(l1, top);
     }
+    std::vector<double>& fading = evidence->fading_l1();
+    for (const double l1 : fading) free_key_fading.step(l1, std::max(0.0, l1));
+    fading.clear();
 }
 
 std::optional<KeyingEvidence> SegmentalDecoder::keying_evidence() const {
     // Each stream's own, whichever leads: the judge takes each stream's R over its window from its own values, then the largest.
     const Stream& widest = streams_.front();
     KeyingEvidence evidence;
-    evidence.morse_nats = widest.search->best_score();
-    evidence.free_key_nats = widest.free_key.nats;
+    // judge_fading_only (a variant): the free key on the fading regime's evidence alone, and the story less the regime's surplus.
+    const auto judged = [](const Stream& s, double& morse, double& free) {
+        morse = s.search->best_score();
+        free = s.free_key.nats;
+        if (!s.evidence->keeps_fading_l1()) return;
+        morse -= s.free_key.nats - s.free_key_fading.nats;
+        free = s.free_key_fading.nats;
+    };
+    judged(widest, evidence.morse_nats, evidence.free_key_nats);
     const std::vector<int>& scales = shared_->config.filter_scales;
     for (std::size_t s = 1; s < streams_.size(); ++s) {
         // A dropped stream leaves its slot NaN: the slot is the scale's place in filter_scales, not the stream's in streams_.
         const auto at = std::find(scales.begin() + 1, scales.end(), streams_[s].scale);
         const auto slot = static_cast<std::size_t>(at - scales.begin()) - 1;
         if (at == scales.end() || slot >= KeyingEvidence::kOtherStreams) continue;
-        evidence.other_morse_nats[slot] = streams_[s].search->best_score();
-        evidence.other_free_key_nats[slot] = streams_[s].free_key.nats;
+        judged(streams_[s], evidence.other_morse_nats[slot], evidence.other_free_key_nats[slot]);
     }
     return evidence;
 }

@@ -575,7 +575,10 @@ LevelEvidence::LevelEvidence(const SegmentalConfig& config, const LevelTables& t
         // A two-state chain changing at rate r either way: over T it has changed with probability (1 - e^(-2 r T)) / 2 (derived).
         regime_switch_block_ = 0.5 * (1.0 - std::exp(-2.0 * rate * config.level_frame_s));
         regime_switch_frame_ = 0.5 * (1.0 - std::exp(-2.0 * rate * frame_duration_s));
+        keep_fading_ = config.judge_fading_only != 0.0;
     }
+    if (!(config.judge_fading_only == 0.0 || config.judge_fading_only == 1.0))
+        throw std::invalid_argument("segmental: judge_fading_only must be 0 or 1");
     const std::size_t regimes = static_cast<std::size_t>(regimes_);
     const std::size_t levels = static_cast<std::size_t>(levels_);
     const std::size_t ring = static_cast<std::size_t>(ring_frames_);
@@ -588,6 +591,7 @@ LevelEvidence::LevelEvidence(const SegmentalConfig& config, const LevelTables& t
     top_.assign(ring_samples, 0.0);
     beta_.assign(2 * regimes * levels, 1.0 / (2 * regimes_ * levels_));
     belief_.assign(ring * levels, 0.0);
+    if (keep_fading_) fading_belief_.assign(ring * levels, 0.0);
     block_start_.assign(ring, 0);
     step_after_.assign(ring, 0);
     beta_block_.assign(regimes * levels, 0.0);
@@ -719,7 +723,10 @@ void LevelEvidence::finish() {
     if (frame_fill_ > 0) end_frame();
     commit(true);
     const std::array<double, kEdgeCount> none{};
-    for (int i = 0; i <= kHorizon; ++i) sums_.push(0.0, none, none);
+    for (int i = 0; i <= kHorizon; ++i) {
+        sums_.push(0.0, none, none);
+        if (keep_fading_) fading_l1_.push_back(0.0);
+    }
 }
 
 namespace {
@@ -894,6 +901,16 @@ void LevelEvidence::commit(bool all) {
                 total += value;
             }
             for (std::size_t level = 0; level < levels; ++level) belief_[slot * levels + level] /= total;
+            if (keep_fading_) {
+                double fading_total = 0.0;
+                for (std::size_t level = 0; level < levels; ++level) {
+                    const double value = entering_[first * regimes * levels + level] * beta_block_[level];
+                    fading_belief_[slot * levels + level] = value;
+                    fading_total += value;
+                }
+                for (std::size_t level = 0; level < levels; ++level)
+                    fading_belief_[slot * levels + level] = fading_total > 0.0 ? fading_belief_[slot * levels + level] / fading_total : 0.0;
+            }
         }
         // Back through its samples, the last first, then the level's step.
         const std::int64_t first_sample = t * frame_samples_;
@@ -931,12 +948,12 @@ void LevelEvidence::commit(bool all) {
     }
     for (std::int64_t t = next_commit_; t <= last_committed; ++t) {
         const std::size_t slot = static_cast<std::size_t>(t % ring_frames_);
-        commit_frame(t, belief_.data() + slot * levels);
+        commit_frame(t, belief_.data() + slot * levels, keep_fading_ ? fading_belief_.data() + slot * levels : nullptr);
     }
     next_commit_ = last_committed + 1;
 }
 
-void LevelEvidence::commit_frame(std::int64_t frame, const double* belief) {
+void LevelEvidence::commit_frame(std::int64_t frame, const double* belief, const double* fading_belief) {
     const std::size_t ring_samples = static_cast<std::size_t>(ring_frames_) * static_cast<std::size_t>(frame_samples_);
     const std::int64_t first = frame * frame_samples_;
     const std::int64_t end = std::min(first + frame_samples_, samples_);
@@ -983,6 +1000,16 @@ void LevelEvidence::commit_frame(std::int64_t frame, const double* belief) {
         double sum = 0.0;
         for (int i = 0; i < count; ++i) sum += active_p[i] * fast::exp_neg(x[active[i]] - top);
         const double l1 = count > 0 ? common + top + fast::log(sum) : 0.0;
+        if (fading_belief != nullptr) {
+            // The same sum over the fading regime's belief alone (judge_fading_only), its levels at 1e-4 and above.
+            double f_top = -1e300;
+            for (int level = 0; level < levels_; ++level)
+                if (fading_belief[level] >= 1e-4) f_top = std::max(f_top, static_cast<double>(x[level]));
+            double f_sum = 0.0;
+            for (int level = 0; level < levels_; ++level)
+                if (fading_belief[level] >= 1e-4) f_sum += fading_belief[level] * fast::exp_neg(x[level] - f_top);
+            fading_l1_.push_back(f_sum > 0.0 ? common + f_top + fast::log(f_sum) : 0.0);
+        }
 
         std::array<double, kEdgeCount> rise{};
         std::array<double, kEdgeCount> fall{};

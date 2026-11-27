@@ -472,6 +472,7 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"level_walk_rise_to_db_s500", &config.level_walk_rise_to_db_s500},
         {"level_steady_walk_nepers_per_sqrt_s", &config.level_steady_walk_nepers_per_sqrt_s},
         {"level_regime_switch_per_s", &config.level_regime_switch_per_s},
+        {"judge_fading_only", &config.judge_fading_only},
         {"echo_max_s", &config.echo_max_s},
         {"level_fast_frame_s", &config.level_fast_frame_s},
         {"doppler_fast_hz", &config.doppler_fast_hz},

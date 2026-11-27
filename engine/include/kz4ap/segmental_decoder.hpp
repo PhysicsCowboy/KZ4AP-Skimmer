@@ -165,6 +165,7 @@ private:
         viterbi::EnvelopeSampler sampler;
         std::vector<viterbi::EnvelopeSample> envelope;
         FreeKey free_key;
+        FreeKey free_key_fading;  // on the fading regime's evidence alone (SegmentalConfig::judge_fading_only)
         std::int64_t free_next = 0;
         std::int64_t pushed = 0;
         std::int64_t expected_k = -1;
