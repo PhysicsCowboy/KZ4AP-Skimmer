@@ -3730,6 +3730,25 @@ TEST(Frames1, SignOffsRunTogetherAfterTheCall) {
     EXPECT_EQ(loose_bits("G EA7TG ARX ", "EA7TG", 0, 0, 0, 0, 0, 1), 0);
 }
 
+TEST(Frames1, CqOrTestWithinTheBuffer) {
+    // The RBN's documented rule in kind: CQ or TEST anywhere within CW Skimmer's buffer (frame_buffer_chars), not only beside the
+    // call, before it or after it; a word space counts one character.
+    const auto bits = [](const std::string& text, std::size_t chars) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.frame_buffer_chars = chars;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == "W1AW") return r.loose_frame;
+        return -1;
+    };
+    EXPECT_EQ(bits("CQ AB CD EF W1AW OK ", 12), kLooseBuffer);  // CQ 12 characters back: EF_ CD_ AB_ CQ_
+    EXPECT_EQ(bits("CQ AB CD EF W1AW OK ", 11), 0);
+    EXPECT_EQ(bits("OK W1AW AB TEST ", 8), kLooseBuffer);       // after it: AB_ TEST_
+    EXPECT_EQ(bits("OK W1AW AB TEST ", 0), 0);
+    EXPECT_EQ(bits("DE AB W1AW OK ", 256), 0);                  // DE is no CQ keyword
+}
+
 TEST(Frames1, ALooseFrameMeetsTheCheapBarAsAFrame) {
     // K5IU (14.65 nats) read twice with a garbled CQ before it: with cheap_bare_nats 16 it needs 3 points bare, 2 framed. A loose
     // frame counts as framed (loose_frames 1), not with loose_frames 0 or with the kind's option off.

@@ -816,6 +816,22 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             if (is_name && is_number) kinds |= kLooseExchange;
         }
         if (options.frame_sign_off != 0 && sign_offs_run_together(word_at(n1))) kinds |= kLooseSignOff;
+        if (options.frame_buffer_chars > 0) {
+            // CQ or TEST within so many characters of the call, before or after it, a word space counting one (CW Skimmer's buffer).
+            const auto keyword = [](std::string_view w) { return w == "CQ" || w == "TEST"; };
+            std::size_t chars = 0;
+            for (std::size_t k = a; k > 0 && !(kinds & kLooseBuffer); --k) {
+                chars += words[k - 1].text.size() + 1;
+                if (chars > options.frame_buffer_chars) break;
+                if (keyword(words[k - 1].text)) kinds |= kLooseBuffer;
+            }
+            chars = 0;
+            for (std::size_t k = b; k < words.size() && !(kinds & kLooseBuffer); ++k) {
+                chars += words[k].text.size() + 1;
+                if (chars > options.frame_buffer_chars) break;
+                if (keyword(words[k].text)) kinds |= kLooseBuffer;
+            }
+        }
         return kinds;
     };
     const auto emit = [&](const std::string& text, Reading how, std::size_t first, std::size_t last, Role role, bool doubled = false) {
@@ -1236,6 +1252,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.frame_pair = static_cast<int>(config_.frame_pair);
     options.frame_exchange = static_cast<int>(config_.frame_exchange);
     options.frame_sign_off = static_cast<int>(config_.frame_sign_off);
+    options.frame_buffer_chars = static_cast<std::size_t>(std::max(0.0, config_.frame_buffer_chars));
     for (CallReading& r : read_calls(words, from, to, timed_by, options)) {
         const std::size_t a = words[r.first_word].first, b = words[r.last_word - 1].last;
         // The least margin; an unknown one (-1) wins the minimum, so that a reading is sure only if every symbol says so.

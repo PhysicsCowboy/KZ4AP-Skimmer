@@ -168,6 +168,7 @@ enum LooseFrame : int {
                           // after one other word (K3WW X K3WW)
     kLooseExchange = 16,  // a name and a number after it: the CWT's exchange (K0EJ JIM 1), sent to the call
     kLooseSignOff = 32,   // sign-offs run together after it (ARK, KK, SKK)
+    kLooseBuffer = 64,    // CQ or TEST within frame_buffer_chars characters of it on its track, before or after (CW Skimmer's buffer)
 };
 
 // Whether a word is one edit from CQ (with a Q in it, or a Morse-near garble of it: Q, NQ, CQQ, KQ, CK), DE (Morse-near: D, B, NE,
@@ -269,6 +270,9 @@ struct ReadOptions {
     int frame_pair = 0;
     int frame_exchange = 0;
     int frame_sign_off = 0;
+    // When above 0, CQ or TEST within this many characters of the call on its track, before or after it, a word space counting one
+    // (kLooseBuffer): the RBN's documented rule in kind, a keyword anywhere in CW Skimmer's 256-character buffer.
+    std::size_t frame_buffer_chars = 0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -602,6 +606,7 @@ struct CallSearchConfig {
     double frame_pair = 0.0;
     double frame_exchange = 0.0;
     double frame_sign_off = 0.0;
+    double frame_buffer_chars = 0.0;  // characters (ReadOptions::frame_buffer_chars)
     double loose_frames = 1.0;
 };
 
