@@ -635,9 +635,10 @@ struct CallSearchConfig {
     // When not 0, a word one edit from CQ or TEST before a call counts for the flag as CQ or TEST (ReadOptions::cq_garbled). Off, a
     // variant, by measurement on the 23 real recordings (A.12).
     double cq_garbled = 0.0;
-    // ReadOptions::cq_exchange_rule and cq_max_gap_spaces (word spaces): variants, off (A.12).
+    // ReadOptions::cq_exchange_rule, a variant, off; cq_max_gap_spaces (word spaces), 10 by default: a heuristic chosen by measurement on
+    // the 25 D1a recordings among 3, 5 and 10, the calls it unflags the most often unconfirmed (12 of 22; A.12). read_calls's own default 0.
     double cq_exchange_rule = 0.0;
-    double cq_max_gap_spaces = 0.0;
+    double cq_max_gap_spaces = 10.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).

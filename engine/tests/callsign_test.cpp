@@ -2646,6 +2646,8 @@ TEST(FormBars, TheDefaults) {
     EXPECT_EQ(d.keyword_report_signed, 1.0);
     EXPECT_EQ(d.form_rival_reported, 1.0);
     EXPECT_EQ(d.cq_event_signed, 1.0);
+    EXPECT_EQ(d.cq_max_gap_spaces, 10.0);
+    EXPECT_EQ(d.cq_exchange_rule, 0.0);
     // frames-1: the loose frames on, the buffer off, the cheap bar off (the coordinator's ruling on frames-1's review).
     EXPECT_EQ(d.frame_near_keyword, 1.0);
     EXPECT_EQ(d.frame_gap, 1.0);
@@ -4018,4 +4020,32 @@ TEST(CqFlag1, TheTurnVariants) {
     EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 3.0), 0);    // a gap anywhere in the frame
     EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 60.0), 1);
     EXPECT_EQ(flag("CQ" + pause + "CQW3ABC K ", "W3ABC", 0, 3.0), 1);      // the glued CQ is the frame, no gap inside a word
+}
+
+TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
+    // The review's case on a runner's track: the runner's TEST, a pause for the caller's turn, the caller's call. At the stage's default
+    // (cq_max_gap_spaces 10) the caller is not flagged CQ; at 0 (the rule before) it is. The call lists are the same either way.
+    const std::string pause(30, ' ');
+    const auto run = [&](double gap) {
+        CallSearchConfig config;
+        config.cq_max_gap_spaces = gap;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "TU K1ABC TEST" + pause + "W3ABC 5NN ", 0.0);
+        s->text(1, 1000.0, "TU K1ABC TEST" + pause + "W3ABC 5NN ", 30.0);
+        s->text(1, 1000.0, "CQ TEST K1ABC K1ABC TEST ", 60.0);
+        s->search.advance(300.0);
+        return s;
+    };
+    const auto dflt = run(CallSearchConfig{}.cq_max_gap_spaces), off = run(0.0);
+    ASSERT_NE(dflt->row("W3ABC"), nullptr);
+    ASSERT_NE(dflt->row("K1ABC"), nullptr);
+    EXPECT_FALSE(dflt->row("W3ABC")->cq);
+    EXPECT_TRUE(off->row("W3ABC")->cq);
+    EXPECT_TRUE(dflt->row("K1ABC")->cq);
+    ASSERT_EQ(dflt->search.calls().size(), off->search.calls().size());
+    for (const CallRow& r : dflt->search.calls()) {
+        ASSERT_NE(off->row(r.base), nullptr) << r.base;
+        EXPECT_EQ(r.points, off->row(r.base)->points) << r.base;
+    }
 }

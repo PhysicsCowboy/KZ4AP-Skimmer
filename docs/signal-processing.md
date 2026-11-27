@@ -515,8 +515,8 @@ own word) or punctuation; neighbors' symbols count.
 
 **Readings.** Form (RR 19.68; sourced): an allocated prefix of 1–2 characters (3DA0: 3), a digit, 1–4 letters (US:
 1–3), or a letter-digit prefix and letters (C6AGU). 1 point: a word alone or glued to a keyword or itself; 0.75: short
-words joined (N 5 JJ), unless periodic; 0.5: a stray E, T, I before, E, T, K after, or an X before (TU run on). A
-Viterbi cuts unsplit words (DEK8DXK8DXK); a call there needs a repeat, DE before, or DE after and K; an unplaceable
+words joined, unless periodic; 0.5: a stray E, T, I before, E, T, K after, or an X before (TU run on). A
+Viterbi cuts unsplit words; a call there needs a repeat, DE before, or DE after and K; an unplaceable
 last E, I, K: both (0.5).
 
 **Role.** Before DE or 5NN: *named*. After DE, CQ (and an event word), TEST, or before K: *signed*. Else *bare*.
@@ -534,7 +534,7 @@ containing it (DL3I; other forms: at an end, WB4HR), unless reported signed. Lis
 
 **Short calls.** An unlisted call whose characters cost under 12.5 nats as noise text (Σ(e ln 2 +
 1.41), e a character's elements: E5E 9.08) is judged at one place, never pooled: readings within 300 Hz of one
-of them (up to 600 Hz across); 12.5 chosen in-sample, against chance text's measured rate (A.10).
+of them (up to 600 Hz across); 12.5 chosen in-sample (A.10).
 Dit runs never pool.
 
 **Variants.** A call one edit from, prefix of or extension of a better-supported call within 150 Hz is held there; two
@@ -544,9 +544,9 @@ Listed calls weigh triple (not X-stripped); the five forms hold nothing unreport
 points fail. Off, variants: a reported Morse-near rival heard within 30 Hz with twice
 the points holds a garble; a sure listed word passes alone; unlisted calls under 16 nats, unframed even
 loosely, need 3 points; repeats within 300 s; unproven tracks' readings taken back; CQ or TEST within 256
-characters frames loosely; CQ, TEST one edit off flag CQ.
+characters frames loosely; CQ, TEST one edit off flag CQ; a report after unflags it.
 
-**List.** A row per base call, placed where last signed, else bare, else named; *signed* if any reading was; *CQ*, *DE*: one followed CQ or TEST, or DE (A.12).
+**List.** A row per base call, placed where last signed, else bare, else named; *signed* if any reading was; *CQ*, *DE*: one followed CQ or TEST (≤ 10 word spaces), or DE (A.12).
 
 # A. Appendix: derivations, provenance, limitations, parameters, definitions
 
@@ -5416,7 +5416,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Callsign stage: truncation for every form | with truncation evidence on, an unlisted call that a reported longer call starts or ends with (WB4HR in WB4HRL) counts its contained occurrences at `contained_weight` toward the general bars (framed, bare, named, tiny), as a 1x1's do toward its own; not toward the cut-number, unusual, CW-word, special or dit-run bars (0: the 1x1 and prefix-digit forms only) | `truncation_all` 1 | heuristic, the 1x1's rule extended; chosen by measurement (A.12) |
 | Callsign stage: a cheap call read bare | an unlisted call whose characters cost under this as noise text (`noise_text_nats`: K5IU 14.65 nats, KR8L 16.04), with no framed occurrence counted (no role, not sent twice) and no loosely framed one, needs this many points; the form bars as before, the highest winning (0, the default: `points_bare`, 2) | `cheap_bare_nats` 0 (off, the default; a variant, measured at 14 to 18 nats), `cheap_bare_points` 3 | heuristic; off by the coordinator's rulings on the reviews of `short-busts-2` and `frames-1`: with the loose frames it lost no confirmed call, but about 1.4 real stations went per bust removed (A.12); 3 points the 1x1's bar |
 | Callsign stage: loose frames | an occurrence framed with one word garbled counts as framed for an unlisted call's general bars, never as signed: a word one edit from CQ, DE or TEST before it (`near_cq`, `near_de`, `near_test`; or CQ so garbled before an event word), CQ, DE or TEST two words before, a fragment of 3 characters or more beside it, it and the next word resent (2: also it again after one word), a name and a number after it, sign-offs run together after it (each 0: off); read by the cheap bar alone, so at the defaults they change no list | `frame_near_keyword`, `frame_gap`, `frame_fragment`, `frame_pair`, `frame_exchange`, `frame_sign_off` 1, `loose_frames` 1 | heuristic, chosen by measurement with the cheap bar on (A.12): each kind alone saved a confirmed call the cheap bar lost for at most 3 likely-false calls on the tuning half; 3 characters a heuristic; broad (27.1% of readings), safe only while `points_framed` equals `points_bare` |
-| Callsign stage: the CQ and DE flags | a call read after CQ or TEST, or after CQ and DX, POTA, SOTA or an event word, either perhaps then DE, or after CQ, a word with no call's form and DE, is flagged CQ (the list's column `cq`), and one read right after DE is flagged DE (`de`); nothing else reads them; 1: also after a word one edit from CQ or TEST (CQ only) | `cq_garbled` 0 (off, the default; a variant) | heuristic, standard operating practice's CQ frames; the variant not taken by measurement: its 147 more flagged calls 61% RBN-confirmed against the default's 93% (A.12) |
+| Callsign stage: the CQ and DE flags | a call read after CQ or TEST, or after CQ and DX, POTA, SOTA or an event word, either perhaps then DE, or after CQ, a word with no call's form and DE, is flagged CQ (the list's column `cq`), and one read right after DE is flagged DE (`de`); nothing else reads them; `cq_garbled` 1: also after a word one edit from CQ or TEST (CQ only); a CQ frame's words at most `cq_max_gap_spaces` word spaces apart (0: no limit); `cq_exchange_rule` 1: no CQ for a call followed by a report or an exchange | `cq_garbled` 0 (off, the default; a variant), `cq_max_gap_spaces` 10 word spaces, `cq_exchange_rule` 0 (a variant) | heuristic, standard operating practice's CQ frames; the garbled variant not taken by measurement: its 147 more flagged calls 61% RBN-confirmed against the default's 93%; 10 word spaces chosen by measurement among 3, 5 and 10 (the unflagged calls 12 of 22 unconfirmed), the exchange rule not taken (6 of 15) (A.12) |
 | Callsign stage: CQ or TEST in the buffer | CQ or TEST within this many characters of the call, before or after it, frames it loosely (0: off, the default; a variant) | `frame_buffer_chars` 0 characters (measured at 64, 128 and 256) | heuristic, the RBN's rule in kind (a keyword anywhere in CW Skimmer's 256-character buffer); not taken by measurement: 3 confirmed calls for 13 to 18 likely-false ones on the tuning half (A.12) |
 | Callsign stage: repeats within a span | an unlisted call's support counts only occurrences starting within this span of one of them, at one place or pooled (0: off, the default; a variant) | `repeat_span_s` 0 s (measured at 120 and 300 s) | heuristic, after CW Skimmer's buffer of 256 characters (about 100 s at 25 WPM); not taken by measurement (A.12) |
 | Callsign stage: an unproven track's readings | a track dying unproven (`TrackEvent::proven`) takes back the occurrences only it read (0: off, the default; a variant) | `unproven_takes_back` 0 | heuristic; not taken by measurement: a generated caller lost (A.12) |
@@ -6286,7 +6286,19 @@ recordings' logs (no list, judged by the RBN as in D1a): at the default 808 call
 variant flags 147 more, 90 confirmed and 57 not (61%), against CW Skimmer's 688 calls tagged CQ, 683 confirmed (99.3%); since the
 flag exists to pick the calls the RBN can judge, the variant's additions, unconfirmed six times as often, are the wrong ones to
 add. The flag changes no call: at the default and with the variant every list on the 23 real recordings and the 46 generated sets
-is `main`'s byte for byte but for the column (measured, `docs/decision-log.md`, 2026-11-27). A row's *DE* (the column after it,
+is `main`'s byte for byte but for the column (measured, `docs/decision-log.md`, 2026-11-27). *Across a turn* (the review of
+`cq-flag-1`): the words before a call are the track's, with no transmission boundary, so on a runner's track `TU K1ABC TEST`, the
+caller's turn unheard, then `W3ABC 5NN` read W3ABC as calling CQ. Since then a frame whose words are more than `cq_max_gap_spaces`
+(10) word spaces apart, call to keyword and keyword to keyword, is none: a word space is 7 dits, the dit the call's word's duration
+(its first character's start to its last's end) over its length in dits at standard spacing (dot 1, dash 3, 1 inside a character, 3
+between characters); pieces of one word have no gap between them. A heuristic: standard practice reads a CQ as one transmission, and
+a turn is a pause the sender's own word spaces do not reach. *Measured* on the 25 D1a recordings with no list (the calls it unflags
+against the rule before, confirmed / unconfirmed / likely false): 3 word spaces 31 / 17 / 10, 5 word spaces 19 / 16 / 9, 10 word spaces
+10 / 12 / 7; 10 taken, its unflagged calls the most often unconfirmed (55%, against the CQ stratum's 7%), at 10 of 788 confirmed CQ
+calls. *The variant* `cq_exchange_rule` 1 (off) also unflags a call followed by a report or an exchange (5NN, ENN, 599, UR, RST, NR, a
+word run onto 5NN, a name and a number): alone it unflagged 9 / 6 / 2, with 5 word spaces 24 / 18 / 10, unconfirmed less often than
+the gap alone, so not taken. Neither changes a call: every list on the 23 real recordings and the 46 generated sets is `main`'s byte
+for byte but for the two columns at each setting measured (and the column `de` is the same). A row's *DE* (the column after it,
 `de`) is true likewise when some reading of the call had DE as p₁, the word right before it past its repeats and stray letters (`K1ABC
 DE W1AW`, `DE W1AW`, `CQ DE W1AW`, `DEW1AW`; for a piece or a joined or stripped reading, as for CQ): the sender after DE. A garbled DE
 (`near_de`) is none, and DE after the call is none. A heuristic, the Role rule's *signed* by DE alone, for D1a's strata (the owner's
