@@ -528,6 +528,7 @@ struct Search::Impl {
     std::array<std::array<double, kEdgeCount - 1>, 2> short_correction{};
 
     bool spacing_on = false;
+    bool tail_seen = false;  // the channel's tail has been on at a boundary searched (weak-fist-1)
     // Whether an element of this base may open in this state at j (SegmentalConfig::open_spacing_dots); if so, it is noted.
     static bool may_open(LastOpened& last, int spacing, double base, std::int64_t j) {
         if (last.boundary_plus_1 != 0 && j + 1 - last.boundary_plus_1 <= spacing && base <= last.base) return false;
@@ -800,8 +801,10 @@ void Search::Impl::boundary(std::int64_t j) {
     double best_dropped = -kInf;
     std::int32_t best_dropped_text = viterbi::SharedText::kEmpty;
 
-    // Where the channel's tail is on, no precise fist goes on (weak-fist-1; SegmentalConfig::fist_precise_under_tail).
-    const bool precise_off = !config.fist_precise_under_tail && sums.tail_length(j) > 0;
+    // Once the channel's tail has been on, no precise fist goes on (weak-fist-1; SegmentalConfig::fist_precise_under_tail): the
+    // channel scatters, whether or not its tail is read at this moment.
+    tail_seen = tail_seen || sums.tail_length(j) > 0;
+    const bool precise_off = !config.fist_precise_under_tail && tail_seen;
 
     // 1. The open elements: each offers its ends here, and its partial score.
     for (std::int32_t index = 0; index < gap_count; ++index) {
