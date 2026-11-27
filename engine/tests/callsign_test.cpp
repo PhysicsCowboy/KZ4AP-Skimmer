@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -1331,8 +1332,8 @@ TEST(CallsCsv, ColumnsAndValues) {
     EXPECT_NE(csv.find("K1ABC/P,K1ABC,-1500.2"), std::string::npos);
     const std::string absolute = calls_csv({r}, 7031500.0);
     EXPECT_NE(absolute.find("7029.9"), std::string::npos);
-    EXPECT_NE(csv.find(",framed,first_utc,last_utc\n"), std::string::npos);
-    EXPECT_NE(csv.find(",0,1,0,,\n"), std::string::npos);  // known, heard, framed; no times without a start
+    EXPECT_NE(csv.find(",framed,first_utc,last_utc,cq\n"), std::string::npos);
+    EXPECT_NE(csv.find(",0,1,0,,,0\n"), std::string::npos);  // known, heard, framed; no times without a start; cq
 }
 
 TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
@@ -1341,7 +1342,7 @@ TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
     r.first_s = 12.25;
     r.last_s = 3600.0;
     const std::string csv = calls_csv({r}, std::nullopt, 1503338400093);  // 2017-08-21 18:00:00.093 UTC
-    EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z\n"), std::string::npos);
+    EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z,0\n"), std::string::npos);
 }
 
 TEST(Words, ANeighborsSymbolsEndAWordAndBelongToNone) {
@@ -3852,4 +3853,108 @@ TEST(Frames1, ALooseFrameDoesNotLowerAListedCallsBar) {
     };
     EXPECT_FALSE(run("NQ"));
     EXPECT_TRUE(run("CQ"));
+}
+
+// ---- The CQ flag (cq-flag-1)
+
+namespace {
+
+// Whether some reading of `base` in `text` is read as the station calling CQ: 1 or 0, -1 when there is no reading of it.
+int cq_flag(const std::string& text, const std::string& base, int garbled = 0) {
+    const std::vector<DecodedSymbol> s = symbols(text);
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.segment_joined = 1;
+    options.cq_garbled = garbled;
+    int found = -1;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+    return found;
+}
+
+}  // namespace
+
+TEST(CqFlag1, TheStationCallingCq) {
+    // CQ or TEST before the call, past its repeats and stray letters; DX, POTA, SOTA or an event word after CQ; any of them then DE;
+    // CQ, a word that is no call, then DE.
+    for (const char* text : {"CQ CQ DE W1AW W1AW K ", "CQ W1AW ", "CQ W1AW W1AW ", "CQ E W1AW ", "TEST W1AW ", "CQ TEST W1AW ",
+                             "CQ TEST DE W1AW ", "CQ DX W1AW ", "CQ DX DE W1AW ", "CQ POTA W1AW ", "CQ SOTA DE W1AW ", "CQ CWT W1AW ",
+                             "CQ SST DE W1AW ", "CQ EU DE W1AW ", "CQCQ DE W1AW ", "TESTTEST W1AW "})
+        EXPECT_EQ(cq_flag(text, "W1AW"), 1) << text;
+}
+
+TEST(CqFlag1, NotACq) {
+    // Signed, but no CQ: the call after DE in a QSO, before K, after QRZ, after TU; an event word or DX without CQ; DE without CQ.
+    for (const char* text : {"K1ABC DE W1AW K ", "DE W1AW K ", "W1AW K ", "QRZ DE W1AW ", "QRZ W1AW ", "TU W1AW ", "CWT W1AW ",
+                             "DX W1AW ", "OK DE W1AW ", "CQ OK W1AW ", "W1AW CQ ", "UR 5NN W1AW "})
+        EXPECT_EQ(cq_flag(text, "W1AW"), 0) << text;
+    // A call between CQ and DE is the one calling CQ; the call after DE answers it.
+    EXPECT_EQ(cq_flag("CQ W1AW DE K1ABC K ", "K1ABC"), 0);
+    EXPECT_EQ(cq_flag("CQ W1AW DE K1ABC K ", "W1AW"), 1);
+    // CQ further back than one word between it and DE.
+    EXPECT_EQ(cq_flag("CQ EU OK DE W1AW ", "W1AW"), 0);
+}
+
+TEST(CqFlag1, GluedJoinedStrippedAndSegmentedReadings) {
+    EXPECT_EQ(cq_flag("CQW1AW ", "W1AW"), 1);              // glued to CQ
+    EXPECT_EQ(cq_flag("CQ DEW1AW ", "W1AW"), 1);           // glued to DE, CQ the word before
+    EXPECT_EQ(cq_flag("W1AWDEK1ABC ", "K1ABC"), 0);        // glued to DE after another call
+    EXPECT_EQ(cq_flag("CQ DE W 1AW ", "W1AW"), 1);         // joined
+    EXPECT_EQ(cq_flag("CQ DE EW1AW ", "W1AW"), 1);         // a stray E stripped off the front
+    EXPECT_EQ(cq_flag("CQ DE W1AWT ", "W1AW"), 1);         // a stray T stripped off the end
+    EXPECT_EQ(cq_flag("CQDXCQDXDEK8DXK8DXK ", "K8DX"), 1);  // segmented: CQ DX CQ DX DE K8DX K8DX K
+    EXPECT_EQ(cq_flag("TUDEK8DXK8DXK ", "K8DX"), 0);
+}
+
+TEST(CqFlag1, AGarbledCqOnlyAsTheVariant) {
+    for (const char* text : {"NQ W1AW ", "NQ DE W1AW ", "TES W1AW ", "Q CWT W1AW "}) {
+        EXPECT_EQ(cq_flag(text, "W1AW"), 0) << text;
+        EXPECT_EQ(cq_flag(text, "W1AW", 1), 1) << text;
+    }
+    EXPECT_EQ(cq_flag("OK W1AW ", "W1AW", 1), 0);
+}
+
+TEST(CqFlag1, TheRowsFlagAndTheCsvColumn) {
+    // A call read once calling CQ keeps the flag through readings that are not; a call only answering never gets it. The flag
+    // changes no call: the same rows, points and signing with the garbled CQ's variant on or off.
+    const auto run = [](double garbled) {
+        CallSearchConfig config;
+        config.cq_garbled = garbled;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "CQ CQ DE K1ABC K1ABC K ", 0.0);
+        s->text(1, 1000.0, "K1ABC DE W1AW K ", 20.0);
+        s->text(1, 1000.0, "W1AW DE K1ABC K ", 40.0);
+        s->text(1, 1000.0, "NQ DE K2XYZ K2XYZ K ", 60.0);
+        s->text(1, 1000.0, "NQ DE K2XYZ K ", 80.0);
+        s->search.advance(200.0);
+        return s;
+    };
+    const auto off = run(0.0), on = run(1.0);
+    ASSERT_NE(off->row("K1ABC"), nullptr);
+    ASSERT_NE(off->row("W1AW"), nullptr);
+    ASSERT_NE(off->row("K2XYZ"), nullptr);
+    EXPECT_TRUE(off->row("K1ABC")->cq);
+    EXPECT_FALSE(off->row("W1AW")->cq);
+    EXPECT_TRUE(off->row("W1AW")->framed);
+    EXPECT_FALSE(off->row("K2XYZ")->cq);
+    EXPECT_TRUE(on->row("K2XYZ")->cq);
+    ASSERT_EQ(off->search.calls().size(), on->search.calls().size());
+    for (const CallRow& r : off->search.calls()) {
+        const CallRow* other = on->row(r.base);
+        ASSERT_NE(other, nullptr) << r.base;
+        EXPECT_EQ(r.points, other->points) << r.base;
+        EXPECT_EQ(r.framed, other->framed) << r.base;
+        EXPECT_EQ(r.freq_hz, other->freq_hz) << r.base;
+    }
+    std::vector<CallRow> rows = off->search.calls();
+    std::sort(rows.begin(), rows.end(), [](const CallRow& a, const CallRow& b) { return a.base < b.base; });
+    const std::string csv = calls_csv(rows);
+    EXPECT_NE(csv.find(",first_utc,last_utc,cq\n"), std::string::npos);
+    EXPECT_NE(csv.find("\nK1ABC,K1ABC,"), std::string::npos);
+    EXPECT_NE(csv.find(",,,1\nK2XYZ,K2XYZ,"), std::string::npos);  // K1ABC's row ends in cq 1 (no times without a start)
+    EXPECT_NE(csv.find(",,,0\nW1AW,W1AW,"), std::string::npos);    // K2XYZ's in 0
+    EXPECT_EQ(csv.substr(csv.size() - 4), ",,0\n");                // and W1AW's
+    for (const CallRow& r : off->search.candidates())
+        if (r.base == "K1ABC") EXPECT_TRUE(r.cq);
 }

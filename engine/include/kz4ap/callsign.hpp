@@ -157,6 +157,11 @@ struct CallReading {
     // A frame tolerant of one garbled word (ReadOptions::frame_*; frames-1): the kinds that hold, a sum of LooseFrame's bits; 0 for
     // none. It is no role: the stage counts it as framed for an unlisted call's bars (CallSearchConfig::loose_frames), never as signed.
     int loose_frame = 0;
+    // Read as the station calling CQ (cq-flag-1; a heuristic, read only into CallRow::cq). Past its repeats and stray E, T, I, the
+    // word before it is CQ or TEST (CQ K1ABC, TEST K1ABC, CQ TEST K1ABC), or DX, POTA, SOTA or an event word (is_cq_event_word) after
+    // CQ (CQ DX K1ABC, CQ CWT K1ABC); or that word is DE and the words before DE are so, or are CQ and any one other word that is no
+    // call (CQ CQ DE K1ABC, CQ EU DE K1ABC; not CQ W1AW DE K1ABC). CQCQ and TESTTEST count as CQ and TEST; with ReadOptions::cq_garbled, a word one edit from them too.
+    bool cq = false;
 };
 
 // The kinds of a frame tolerant of one garbled word (CallReading::loose_frame), each its own bit.
@@ -273,6 +278,8 @@ struct ReadOptions {
     // When above 0, CQ or TEST within this many characters of the call on its track, before or after it, a word space counting one
     // (kLooseBuffer): the RBN's documented rule in kind, a keyword anywhere in CW Skimmer's 256-character buffer.
     std::size_t frame_buffer_chars = 0;
+    // When not 0, a word one edit from CQ or TEST (near_cq, near_test) counts as CQ or TEST for CallReading::cq (a variant).
+    int cq_garbled = 0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -614,6 +621,11 @@ struct CallSearchConfig {
     double frame_sign_off = 1.0;
     double frame_buffer_chars = 0.0;  // characters (ReadOptions::frame_buffer_chars)
     double loose_frames = 1.0;
+    // ---- The CQ flag (cq-flag-1; CallReading::cq, CallRow::cq), read into the list's column `cq` only: it changes no call.
+    //
+    // When not 0, a word one edit from CQ or TEST before a call counts for the flag as CQ or TEST (ReadOptions::cq_garbled). Off, a
+    // variant, by measurement on the 23 real recordings (A.12).
+    double cq_garbled = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -645,6 +657,10 @@ struct CallRow {
     // occurrence's framing, a word named by another or sent twice does not set it. Every reading counts, at any place and time, held by
     // a variant or not, so that it never goes back to false. The CSV's column `framed`; is_signed reads it.
     bool framed = false;
+    // Some reading of it was read as the station calling CQ (CallReading::cq), at any place and time, held by a variant or not, so
+    // that it never goes back to false: the CSV's column `cq`. A heuristic, for comparison with CW Skimmer's CQ-tagged spots and the
+    // Reverse Beacon Network, which spots only stations calling CQ; nothing the stage decides reads it.
+    bool cq = false;
 };
 
 // Whether the call signed: some reading of it had the role Sender (CallRow::framed). The list's option "signed calls only" shows these
@@ -720,6 +736,7 @@ private:
         double best_points = 0;
         bool heard = false;
         bool framed = false;
+        bool cq = false;  // CallRow::cq
         bool covers = false;  // some occurrence covers a fragment (Occurrence::covers)
         // Its form's marks (ParsedCall): the forms with their own bar when unlisted (CallSearchConfig::unusual_form and the like).
         bool special = false;
@@ -841,7 +858,7 @@ private:
 
 // The list as the scoring tool (training/kz4ap_proto/calls_score.py) reads it: CSV, a header line, one row per call. center_hz, when
 // the radio's frequency is known, adds the absolute frequency; start_unix_ms, the stream's first sample in ms since 1970 UTC when
-// known, adds first_utc and last_utc (ISO 8601); the columns stay, empty, when they are not.
+// known, adds first_utc and last_utc (ISO 8601); the columns stay, empty, when they are not. The last column, `cq`, is CallRow::cq.
 std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> center_hz = std::nullopt,
                       std::optional<std::int64_t> start_unix_ms = std::nullopt);
 

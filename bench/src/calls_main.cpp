@@ -91,7 +91,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"cheap_bare_points", &c.cheap_bare_points},
         {"frame_near_keyword", &c.frame_near_keyword}, {"frame_gap", &c.frame_gap}, {"frame_fragment", &c.frame_fragment},
         {"frame_pair", &c.frame_pair}, {"frame_exchange", &c.frame_exchange}, {"frame_sign_off", &c.frame_sign_off}, {"frame_buffer_chars", &c.frame_buffer_chars},
-        {"loose_frames", &c.loose_frames},
+        {"loose_frames", &c.loose_frames}, {"cq_garbled", &c.cq_garbled},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},
@@ -168,13 +168,14 @@ int main(int argc, char** argv) {
         std::ofstream readings;
         if (!o.readings.empty()) {
             readings.open(o.readings);
-            readings << "call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,loose_frame\n";
+            readings << "call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,loose_frame,cq\n";
             stage.set_reading_log([&](const CallReading& r, double freq_hz) {
                 static constexpr const char* kHow[] = {"whole", "glued", "stripped", "joined"};
                 static constexpr const char* kRole[] = {"unknown", "sender", "named"};
                 readings << r.full << ',' << kHow[static_cast<int>(r.reading)] << ',' << kRole[static_cast<int>(r.role)] << ',' << (r.doubled ? 1 : 0) << ','
                          << r.start_s << ',' << r.end_s << ',' << freq_hz << ',' << r.margin_nats  // nats; -1: unknown
-                         << ',' << (r.qso_frame ? 1 : 0) << ',' << r.loose_frame << '\n';  // loose_frame: LooseFrame's bits, 0 none
+                         << ',' << (r.qso_frame ? 1 : 0) << ',' << r.loose_frame  // loose_frame: LooseFrame's bits, 0 none
+                         << ',' << (r.cq ? 1 : 0) << '\n';
             });
         }
         double stage_s = 0.0, channel_seconds = 0.0, stream_s = 0.0;
