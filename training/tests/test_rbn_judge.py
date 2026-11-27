@@ -165,3 +165,80 @@ def test_main_with_both_lists(tmp_path, capsys):
                            "--run", f"ours={ours}", "--known", str(scp), "--us-licenses", str(hd), "--out", str(out)]) == 0
     assert "misread_listed 0, us_never 1, unknown_us_active 0" in capsys.readouterr().out
     assert out.read_text(encoding="utf-8").splitlines()[0].endswith("one_edit_from,in_known_list,us_license,ours")
+
+
+def test_cq_flag_per_run(tmp_path):
+    # Ours from the list's column cq; CW Skimmer's from any spot of the base call tagged CQ (the field after WPM), not DE or none.
+    spots = _day(tmp_path, [_spot("W2AXR", 7042.1, "K9BGL", "18:01:00"), _spot("VE6JY", 7030.0, "W0AAA", "18:02:00"),
+                            _spot("X", 7030.0, "N4AB", "12:00:00")])
+    ours = tmp_path / "ours.csv"
+    ours.write_text("call,base,freq_hz,framed,cq,de\nK9BGL/P,K9BGL,1.0,1,1,1\nN4AA,N4AA,2.0,1,0,1\nW0AAA,W0AAA,3.0,0,1,0\n",
+                    encoding="utf-8")
+    cws = tmp_path / "spots.txt"
+    cws.write_bytes(b"12:00:01.5 DX de -#:  -54.0  K9BGL  20 dB  25 WPM  DE   0000Z\r\n\x00\x01noise\r\n"
+                    b"12:00:09.0 DX de -#:  -54.0  K9BGL/P  20 dB  25 WPM  CQ   0001Z\r\n"
+                    b"12:00:10.0 DX de -#:    3.1  G0AAA   9 dB  22 WPM       0002Z\r\n"
+                    b"12:00:11.0 DX de -#:    5.0  N4AA   9 dB  22 WPM  DE    0002Z\r\n")
+    assert rbn_judge.read_run_cq(ours) == {"K9BGL", "W0AAA"}
+    assert rbn_judge.read_run_cq(cws) == {"K9BGL"}
+    assert rbn_judge.read_run_de(ours) == {"K9BGL", "N4AA"}
+    assert rbn_judge.read_run_de(cws) == {"K9BGL", "N4AA"}
+    runs = {"cwskimmer": read_run(cws), "ours": read_run(ours)}
+    cq = {label: rbn_judge.read_run_cq(p) for label, p in (("cwskimmer", cws), ("ours", ours))}
+    de = {label: rbn_judge.read_run_de(p) for label, p in (("cwskimmer", cws), ("ours", ours))}
+    table = rbn_judge.rows("rec", "test", runs, spots, WINDOW, cq=cq, de=de)
+    out = tmp_path / "calls.csv"
+    rbn_judge.write_rows(out, list(runs), table, cq=True, de=True)
+    got = list(csv.DictReader(out.open(encoding="utf-8")))
+    assert list(got[0])[-6:] == ["cwskimmer", "ours", "cwskimmer_cq", "ours_cq", "cwskimmer_de", "ours_de"]
+    assert {r["call"]: (r["cwskimmer"], r["ours"], r["cwskimmer_cq"], r["ours_cq"], r["cwskimmer_de"], r["ours_de"]) for r in got} == {
+        "G0AAA": ("1", "0", "0", "0", "0", "0"), "K9BGL": ("1", "1", "1", "1", "1", "1"), "N4AA": ("1", "1", "0", "0", "1", "1"),
+        "W0AAA": ("0", "1", "0", "1", "0", "0")}
+    # The strata: CQ whatever the DE flag, then DE, then neither.
+    assert {r["call"]: (rbn_judge.stratum(r, "ours"), rbn_judge.stratum(r, "cwskimmer")) for r in got} == {
+        "G0AAA": ("neither", "neither"), "K9BGL": ("cq", "cq"), "N4AA": ("de", "de"), "W0AAA": ("cq", "neither")}
+    assert rbn_judge.counts(got, "ours", cq=False, de=True)["calls"] == 1
+    assert rbn_judge.counts(got, "cwskimmer", cq=False, de=False)["calls"] == 1
+    # The counts over the calls with the flag and without it add up to all of them.
+    assert rbn_judge.counts(got, "ours", cq=True) == {"calls": 2, "confirmed": 2, "unconfirmed": 0, "rbn_window": 2, "rbn_day": 0,
+                                                      "misread_window": 0, "misread_day": 0, "unknown": 0}
+    assert rbn_judge.counts(got, "ours", cq=False) == {"calls": 1, "confirmed": 0, "unconfirmed": 1, "rbn_window": 0, "rbn_day": 0,
+                                                       "misread_window": 0, "misread_day": 1, "unknown": 0}
+    assert rbn_judge.counts(got, "cwskimmer", cq=True)["calls"] == 1
+    assert rbn_judge.counts(got, "cwskimmer", cq=False)["calls"] == 2
+    # Without the flags the table is as before.
+    assert len(rbn_judge.rows("rec", "test", runs, spots, WINDOW)[0]) == len(table[0]) - 4
+
+
+def test_cq_refuses_a_list_without_the_column(tmp_path):
+    old = tmp_path / "old.csv"
+    old.write_text("call,base,freq_hz,framed\nK9BGL,K9BGL,1.0,1\n", encoding="utf-8")
+    try:
+        rbn_judge.read_run_cq(old)
+    except ValueError as e:
+        assert "no column cq" in str(e)
+    else:
+        raise AssertionError("a list without cq was read")
+    no_de = tmp_path / "no_de.csv"
+    no_de.write_text("call,base,cq\nK9BGL,K9BGL,1\n", encoding="utf-8")
+    try:
+        rbn_judge.read_run_de(no_de)
+    except ValueError as e:
+        assert "no column de" in str(e)
+    else:
+        raise AssertionError("a list without de was read")
+
+
+def test_main_with_cq(tmp_path, capsys):
+    day = tmp_path / "day.csv"
+    day.write_text(HEADER + _spot("W2AXR", 7042.1, "K9BGL", "18:01:00") + "\n", encoding="utf-8")
+    ours = tmp_path / "ours.csv"
+    ours.write_text("call,base,cq,de\nK9BGL,K9BGL,1,0\nK9BGM,K9BGM,0,1\n", encoding="utf-8")
+    out = tmp_path / "calls.csv"
+    assert rbn_judge.main([str(day), "--recording", "r", "--start", "2017-08-21T18:00:00Z", "--seconds", "600", "--center-khz", "7096",
+                           "--run", f"ours={ours}", "--cq", "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "r ours cq: calls 1, confirmed 1, unconfirmed 0" in printed
+    assert "r ours de, not cq: calls 1, confirmed 0, unconfirmed 1, rbn_window 0, rbn_day 0, misread_window 1" in printed
+    assert "r ours neither: calls 0," in printed
+    assert out.read_text(encoding="utf-8").splitlines()[0].endswith("one_edit_from,ours,ours_cq,ours_de")
