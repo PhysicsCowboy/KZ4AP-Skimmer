@@ -54,6 +54,9 @@
 // loose fist's (an epsilon-contaminated log-normal, fist_precise_tail); letter and word gaps as weight 0's. Weight 0's 1 - pi_w splits
 // into ln(1 - pi_p) loose and ln pi_p precise (fist_precise_prior), once per over. A precise story holds the element/letter-gap
 // boundary near 1.4 dots where the loose fist's lies at sqrt(3) = 1.73, so a sender with short letter gaps keeps his letters apart.
+// Once a stream's channel tail has been on (RunningSums::tail_length > 0 at a boundary searched; sticky), no birth or rescue offers a
+// precise fist (the loose weight-0 fist then pays the old prior) and a precise story's letter and word ends go into its loose twin's
+// slot (FistRow::twin), unless SegmentalConfig::fist_precise_under_tail: the tail's scatter moves the edges the precise fist reads.
 #pragma once
 
 #include "kz4ap/decoder.hpp"
