@@ -50,7 +50,7 @@ supplements the design's order of work, which stands: D is the end point that mi
 lacked. When D is met, decoder work goes
 on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
 measured anything. Any that prove trivially met or out of reach go back to the owner.
-- **D1a, skimmer: CW Skimmer parity.** The set is every real recording CW Skimmer 2.1 has replayed, listed in checkpoint 5:
+- **D1a, skimmer: CW Skimmer parity.** The set is every real recording CW Skimmer 2.1 has replayed, listed in checkpoint 5 (23), plus the two W1AW nights of 2026-11-24 and 25 replayed with no list for D2 (decision log, 2026-11-27):
   the four of 2017, the owner's of 2026-11-04, and the spare radio's of 2026-11-17 on.
   - Both programs run with no call list, judged by `rbn_judge.py` (the RBN spots in the recording's UTC window and span).
   - A floor only. RBN spots come from CW Skimmers, and only from stations calling CQ, so a confirmed call can show that
@@ -65,12 +65,20 @@ measured anything. Any that prove trivially met or out of reach go back to the o
       each program's count of confirmed CQ calls), our RBN-unconfirmed calls are at most CW Skimmer's. The RBN is built
       from CW Skimmers' CQ spots, so it is close to complete here: of CW Skimmer's 688 CQ-tagged no-list calls on these
       recordings, 683 are confirmed (scratch count, 2026-11-27).
-    - **The rest: the owner's ear.** For the calls not heard calling CQ, a random sample of 50 unconfirmed calls from
-      each program, stratified in proportion to its DE-tagged and untagged calls (CW Skimmer: its spot tag DE; ours: a
-      DE flag beside the CQ flag, the call read as the sender after DE). The clips (about 8 s each at the time and
-      frequency of the call's first report) are mixed so he does not know which program reported which. He writes the
-      call he hears, or none; a call is false when he writes none or a different call. Each program's false calls are estimated as its share found false times its count of unconfirmed
-      calls in each stratum. Ours must be at most CW Skimmer's. More clips only if the result is close.
+    - **The rest: the owner's ear, in batches (the owner, 2026-11-27).** For the calls not heard calling CQ, the owner
+      copies clips of randomly drawn unconfirmed calls, in batches of 100 split between the programs in proportion to
+      their counts of such calls (about 2:1 toward ours), and within each program in proportion to its DE-tagged and
+      untagged calls (CW Skimmer: its spot tag DE; ours: a DE flag beside the CQ flag, the call read as the sender after
+      DE). The clips (about 8 s each at the time and frequency of the call's first report) are mixed so he does not know
+      which program reported which. He writes the call he hears, or none; a call is false when he writes none or a
+      different call.
+      - Estimate: in each stratum of N unconfirmed calls with n copied and a share p̂ found false, false calls N·p̂, with
+        variance N²·p̂(1−p̂)/n·(N−n)/(N−1); a program's estimate and variance are the sums over its strata. The test is
+        on D = ours − CW Skimmer's: ours passes if D ≤ 0.
+      - Stopping: batches until the 95% interval on D (D ± 1.96 standard errors) excludes 0, or until 400 clips (about
+        55 min of audio), when the point estimate decides. He may stop after any batch. Fifty clips per program, the
+        first proposal, would leave about ±220 calls on D (both shares 0.3, ours about 1 600 calls, CW Skimmer's 738),
+        against an expected gap of about 160 (capture–recapture, 233 against about 71).
 - **D1b, skimmer: truth not from CW Skimmer.** The generated call sets, with known truth, replayed by both programs, if CW
   Skimmer accepts the files. If it does not, D1 rests on D1a alone, and that goes to the owner.
   - True calls at least CW Skimmer's.
