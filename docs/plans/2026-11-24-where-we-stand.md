@@ -98,6 +98,10 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     spaces. CW Skimmer's text is read off its decoder panel by screen OCR (`build/cws-text-1/`), replayed from the same
     recordings and scored with the same scorers and passage windows as DeepCW (`build/d2-ext-1/`). DeepCW is reported
     beside us at each checkpoint as a goal, not a bar. This replaces the first proposal's 1% and 3% (judgment).
+    "DeepCW" in this plan is VE3NEA's (github.com/VE3NEA/DeepCW).
+  - **e04's DeepCW** (deepcw.cc; a separate, larger audio decoder, not a skimmer) is reported beside us in D2 and D3 as
+    a goal with its measured CPU per channel-second, not a bar (the owner, 2026-11-27: a comparison is "not an entirely
+    fair comparison if it is much slower than our own decoder").
   - Met on 2026-11-27 by checkpoint 5's decodes: pooled over ordinary nights, CER with spaces 2.59% against CW
     Skimmer's 10.48%, without spaces 1.20% against 2.90%; every group and bulletin at or below CW Skimmer's
     (`build/cws-text-1/full/scores/summary.txt`). DeepCW is below us in five cells: without spaces at 10 WPM (21 against 27
@@ -112,8 +116,7 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     clip's name), our CER at or below that of CW Skimmer 2.1, DeepCW and nn-morse. Each decoder gets the same 60 s of
     lead-in from the source recording, and only the text it gives over the clip's window, by its character times, is
     scored ("way B" in `build/cws-text-1/`; the lead-in for us was the owner's request, for DeepCW and nn-morse my
-    proposal, approved). A clip a decoder never locks on counts as every character missed (mine). DeepCW and nn-morse
-    are also reported on the clip alone (mine, approved).
+    proposal, approved). A clip a decoder never locks on counts as every character missed (mine).
 - **Timebox.** If D is not met by 2026-12-15, the owner and I review it then.
 
 **Next, in order.**
