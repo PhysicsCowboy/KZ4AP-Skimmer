@@ -251,9 +251,8 @@ Role role_from(std::string_view prev, std::string_view next) {
 
 }  // namespace
 
-// nats: a character's cost in noise text, -ln p(c), with p(c) proportional to 2^-e, e its count of dots and dashes: what a decoder
-// reads from noise favors short characters (E, T, then I, A, N, M). A model, heuristic; over the 36 letters and digits and the
-// slash, the sum of 2^-e is 4.09375 (derived), so E and T cost 2.10 nats, a digit 4.87.
+namespace {
+
 // The strings a base gives with up to two of its characters deleted, itself among them, each once (CallSearch::near_index_).
 std::vector<std::string> deletion_keys(const std::string& base) {
     std::vector<std::string> keys{base};
@@ -273,6 +272,11 @@ std::vector<std::string> deletion_keys(const std::string& base) {
     return keys;
 }
 
+}  // namespace
+
+// nats: a character's cost in noise text, -ln p(c), with p(c) proportional to 2^-e, e its count of dots and dashes: what a decoder
+// reads from noise favors short characters (E, T, then I, A, N, M). A model, heuristic; over the 36 letters and digits and the
+// slash, the sum of 2^-e is 4.09375 (derived), so E and T cost 2.10 nats, a digit 4.87.
 double noise_char_nats(char c) {
     static constexpr std::string_view one = "ET", two = "IANM", three = "SURWDKGO", four = "HVFLPJBXCYZQ";
     int e = 5;  // digits and the slash
