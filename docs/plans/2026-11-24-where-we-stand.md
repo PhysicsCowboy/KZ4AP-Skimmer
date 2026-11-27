@@ -45,7 +45,7 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 - **CPU is parked at the goal.** The backlog lists masking the FT8 frequencies, untried. It would hide any CW sent there,
   so it would be an option for the owner.
 
-**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24, and D2's bar and D1a's false-call test on 2026-11-27). It
+**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24, and D2's bar, D1a's false-call test and D3's bar on 2026-11-27; D is in the design, §3.1, since 2026-11-27). It
 supplements the design's order of work, which stands: D is the end point that milestone's first step, decoder robustness,
 lacked. When D is met, decoder work goes
 on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
@@ -103,10 +103,17 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     (`build/cws-text-1/full/scores/summary.txt`). DeepCW is below us in five cells: without spaces at 10 WPM (21 against 27
     edits in about 1 280 characters), 15 WPM (16 against 17) and 13 WPM on the auroral night (10 against 12); with spaces
     at 15 WPM (20 against 22 edits in 2 344 characters) and 13 WPM on the auroral night (12 against 14 in 397).
-- **D3, plain text: the owner's ear.** All ear clips in `build/ear-1/copy.txt`, oracle path, `score_ear3` with its
-  `<HH>` rule.
-  - Pooled CER at most 2%.
-  - Lower CER than DeepCW and nn-morse on each kind of clip (fist, fading, weak; by the clip's name).
+- **D3, plain text: the owner's ear.** The ear clips in `build/ear-1/copy.txt` (ear01 to ear12) and `build/ear-2/copy.txt`
+  (ear13 to ear20): 19 scored, all on-air CW from the spare radio's recordings of 2026-11-17 to 11-22 (QSOs, CQs, a
+  POTA exchange), none W1AW; ear04 not copyable. Oracle path, `score_ear3` with its `<HH>` rule; CER without spaces
+  (my choice, as the checkpoint-5 scores were kept).
+  - **The bar (the owner's ruling, 2026-11-27, with parts on my proposal; replacing a pooled CER of at most 2%, which he called misguided: an absolute rate
+    measures the clips' difficulty as much as the decoder).** On each kind of clip (control, fade, fist, weak, by the
+    clip's name), our CER at or below that of CW Skimmer 2.1, DeepCW and nn-morse. Each decoder gets the same 60 s of
+    lead-in from the source recording, and only the text it gives over the clip's window, by its character times, is
+    scored ("way B" in `build/cws-text-1/`; the lead-in for us was the owner's request, for DeepCW and nn-morse my
+    proposal, approved). A clip a decoder never locks on counts as every character missed (mine). DeepCW and nn-morse
+    are also reported on the clip alone (mine, approved).
 - **Timebox.** If D is not met by 2026-12-15, the owner and I review it then.
 
 **Next, in order.**
