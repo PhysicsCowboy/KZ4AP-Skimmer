@@ -74,15 +74,6 @@ without one.
   press the button again.
 - **No list** goes without.
 
-The download is the only time the program uses the network. It normally sends two
-HTTPS GET requests to supercheckpartial.com: one for its file listing
-(`/api/v1/files`), then one for MASTER.SCP under `/downloads/`. Besides the
-host and connection headers every request carries, they send only
-`User-Agent: KZ4AP-Skimmer/0.1.0` (the program's version), `Accept-Language: *`
-and `Accept-Encoding: identity`, and, when a copy is kept, its ETag
-(`If-None-Match`), so an unchanged file is not sent again. No cookie is sent or
-kept, and a redirect to another host or scheme is refused.
-
 A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 
 ## Command-line options
