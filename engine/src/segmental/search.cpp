@@ -137,7 +137,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             group_precise_.push_back(precise(k) ? 1 : 0);
             group_weight_index.push_back(k);
             first_of_group_.push_back(static_cast<int>(speed_of_.size()));
-            const int stretches = k == 0 || config.fist_weight_stretched ? config.gap_stretches : 1;
+            const int stretches = k == 0 || config.fist_weight_stretched || (precise(k) && config.fist_precise_stretched) ? config.gap_stretches : 1;
             for (int n = 0; n < stretches; ++n) {
                 const int stepped = speed + n * config.gap_stretch_speed_steps;
                 if (n > 0 && dot_s(stepped) > config.gap_unit_max_s) break;

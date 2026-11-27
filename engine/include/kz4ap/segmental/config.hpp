@@ -292,6 +292,8 @@ struct SegmentalConfig {
     double fist_precise_sigma = 0.0;
     // probability: that a weight-0 story's fist is precise; ln(1 - pi_p) is paid by the loose one.
     double fist_precise_prior = 0.0;
+    // on or off: a precise fist at every gap stretch, as weight 0 (a precise sender with Farnsworth spacing: W1AW); off, at g = 1 only.
+    bool fist_precise_stretched = true;
 
     // --- The front filter's widths (segmental_decoder.hpp) ---
 
