@@ -154,7 +154,28 @@ struct CallReading {
     // In a call's place in an ordinary QSO: DE right before it or right after it, or the same word right before or after it (sent
     // twice); a sign-off after it alone is none (CallSearchConfig::cw_word_evidence). Past its repeats and stray E, T, I.
     bool qso_frame = false;
+    // A frame tolerant of one garbled word (ReadOptions::frame_*; frames-1): the kinds that hold, a sum of LooseFrame's bits; 0 for
+    // none. It is no role: the stage counts it as framed for an unlisted call's bars (CallSearchConfig::loose_frames), never as signed.
+    int loose_frame = 0;
 };
+
+// The kinds of a frame tolerant of one garbled word (CallReading::loose_frame), each its own bit.
+enum LooseFrame : int {
+    kLooseKeyword = 1,    // a word one edit from CQ, DE or TEST right before it (NQ, B, TES), or CQ so garbled before an event word (Q CWT)
+    kLooseGap = 2,        // CQ, DE or TEST two words before it, one other word between (DE N1A N1AO, CQ OK K1ABC)
+    kLooseFragment = 4,   // the word right before or after it a fragment of it, its start or end of 3 characters or more (N1A N1AO)
+    kLoosePair = 8,       // the call and the word after it sent again (K3WW EN34NW K3WW EN34NW); with frame_pair 2, the call again
+                          // after one other word (K3WW X K3WW)
+    kLooseExchange = 16,  // a name and a number after it: the CWT's exchange (K0EJ JIM 1), sent to the call
+    kLooseSignOff = 32,   // sign-offs run together after it (ARK, KK, SKK)
+    kLooseBuffer = 64,    // CQ or TEST within frame_buffer_chars characters of it on its track, before or after (CW Skimmer's buffer)
+};
+
+// Whether a word is one edit from CQ (with a Q in it, or a Morse-near garble of it: Q, NQ, CQQ, KQ, CK), DE (Morse-near: D, B, NE,
+// SE, DI, DEK) or TEST (TES, EST, TETT): not the keyword itself, any other keyword or a tiny word (frames-1).
+bool near_cq(std::string_view word);
+bool near_de(std::string_view word);
+bool near_test(std::string_view word);
 
 // nats: a symbol's margin from its probability, ln(p / (1 - p)), at least 0; CallReading::kUnknownMargin for p = 1.
 double margin_of(float probability);
@@ -238,6 +259,20 @@ struct ReadOptions {
     // When not 0, a call after CQ and one contest or event word (is_cq_event_word: CQ CWT K5NN, CQ SST W1AW, CQ SKCC N1MM) has the role
     // Sender, as after CQ itself: the station calling CQ in the event. A heuristic (calls-list-1's review).
     int cq_event = 0;
+    // Frames tolerant of one garbled word (CallReading::loose_frame; frames-1), each when not 0, past the call's repeats and stray
+    // E, T, I: a word one edit from CQ, DE or TEST right before it, or one from CQ before an event word (kLooseKeyword); CQ, DE or
+    // TEST two words before it (kLooseGap); a fragment of it right before or after it (kLooseFragment); it and the word after it
+    // sent again, at 2 also it again after one word (kLoosePair, the words as they stand); a name and a number after it
+    // (kLooseExchange); sign-offs run together after it (kLooseSignOff). Heuristics (A.12).
+    int frame_near_keyword = 0;
+    int frame_gap = 0;
+    int frame_fragment = 0;
+    int frame_pair = 0;
+    int frame_exchange = 0;
+    int frame_sign_off = 0;
+    // When above 0, CQ or TEST within this many characters of the call on its track, before or after it, a word space counting one
+    // (kLooseBuffer): the RBN's documented rule in kind, a keyword anywhere in CW Skimmer's 256-character buffer.
+    std::size_t frame_buffer_chars = 0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -551,14 +586,34 @@ struct CallSearchConfig {
     // 1.3 s that died quiet and unproven: a caller's single over is such a track, and the RBN spots no caller.
     double unproven_takes_back = 0.0;
     // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
-    // points_bare, when no occurrence counted is framed (no role, not sent twice), when above 0. 0, the rule before, and the
-    // default: a variant (the coordinator's ruling on short-busts-2's review). At 16 nats (four characters of at most 14 dots and
-    // dashes, K5IU 14.65 nats; five of at most 12) it removed 62 likely-false calls net on the 23 real recordings for 4 confirmed
-    // calls lost, but those four were sending a frame the decoder garbled (NQ NQ DE N1A N1AO; D ETZ G EA7TG; E Q CWT K0EJ; K3WW
-    // EN34NW K3WW EN34NW), about 54 of the 95 calls it removed show evidence of being real against about 45 busts, and it raises
-    // the bar on 489 of the 1 435 confirmed calls. To be measured again on top of a frame rule tolerant of a garbled word (A.12).
+    // points_bare, when no occurrence counted is framed (no role, not sent twice, no loose frame: loose_frames), when above 0; 0,
+    // the rule before, and the default: a variant (the coordinator's rulings on the reviews of short-busts-2 and frames-1). At 16
+    // nats (four characters of at most 14 dots and dashes, K5IU 14.65 nats; five of at most 12), alone, it removed 62 likely-false
+    // calls net on the 23 real recordings for 4 confirmed calls lost, each sending a frame the decoder garbled (NQ NQ DE N1A N1AO;
+    // G EA7TG ARK; E Q CWT K0EJ; K3WW EN34NW K3WW EN34NW). With the loose frames below, which recognize those four (A.12): no
+    // confirmed call lost, 49 likely-false calls fewer; but 41 of the 71 calls it removed show outside evidence of being real
+    // against about 37 busts, about 1.4 real stations lost per bust removed, as before; so it stays off.
     double cheap_bare_nats = 0.0;
     double cheap_bare_points = 3.0;
+    // ---- Frames tolerant of one garbled word (frames-1; ReadOptions::frame_*, CallReading::loose_frame).
+    //
+    // Each kind is read when its setting is not 0 (frame_pair 2: also the call again after one other word). An occurrence holding a
+    // reading with a loose frame counts as framed for an unlisted call's general bars (points_framed, so not cheap_bare_nats's),
+    // when loose_frames is not 0; never as signed (the forms' signed bars, the List's Signed), and not for a listed call's bar
+    // (points_known). Heuristics, chosen by measurement (A.12): with points_framed equal to points_bare they change a list only
+    // through cheap_bare_nats, so at the defaults (it at 0) they change nothing: every list on the 23 real recordings and the 46
+    // generated sets is the same with them or without. They are on, ready for a bar that reads them; they are broad (27.1% of
+    // readings carry one), safe only while points_framed equals points_bare. Each kind alone, on top of the cheap bar, on the tuning half: one or two confirmed calls saved for at most 3
+    // likely-false calls regained. frame_pair 2 saved nothing frame_pair 1 did not; the buffer (frame_buffer_chars, CW Skimmer's 256
+    // characters, and 128 and 64) saved 3 for 13 to 18, a variant, off.
+    double frame_near_keyword = 1.0;
+    double frame_gap = 1.0;
+    double frame_fragment = 1.0;
+    double frame_pair = 1.0;
+    double frame_exchange = 1.0;
+    double frame_sign_off = 1.0;
+    double frame_buffer_chars = 0.0;  // characters (ReadOptions::frame_buffer_chars)
+    double loose_frames = 1.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -641,6 +696,7 @@ private:
         std::string covers;  // CallReading::covers of a joined reading it holds, the first one
         bool sender = false;  // some reading of it had the role Sender (CallSearchConfig::short_points_signed, cut_number_points_signed)
         bool qso = false;  // some reading of it was in a QSO's frame (CallReading::qso_frame)
+        bool loose = false;  // some reading of it had a frame tolerant of one garbled word (CallReading::loose_frame)
         std::uint32_t track = 0;  // the track of its first reading (CallSearchConfig::unproven_takes_back)
         bool shared = false;      // another track read it too
     };
@@ -683,6 +739,7 @@ private:
     struct Support {
         double points = 0;
         bool framed = false;
+        bool loose = false;  // some occurrence counted is Occurrence::loose (CallSearchConfig::loose_frames)
         bool named = false;  // a whole or glued word named by another (CallSearchConfig::points_named)
         bool sure = false;   // a whole or glued word the decoder had no near rival for (CallSearchConfig::known_margin_nats)
         double flat = 0;     // of points, those of flat occurrences (Occurrence::flat)

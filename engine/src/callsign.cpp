@@ -229,6 +229,13 @@ constexpr std::array<SegmentKeyword, 39> kSegmentKeywords = {{
     {"NA", 7.6},  {"SS", 6.9},  {"FD", 10.0},
 }};
 bool is_sign_off(std::string_view w) { return any_of_word(w, {"K", "KN"}); }
+// Two or more sign-offs run together: ARK, KK, SKK, ARKN (kLooseSignOff).
+bool sign_offs_run_together(std::string_view w, int found = 0) {
+    if (w.empty()) return found >= 2;
+    for (const std::string_view s : {"K", "KN", "AR", "SK", "BK"})
+        if (w.starts_with(s) && sign_offs_run_together(w.substr(s.size()), found + 1)) return true;
+    return false;
+}
 // A string that is a shorter one twice or more (3J3J): periodic garbage, which would be its own repeat in a joined word.
 bool periodic(std::string_view s) {
     for (std::size_t p = 1; p * 2 <= s.size(); ++p) {
@@ -310,6 +317,23 @@ bool morse_near(std::string_view a, std::string_view b) {
     const std::string_view s = x.size() < y.size() ? x : y, l = x.size() < y.size() ? y : x;
     return l.size() == s.size() + 1 && (l.starts_with(s) || l.ends_with(s));
 }
+
+namespace {
+// A word that may stand for a keyword a decoder garbled: not the keyword itself, nor any other, nor a tiny word.
+bool may_garble(std::string_view w) { return !w.empty() && !is_keyword(w) && !tiny_word(w) && !is_prosign(w); }
+}  // namespace
+
+bool near_cq(std::string_view w) {
+    if (!may_garble(w) || w == "CQ") return false;
+    return (w.find('Q') != std::string_view::npos && edit_distance(w, "CQ", 1) == 1) || (w.size() >= 2 && morse_near("CQ", w));
+}
+
+bool near_de(std::string_view w) {
+    if (!may_garble(w) || w == "DE") return false;
+    return w == "B" || morse_near("DE", w);  // B (-...) is DE (-.. .) with its letter space lost
+}
+
+bool near_test(std::string_view w) { return may_garble(w) && w.size() >= 3 && edit_distance(w, "TEST", 1) == 1; }
 
 double call_form_nats(std::size_t n) {
     // -ln of the share of random strings of n letters and digits parse_call takes (2 000 000 a length, JoinedWords.FormGains with
@@ -741,6 +765,75 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             if (!tiny_word(words[i].text)) return words[i].text;
         return {};
     };
+    // The index of the word before index i, and of the word at or after it, skipping stray E and T; npos for none.
+    constexpr std::size_t none = std::string::npos;
+    const auto prev_index = [&](std::size_t i) -> std::size_t {
+        while (i > 0 && i != none) {
+            --i;
+            if (!tiny_word(words[i].text)) return i;
+        }
+        return none;
+    };
+    const auto next_index = [&](std::size_t i) -> std::size_t {
+        for (; i < words.size(); ++i)
+            if (!tiny_word(words[i].text)) return i;
+        return none;
+    };
+    const auto word_at = [&](std::size_t i) -> std::string_view { return i == none ? std::string_view() : std::string_view(words[i].text); };
+    // The frames tolerant of one garbled word a call has in words [first, last) (CallReading::loose_frame), past its repeats.
+    const auto loose_of = [&](const std::string& text, const std::string& base, std::size_t first, std::size_t last) {
+        std::size_t a = first;
+        while (a > 0 && words[a - 1].text == text) --a;
+        std::size_t b = last;
+        while (b < words.size() && words[b].text == text) ++b;
+        const std::size_t p1 = prev_index(a), p2 = prev_index(p1), n1 = next_index(b), n2 = n1 == none ? none : next_index(n1 + 1);
+        int kinds = 0;
+        if (options.frame_near_keyword != 0) {
+            const std::string_view w = word_at(p1);
+            if (near_cq(w) || near_de(w) || near_test(w) || (is_cq_event_word(w) && near_cq(word_at(p2)))) kinds |= kLooseKeyword;
+        }
+        if (options.frame_gap != 0 && p1 != none && !is_keyword(word_at(p1)) && !is_prosign(word_at(p1)) &&
+            any_of_word(word_at(p2), {"CQ", "DE", "TEST"}))
+            kinds |= kLooseGap;
+        if (options.frame_fragment != 0) {
+            const auto fragment = [&](std::string_view w) {
+                return w.size() >= 3 && w.size() < base.size() && (base.starts_with(w) || base.ends_with(w));
+            };
+            if (fragment(word_at(p1)) || fragment(word_at(n1))) kinds |= kLooseFragment;
+        }
+        if (options.frame_pair != 0) {
+            const std::size_t n = words.size();
+            const bool after = b + 2 < n && words[b + 1].text == text && words[b + 2].text == words[b].text;
+            const bool before_it = a >= 2 && b < n && words[a - 2].text == text && words[a - 1].text == words[b].text;
+            const bool once = options.frame_pair >= 2 && ((b + 1 < n && words[b + 1].text == text) || (a >= 2 && words[a - 2].text == text));
+            if (after || before_it || once) kinds |= kLoosePair;
+        }
+        if (options.frame_exchange != 0 && n2 != none) {
+            const std::string_view name = word_at(n1), number = word_at(n2);
+            const bool is_name = name.size() >= 2 && name.size() <= 8 && !is_keyword(name) &&
+                                 std::all_of(name.begin(), name.end(), [](char c) { return is_letter(c); });
+            const bool is_number = !number.empty() && number.size() <= 5 && is_digit(number[0]) && !parse_call(number);
+            if (is_name && is_number) kinds |= kLooseExchange;
+        }
+        if (options.frame_sign_off != 0 && sign_offs_run_together(word_at(n1))) kinds |= kLooseSignOff;
+        if (options.frame_buffer_chars > 0) {
+            // CQ or TEST within so many characters of the call, before or after it, a word space counting one (CW Skimmer's buffer).
+            const auto keyword = [](std::string_view w) { return w == "CQ" || w == "TEST"; };
+            std::size_t chars = 0;
+            for (std::size_t k = a; k > 0 && !(kinds & kLooseBuffer); --k) {
+                chars += words[k - 1].text.size() + 1;
+                if (chars > options.frame_buffer_chars) break;
+                if (keyword(words[k - 1].text)) kinds |= kLooseBuffer;
+            }
+            chars = 0;
+            for (std::size_t k = b; k < words.size() && !(kinds & kLooseBuffer); ++k) {
+                chars += words[k].text.size() + 1;
+                if (chars > options.frame_buffer_chars) break;
+                if (keyword(words[k].text)) kinds |= kLooseBuffer;
+            }
+        }
+        return kinds;
+    };
     const auto emit = [&](const std::string& text, Reading how, std::size_t first, std::size_t last, Role role, bool doubled = false) {
         const auto p = parse_call(text);
         // A tiny call only as a word by itself: glued, stripped or joined, such letters are what a decoder scatters.
@@ -760,6 +853,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         r.last_word = last;
         r.start_s = words[first].start_s;
         r.end_s = words[last - 1].end_s;
+        r.loose_frame = loose_of(text, r.base, first, last);
         out.push_back(std::move(r));
     };
     // The role of a call in words [first, last): past its repeats on either side.
@@ -1152,6 +1246,13 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.joined_periodic = static_cast<int>(config_.joined_periodic);
     options.x_as_tu = static_cast<int>(config_.x_as_tu);
     options.cq_event = static_cast<int>(config_.cq_event_signed);
+    options.frame_near_keyword = static_cast<int>(config_.frame_near_keyword);
+    options.frame_gap = static_cast<int>(config_.frame_gap);
+    options.frame_fragment = static_cast<int>(config_.frame_fragment);
+    options.frame_pair = static_cast<int>(config_.frame_pair);
+    options.frame_exchange = static_cast<int>(config_.frame_exchange);
+    options.frame_sign_off = static_cast<int>(config_.frame_sign_off);
+    options.frame_buffer_chars = static_cast<std::size_t>(std::max(0.0, config_.frame_buffer_chars));
     for (CallReading& r : read_calls(words, from, to, timed_by, options)) {
         const std::size_t a = words[r.first_word].first, b = words[r.last_word - 1].last;
         // The least margin; an unknown one (-1) wins the minimum, so that a reading is sure only if every symbol says so.
@@ -1240,6 +1341,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             if (r.role != Role::Named) o.own = true;
             if (r.role == Role::Sender) o.sender = true;
             if (r.qso_frame) o.qso = true;
+            if (r.loose_frame != 0) o.loose = true;
             if (o.track != track.id) o.shared = true;
             if (r.role != Role::Unknown && o.role == Role::Unknown) o.role = r.role;
             o.margin = std::max(o.margin, margin);
@@ -1261,6 +1363,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     o.own = r.role != Role::Named;
     o.sender = r.role == Role::Sender;
     o.qso = r.qso_frame;
+    o.loose = r.loose_frame != 0;
     o.margin = margin;
     o.flat = flat;
     o.covers = r.covers;
@@ -1288,6 +1391,7 @@ void CallSearch::count(Support& s, const Occurrence& o, const std::vector<const 
     s.points += o.points;
     if (o.flat) s.flat += o.points;
     s.framed = s.framed || o.framed;
+    s.loose = s.loose || o.loose;
     s.sender = s.sender || o.sender;
     s.named = s.named || (o.role == Role::Named && o.points >= 1.0);
     s.sure = s.sure || (config_.known_margin_nats > 0.0 && o.points >= 1.0 && o.margin >= config_.known_margin_nats);
@@ -1458,7 +1562,8 @@ bool CallSearch::passes(const Candidate& c, const Support& s) const {
     if (only_tiny_pieces(c.base)) return counted >= config_.tiny_points;
     if (s.named && counted >= config_.points_named && (c.known || !known_ || config_.named_listed_only == 0.0)) return true;
     if (c.known) return points >= (s.framed || s.sure ? config_.points_known : config_.points_known_bare);
-    if (s.framed) return counted >= config_.points_framed;
+    // Framed, or framed tolerantly of one garbled word (CallSearchConfig::loose_frames): the framed bar, and not the cheap call's.
+    if (s.framed || (s.loose && config_.loose_frames != 0.0)) return counted >= config_.points_framed;
     // A cheap call read bare needs more (CallSearchConfig::cheap_bare_nats).
     const bool cheap = config_.cheap_bare_nats > 0.0 && noise_text_nats(c.base) < config_.cheap_bare_nats;
     return counted >= (cheap ? std::max(config_.points_bare, config_.cheap_bare_points) : config_.points_bare);
@@ -1498,6 +1603,7 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
         if (held ? (*held)[k] != 0 : held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
         counted.push_back(&o);
         s.framed = s.framed || o.framed;
+        s.loose = s.loose || o.loose;
         s.sender = s.sender || o.sender;
         s.named = s.named || (o.role == Role::Named && o.points >= 1.0);
         s.sure = s.sure || (config_.known_margin_nats > 0.0 && o.points >= 1.0 && o.margin >= config_.known_margin_nats);
