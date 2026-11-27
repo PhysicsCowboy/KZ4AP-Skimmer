@@ -692,6 +692,44 @@ std::vector<Segment> segment_word(std::string_view w, const SegmentationCosts& c
 
 // ---- Reading a text
 
+namespace {
+// Whether a call is read as the station calling CQ (CallReading::cq), from the words before it past its repeats and stray E, T, I,
+// nearest first (p1, p2, p3; empty for none): CQ or TEST, or DX, POTA, SOTA or an event word after CQ, each perhaps then DE; or CQ,
+// any one word that is no call (CQ EU DE: not CQ W1AW DE, where the call after DE answers W1AW) and DE. With `garbled`, a word one
+// edit from CQ or TEST is either (ReadOptions::cq_garbled). The number of those words the frame takes, 1 to 3; 0 for none.
+int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, bool garbled) {
+    const auto cq = [&](std::string_view w) { return w == "CQ" || w == "CQCQ" || (garbled && near_cq(w)); };
+    const auto cq_or_test = [&](std::string_view w) { return cq(w) || w == "TEST" || w == "TESTTEST" || (garbled && near_test(w)); };
+    const auto between = [](std::string_view w) { return w == "DX" || w == "POTA" || w == "SOTA" || is_cq_event_word(w); };
+    if (cq_or_test(p1)) return 1;
+    if (between(p1) && cq(p2)) return 2;
+    if (p1 != "DE") return 0;
+    if (cq_or_test(p2)) return 2;
+    return !p2.empty() && !parse_call(p2) && cq(p3) ? 3 : 0;
+}
+
+// Whether the words right after a call, n1 and n2 (past its repeats and stray E, T, I), are a report or an exchange sent to it
+// (ReadOptions::cq_exchange_rule): 5NN, ENN, 599, UR, RST or NR, a word run onto 5NN (R5NN, TU5NN), or a name and a number (JIM 1).
+bool exchange_after(std::string_view n1, std::string_view n2) {
+    if (any_of_word(n1, {"5NN", "ENN", "599", "UR", "RST", "NR"}) || (n1.size() > 3 && n1.ends_with("5NN"))) return true;
+    const bool is_name = n1.size() >= 2 && n1.size() <= 8 && !is_keyword(n1) &&
+                         std::all_of(n1.begin(), n1.end(), [](char c) { return is_letter(c); });
+    return is_name && !n2.empty() && n2.size() <= 5 && is_digit(n2[0]) && !parse_call(n2);
+}
+
+// A word's length in dits at standard spacing: a dot 1, a dash 3, 1 between a character's elements, 3 between characters.
+double morse_dits(std::string_view text) {
+    double dits = 0.0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const std::string_view code = morse::encode(text.substr(i, 1));
+        if (code.empty()) continue;
+        if (dits > 0.0) dits += 3.0;
+        for (std::size_t k = 0; k < code.size(); ++k) dits += (code[k] == '-' ? 3.0 : 1.0) + (k > 0 ? 1.0 : 0.0);
+    }
+    return dits;
+}
+}  // namespace
+
 std::vector<Word> words_of(std::span<const DecodedSymbol> symbols) { return words_of(symbols, std::span<const char>()); }
 
 std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, bool skip_heard) {
@@ -780,6 +818,77 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         return none;
     };
     const auto word_at = [&](std::size_t i) -> std::string_view { return i == none ? std::string_view() : std::string_view(words[i].text); };
+    // Whether a call whose first word is `first` is read as the station calling CQ (CallReading::cq) and as the sender after DE
+    // (CallReading::de), past its repeats.
+    const bool cq_garbled = options.cq_garbled != 0;
+    struct SenderMarks {
+        bool cq = false;
+        bool de = false;
+    };
+    const auto mark = [](CallReading& r, SenderMarks m) {
+        r.cq = m.cq;
+        r.de = m.de;
+    };
+    // A word or a piece of one, with its times, s; a piece takes its word's.
+    struct Tok {
+        std::string_view text;
+        double start_s = 0.0;
+        double end_s = 0.0;
+    };
+    const auto word_tok = [&](std::size_t j) { return j == none ? Tok{} : Tok{words[j].text, words[j].start_s, words[j].end_s}; };
+    // The marks from the three tokens before the call (nearest first) and the two after it; the call starts at call_start_s in word
+    // call_word. The variants (ReadOptions::cq_exchange_rule, cq_max_gap_spaces) take CQ back from a call followed by an exchange, or
+    // one whose frame has a gap longer than so many word spaces, 7 dits each, the dit the call's word's length over its dits.
+    const auto marks_of = [&](const std::array<Tok, 3>& p, const std::array<Tok, 2>& n, std::size_t call_word, double call_start_s) {
+        SenderMarks m;
+        m.de = p[0].text == "DE";
+        const int k = cq_sender(p[0].text, p[1].text, p[2].text, cq_garbled);
+        m.cq = k > 0;
+        if (m.cq && options.cq_exchange_rule != 0 && exchange_after(n[0].text, n[1].text)) m.cq = false;
+        if (m.cq && options.cq_max_gap_spaces > 0.0) {
+            const Word& cw = words[call_word];
+            const double dits = morse_dits(cw.text);
+            const double space_s = dits > 0.0 ? 7.0 * (cw.end_s - cw.start_s) / dits : 0.0;
+            double later_s = call_start_s;
+            // An untimed call (its word of no duration: no word space to measure by) keeps its frame (the re-review of cq-flag-1).
+            for (int t = 0; t < k && m.cq && space_s > 0.0 && std::isfinite(space_s); ++t) {
+                if (later_s - p[static_cast<std::size_t>(t)].end_s > options.cq_max_gap_spaces * space_s) m.cq = false;
+                later_s = p[static_cast<std::size_t>(t)].start_s;
+            }
+        }
+        return m;
+    };
+    // A call in words [first, last), past its repeats.
+    const auto cq_of = [&](const std::string& text, std::size_t first, std::size_t last) {
+        std::size_t a = first;
+        while (a > 0 && words[a - 1].text == text) --a;
+        std::size_t b = last;
+        while (b < words.size() && words[b].text == text) ++b;
+        const std::size_t p1 = prev_index(a), p2 = prev_index(p1), n1 = next_index(b), n2 = n1 == none ? none : next_index(n1 + 1);
+        return marks_of({word_tok(p1), word_tok(p2), word_tok(prev_index(p2))}, {word_tok(n1), word_tok(n2)}, first, words[a].start_s);
+    };
+    // The same for a piece of word i, given the tokens before it in the word, nearest first, and after it: those that are no copy of it
+    // and no stray E, T, I, then the words before word i (after it).
+    const auto cq_in_word = [&](const std::vector<std::string_view>& earlier, const std::vector<std::string_view>& later_pieces,
+                                std::string_view call, std::size_t i) {
+        std::array<Tok, 3> p{};
+        std::size_t n = 0;
+        for (const std::string_view t : earlier) {
+            if (n == p.size()) break;
+            if (t == call || tiny_word(t)) continue;
+            p[n++] = Tok{t, words[i].start_s, words[i].end_s};
+        }
+        for (std::size_t j = prev_index(i); n < p.size() && j != none; j = prev_index(j)) p[n++] = word_tok(j);
+        std::array<Tok, 2> q{};
+        std::size_t m = 0;
+        for (const std::string_view t : later_pieces) {
+            if (m == q.size()) break;
+            if (t == call || tiny_word(t)) continue;
+            q[m++] = Tok{t, words[i].start_s, words[i].end_s};
+        }
+        for (std::size_t j = next_index(i + 1); m < q.size() && j != none; j = next_index(j + 1)) q[m++] = word_tok(j);
+        return marks_of(p, q, i, words[i].start_s);
+    };
     // The frames tolerant of one garbled word a call has in words [first, last) (CallReading::loose_frame), past its repeats.
     const auto loose_of = [&](const std::string& text, const std::string& base, std::size_t first, std::size_t last) {
         std::size_t a = first;
@@ -902,7 +1011,10 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             const bool twice = (i > 0 && words[i - 1].text == w) || (i + 1 < words.size() && words[i + 1].text == w);
             const std::size_t before_emit = out.size();
             emit(w, Reading::Whole, i, i + 1, role_of(w, i, i + 1), twice);
-            if (out.size() > before_emit) out.back().qso_frame = frame_of(w, i, i + 1);
+            if (out.size() > before_emit) {
+                out.back().qso_frame = frame_of(w, i, i + 1);
+                mark(out.back(), cq_of(w, i, i + 1));
+            }
             direct = true;
         }
         // A joined word cut by segment_word (ReadOptions::segment_joined): the copies of each believed call, each with the role its
@@ -952,12 +1064,18 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 }
                 const Reading how = readings.empty() ? Reading::Glued : Reading::Stripped;
                 readings.push_back(s.text);
+                std::vector<std::string_view> earlier;
+                for (std::size_t e = a; e > 0; --e) earlier.push_back(segs[e - 1].text);
+                std::vector<std::string_view> later_pieces;
+                for (std::size_t e = b; e < segs.size(); ++e) later_pieces.push_back(segs[e].text);
+                const SenderMarks marks = cq_in_word(earlier, later_pieces, s.text, i);
                 for (const std::string& text : readings) {
                     const std::size_t before_emit = out.size();
                     emit(text, how, i, i + 1, role_with(prev, next, a == 0, i), twice);
                     if (out.size() > before_emit) {
                         segmented = true;
                         out.back().qso_frame = qso_frame_from(prev, next, twice);
+                        mark(out.back(), marks);
                         if (timed) {
                             out.back().start_s = symbols[word.first + offset].start_s;
                             out.back().end_s = symbols[word.first + offset + text.size() - 1].end_s;
@@ -983,7 +1101,14 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 const bool twice = pieces.size() >= 2 && ((k > 0 && pieces[k - 1] == pieces[k]) || (k + 1 < pieces.size() && pieces[k + 1] == pieces[k]));
                 const std::size_t before_emit = out.size();
                 emit(pieces[k], Reading::Glued, i, i + 1, role_with(prev, next, prev_outside, i), twice);
-                if (out.size() > before_emit) out.back().qso_frame = qso_frame_from(prev, next, twice);
+                if (out.size() > before_emit) {
+                    out.back().qso_frame = qso_frame_from(prev, next, twice);
+                    std::vector<std::string_view> earlier;
+                    for (std::size_t e = k; e > 0; --e) earlier.push_back(pieces[e - 1]);
+                    std::vector<std::string_view> later_pieces;
+                    for (std::size_t e = k + 1; e < pieces.size(); ++e) later_pieces.push_back(pieces[e]);
+                    mark(out.back(), cq_in_word(earlier, later_pieces, pieces[k], i));
+                }
                 if (timed && out.size() > before_emit && offset + pieces[k].size() <= w.size() &&
                     w.compare(offset, pieces[k].size(), pieces[k]) == 0) {
                     out.back().start_s = symbols[word.first + offset].start_s;
@@ -1002,13 +1127,17 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 if (out.size() > before_emit) {
                     out.back().stripped_front = w.substr(0, n);
                     out.back().qso_frame = frame_of(rest, i, i + 1);
+                    mark(out.back(), cq_of(rest, i, i + 1));
                 }
             }
             if (stray_end(w.back())) {
                 const std::string rest = w.substr(0, w.size() - 1);
                 const std::size_t before_emit = out.size();
                 if (parse_call(rest)) emit(rest, Reading::Stripped, i, i + 1, role_of(rest, i, i + 1));
-                if (out.size() > before_emit) out.back().qso_frame = frame_of(rest, i, i + 1);
+                if (out.size() > before_emit) {
+                    out.back().qso_frame = frame_of(rest, i, i + 1);
+                    mark(out.back(), cq_of(rest, i, i + 1));
+                }
             }
         }
         // Whether the characters of words [first, last), continued through the words after them, repeat with a period shorter than
@@ -1041,7 +1170,10 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 if (options.joined_periodic != 0 && periodic_text(joined, j + 1)) continue;
                 const std::size_t before_emit = out.size();
                 emit(joined, Reading::Joined, i, j + 1, role_of(joined, i, j + 1));
-                if (out.size() > before_emit) out.back().qso_frame = frame_of(joined, i, j + 1);
+                if (out.size() > before_emit) {
+                    out.back().qso_frame = frame_of(joined, i, j + 1);
+                    mark(out.back(), cq_of(joined, i, j + 1));
+                }
                 // Sign-offs and rogers after a call (W4PM K, N4A K K, W4PM R R) are no letters of it: no cover.
                 bool sign_off = true;
                 for (std::size_t k = i + 1; k <= j && sign_off; ++k) sign_off = words[k].text == "K" || words[k].text == "R";
@@ -1253,6 +1385,9 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.frame_exchange = static_cast<int>(config_.frame_exchange);
     options.frame_sign_off = static_cast<int>(config_.frame_sign_off);
     options.frame_buffer_chars = static_cast<std::size_t>(std::max(0.0, config_.frame_buffer_chars));
+    options.cq_garbled = static_cast<int>(config_.cq_garbled);
+    options.cq_exchange_rule = static_cast<int>(config_.cq_exchange_rule);
+    options.cq_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
     for (CallReading& r : read_calls(words, from, to, timed_by, options)) {
         const std::size_t a = words[r.first_word].first, b = words[r.last_word - 1].last;
         // The least margin; an unknown one (-1) wins the minimum, so that a reading is sure only if every symbol says so.
@@ -1324,6 +1459,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     }
     c.heard = c.heard || r.role != Role::Named;
     c.framed = c.framed || r.role == Role::Sender;
+    c.cq = c.cq || r.cq;
+    c.de = c.de || r.de;
     const double margin = word ? r.margin_nats : 0.0;
     // A reading made by stripping a stray off the front gets no listed weight in the arbitration (CallSearchConfig::flat_stripped).
     const bool flat = !r.stripped_front.empty() &&
@@ -1885,6 +2022,8 @@ void CallSearch::update_row(const Candidate& c) {
     it->known = c.known;
     it->heard = c.heard;
     it->framed = c.framed;
+    it->cq = c.cq;
+    it->de = c.de;
 }
 
 void CallSearch::prune(double now_s) {
@@ -1958,6 +2097,8 @@ std::vector<CallRow> CallSearch::candidates() const {
         r.known = c.known;
         r.heard = c.heard;
         r.framed = c.framed;
+        r.cq = c.cq;
+        r.de = c.de;
         out.push_back(std::move(r));
     }
     std::sort(out.begin(), out.end(), [](const CallRow& a, const CallRow& b) { return a.freq_hz < b.freq_hz; });
@@ -1966,7 +2107,7 @@ std::vector<CallRow> CallSearch::candidates() const {
 
 std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> center_hz, std::optional<std::int64_t> start_unix_ms) {
     std::ostringstream out;
-    out << "call,base,freq_hz,freq_khz,first_s,reported_s,last_s,count,points,known,heard,framed,first_utc,last_utc\n";
+    out << "call,base,freq_hz,freq_khz,first_s,reported_s,last_s,count,points,known,heard,framed,first_utc,last_utc,cq,de\n";
     char line[256];
     const auto utc = [&](double stream_s) {
         return start_unix_ms ? utc_text(*start_unix_ms + static_cast<std::int64_t>(std::llround(1000.0 * stream_s))) : std::string();
@@ -1976,7 +2117,7 @@ std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> ce
         std::snprintf(line, sizeof line, ",%.1f,%s,%.1f,%.1f,%.1f,%u,%.1f,%d,%d,%d,", r.freq_hz,
                       center_hz ? std::to_string(khz).c_str() : "", r.first_s, r.reported_s, r.last_s, r.count, r.points,
                       r.known ? 1 : 0, r.heard ? 1 : 0, r.framed ? 1 : 0);
-        out << r.call << ',' << r.base << line << utc(r.first_s) << ',' << utc(r.last_s) << '\n';
+        out << r.call << ',' << r.base << line << utc(r.first_s) << ',' << utc(r.last_s) << ',' << (r.cq ? 1 : 0) << ',' << (r.de ? 1 : 0) << '\n';
     }
     return out.str();
 }

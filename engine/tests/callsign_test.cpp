@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -1331,8 +1332,8 @@ TEST(CallsCsv, ColumnsAndValues) {
     EXPECT_NE(csv.find("K1ABC/P,K1ABC,-1500.2"), std::string::npos);
     const std::string absolute = calls_csv({r}, 7031500.0);
     EXPECT_NE(absolute.find("7029.9"), std::string::npos);
-    EXPECT_NE(csv.find(",framed,first_utc,last_utc\n"), std::string::npos);
-    EXPECT_NE(csv.find(",0,1,0,,\n"), std::string::npos);  // known, heard, framed; no times without a start
+    EXPECT_NE(csv.find(",framed,first_utc,last_utc,cq,de\n"), std::string::npos);
+    EXPECT_NE(csv.find(",0,1,0,,,0,0\n"), std::string::npos);  // known, heard, framed; no times without a start; cq, de
 }
 
 TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
@@ -1341,7 +1342,7 @@ TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
     r.first_s = 12.25;
     r.last_s = 3600.0;
     const std::string csv = calls_csv({r}, std::nullopt, 1503338400093);  // 2017-08-21 18:00:00.093 UTC
-    EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z\n"), std::string::npos);
+    EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z,0,0\n"), std::string::npos);
 }
 
 TEST(Words, ANeighborsSymbolsEndAWordAndBelongToNone) {
@@ -2645,6 +2646,8 @@ TEST(FormBars, TheDefaults) {
     EXPECT_EQ(d.keyword_report_signed, 1.0);
     EXPECT_EQ(d.form_rival_reported, 1.0);
     EXPECT_EQ(d.cq_event_signed, 1.0);
+    EXPECT_EQ(d.cq_max_gap_spaces, 10.0);
+    EXPECT_EQ(d.cq_exchange_rule, 0.0);
     // frames-1: the loose frames on, the buffer off, the cheap bar off (the coordinator's ruling on frames-1's review).
     EXPECT_EQ(d.frame_near_keyword, 1.0);
     EXPECT_EQ(d.frame_gap, 1.0);
@@ -3852,4 +3855,287 @@ TEST(Frames1, ALooseFrameDoesNotLowerAListedCallsBar) {
     };
     EXPECT_FALSE(run("NQ"));
     EXPECT_TRUE(run("CQ"));
+}
+
+// ---- The CQ flag (cq-flag-1)
+
+namespace {
+
+// Whether some reading of `base` in `text` is read as the station calling CQ: 1 or 0, -1 when there is no reading of it.
+int cq_flag(const std::string& text, const std::string& base, int garbled = 0) {
+    const std::vector<DecodedSymbol> s = symbols(text);
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.segment_joined = 1;
+    options.cq_garbled = garbled;
+    int found = -1;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+    return found;
+}
+
+}  // namespace
+
+TEST(CqFlag1, TheStationCallingCq) {
+    // CQ or TEST before the call, past its repeats and stray letters; DX, POTA, SOTA or an event word after CQ; any of them then DE;
+    // CQ, a word that is no call, then DE.
+    for (const char* text : {"CQ CQ DE W1AW W1AW K ", "CQ W1AW ", "CQ W1AW W1AW ", "CQ E W1AW ", "TEST W1AW ", "CQ TEST W1AW ",
+                             "CQ TEST DE W1AW ", "CQ DX W1AW ", "CQ DX DE W1AW ", "CQ POTA W1AW ", "CQ SOTA DE W1AW ", "CQ CWT W1AW ",
+                             "CQ SST DE W1AW ", "CQ EU DE W1AW ", "CQCQ DE W1AW ", "TESTTEST W1AW "})
+        EXPECT_EQ(cq_flag(text, "W1AW"), 1) << text;
+}
+
+TEST(CqFlag1, NotACq) {
+    // Signed, but no CQ: the call after DE in a QSO, before K, after QRZ, after TU; an event word or DX without CQ; DE without CQ.
+    for (const char* text : {"K1ABC DE W1AW K ", "DE W1AW K ", "W1AW K ", "QRZ DE W1AW ", "QRZ W1AW ", "TU W1AW ", "CWT W1AW ",
+                             "DX W1AW ", "OK DE W1AW ", "CQ OK W1AW ", "W1AW CQ ", "UR 5NN W1AW "})
+        EXPECT_EQ(cq_flag(text, "W1AW"), 0) << text;
+    // A call between CQ and DE is the one calling CQ; the call after DE answers it.
+    EXPECT_EQ(cq_flag("CQ W1AW DE K1ABC K ", "K1ABC"), 0);
+    EXPECT_EQ(cq_flag("CQ W1AW DE K1ABC K ", "W1AW"), 1);
+    // CQ further back than one word between it and DE.
+    EXPECT_EQ(cq_flag("CQ EU OK DE W1AW ", "W1AW"), 0);
+}
+
+TEST(CqFlag1, GluedJoinedStrippedAndSegmentedReadings) {
+    EXPECT_EQ(cq_flag("CQW1AW ", "W1AW"), 1);              // glued to CQ
+    EXPECT_EQ(cq_flag("CQ DEW1AW ", "W1AW"), 1);           // glued to DE, CQ the word before
+    EXPECT_EQ(cq_flag("W1AWDEK1ABC ", "K1ABC"), 0);        // glued to DE after another call
+    EXPECT_EQ(cq_flag("CQ DE W 1AW ", "W1AW"), 1);         // joined
+    EXPECT_EQ(cq_flag("CQ DE EW1AW ", "W1AW"), 1);         // a stray E stripped off the front
+    EXPECT_EQ(cq_flag("CQ DE W1AWT ", "W1AW"), 1);         // a stray T stripped off the end
+    EXPECT_EQ(cq_flag("CQDXCQDXDEK8DXK8DXK ", "K8DX"), 1);  // segmented: CQ DX CQ DX DE K8DX K8DX K
+    EXPECT_EQ(cq_flag("TUDEK8DXK8DXK ", "K8DX"), 0);
+}
+
+TEST(CqFlag1, AGarbledCqOnlyAsTheVariant) {
+    for (const char* text : {"NQ W1AW ", "NQ DE W1AW ", "TES W1AW ", "Q CWT W1AW "}) {
+        EXPECT_EQ(cq_flag(text, "W1AW"), 0) << text;
+        EXPECT_EQ(cq_flag(text, "W1AW", 1), 1) << text;
+    }
+    EXPECT_EQ(cq_flag("OK W1AW ", "W1AW", 1), 0);
+}
+
+TEST(CqFlag1, TheRowsFlagsAndTheCsvColumns) {
+    // A call read once calling CQ keeps the flag through readings that are not; a call only answering never gets it; a call read
+    // after DE is flagged DE, calling CQ or not; one read only bare is neither. The flags change no call: the same rows, points and
+    // signing with the garbled CQ's variant on or off.
+    const auto run = [](double garbled) {
+        CallSearchConfig config;
+        config.cq_garbled = garbled;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "CQ CQ DE K1ABC K1ABC K ", 0.0);
+        s->text(1, 1000.0, "K1ABC DE W1AW K ", 20.0);
+        s->text(1, 1000.0, "W1AW DE K1ABC K ", 40.0);
+        s->text(1, 1000.0, "NQ DE K2XYZ K2XYZ K ", 60.0);
+        s->text(1, 1000.0, "NQ DE K2XYZ K ", 80.0);
+        s->text(1, 1000.0, "TU K3LR ", 100.0);
+        s->text(1, 1000.0, "TU K3LR ", 120.0);
+        s->search.advance(300.0);
+        return s;
+    };
+    const auto off = run(0.0), on = run(1.0);
+    ASSERT_NE(off->row("K1ABC"), nullptr);
+    ASSERT_NE(off->row("W1AW"), nullptr);
+    ASSERT_NE(off->row("K2XYZ"), nullptr);
+    ASSERT_NE(off->row("K3LR"), nullptr);
+    EXPECT_TRUE(off->row("K1ABC")->cq);
+    EXPECT_TRUE(off->row("K1ABC")->de);
+    EXPECT_TRUE(off->row("W1AW")->de);
+    EXPECT_TRUE(off->row("K2XYZ")->de);
+    EXPECT_FALSE(off->row("K3LR")->cq);
+    EXPECT_FALSE(off->row("K3LR")->de);
+    EXPECT_FALSE(off->row("W1AW")->cq);
+    EXPECT_TRUE(off->row("W1AW")->framed);
+    EXPECT_FALSE(off->row("K2XYZ")->cq);
+    EXPECT_TRUE(on->row("K2XYZ")->cq);
+    ASSERT_EQ(off->search.calls().size(), on->search.calls().size());
+    for (const CallRow& r : off->search.calls()) {
+        const CallRow* other = on->row(r.base);
+        ASSERT_NE(other, nullptr) << r.base;
+        EXPECT_EQ(r.points, other->points) << r.base;
+        EXPECT_EQ(r.framed, other->framed) << r.base;
+        EXPECT_EQ(r.de, other->de) << r.base;
+        EXPECT_EQ(r.freq_hz, other->freq_hz) << r.base;
+    }
+    std::vector<CallRow> rows = off->search.calls();
+    std::sort(rows.begin(), rows.end(), [](const CallRow& a, const CallRow& b) { return a.base < b.base; });
+    const std::string csv = calls_csv(rows);
+    EXPECT_NE(csv.find(",first_utc,last_utc,cq,de\n"), std::string::npos);
+    EXPECT_NE(csv.find("\nK1ABC,K1ABC,"), std::string::npos);
+    EXPECT_NE(csv.find(",,,1,1\nK2XYZ,K2XYZ,"), std::string::npos);  // K1ABC's row ends in cq 1, de 1 (no times without a start)
+    EXPECT_NE(csv.find(",,,0,1\nK3LR,K3LR,"), std::string::npos);    // K2XYZ's in 0, 1
+    EXPECT_NE(csv.find(",,,0,0\nW1AW,W1AW,"), std::string::npos);    // K3LR's in 0, 0
+    EXPECT_EQ(csv.substr(csv.size() - 6), ",,0,1\n");                 // and W1AW's in 0, 1
+    for (const CallRow& r : off->search.candidates())
+        if (r.base == "K1ABC") EXPECT_TRUE(r.cq && r.de);
+}
+
+TEST(CqFlag1, TheSenderAfterDe) {
+    // DE right before the call, past its repeats and stray letters, in any reading; a garbled DE, DE after the call, or none is not.
+    const auto de = [](const std::string& text, const std::string& base) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.segment_joined = 1;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == base) found = std::max(found, r.de ? 1 : 0);
+        return found;
+    };
+    for (const char* text : {"K1ABC DE W1AW K ", "DE W1AW ", "CQ CQ DE W1AW W1AW K ", "DE E W1AW ", "DEW1AW ", "DE W 1AW ", "DE EW1AW ",
+                             "K1ABCDEW1AW "})
+        EXPECT_EQ(de(text, "W1AW"), 1) << text;
+    for (const char* text : {"CQ W1AW ", "W1AW DE K1ABC ", "B W1AW ", "NE W1AW ", "TU W1AW ", "W1AW K "})
+        EXPECT_EQ(de(text, "W1AW"), 0) << text;
+}
+
+TEST(CqFlag1, TheTurnVariants) {
+    // The review's case: a runner's TEST, then after the caller's turn the caller's call and a report. Off by default, so read as a CQ;
+    // with cq_exchange_rule a call followed by a report or an exchange is not the CQ's sender, and with cq_max_gap_spaces a frame
+    // with a gap longer than that many word spaces is none (7 dits a space, the dit from the call's own word).
+    const auto flag = [](const std::string& text, const std::string& base, int exchange, double gap) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.segment_joined = 1;
+        options.cq_exchange_rule = exchange;
+        options.cq_max_gap_spaces = gap;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+        return found;
+    };
+    EXPECT_EQ(flag("TEST W3ABC 5NN ", "W3ABC", 0, 0.0), 1);
+    for (const char* text : {"TEST W3ABC 5NN ", "TEST W3ABC W3ABC 599 ", "CQ W3ABC ENN ", "TEST W3ABC R5NN ", "TEST W3ABC JIM 12 ",
+                             "TESTW3ABC5NN "})
+        EXPECT_EQ(flag(text, "W3ABC", 1, 0.0), 0) << text;
+    for (const char* text : {"CQ TEST W3ABC W3ABC TEST ", "CQ W3ABC K ", "CQ DE W3ABC W3ABC ", "TEST W3ABC "})
+        EXPECT_EQ(flag(text, "W3ABC", 1, 0.0), 1) << text;
+    const std::string pause(30, ' ');  // 30 symbols of 0.1 s: 3 s, about 51 of W3ABC's word spaces (0.059 s at 0.5 s for 59 dits)
+    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0, 0.0), 1);
+    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0, 3.0), 0);
+    EXPECT_EQ(flag("TEST W3ABC K ", "W3ABC", 0, 3.0), 1);                 // one space: 0.1 s, 1.7 word spaces
+    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 3.0), 0);    // a gap anywhere in the frame
+    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 60.0), 1);
+    EXPECT_EQ(flag("CQ" + pause + "CQW3ABC K ", "W3ABC", 0, 3.0), 1);      // the glued CQ is the frame, no gap inside a word
+}
+
+TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
+    // The review's case on a runner's track: the runner's TEST, a pause for the caller's turn, the caller's call. At the stage's default
+    // (cq_max_gap_spaces 10) the caller is not flagged CQ; at 0 (the rule before) it is. The call lists are the same either way.
+    const std::string pause(30, ' ');
+    const auto run = [&](double gap) {
+        CallSearchConfig config;
+        config.cq_max_gap_spaces = gap;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "TU K1ABC TEST" + pause + "W3ABC 5NN ", 0.0);
+        s->text(1, 1000.0, "TU K1ABC TEST" + pause + "W3ABC 5NN ", 30.0);
+        s->text(1, 1000.0, "CQ TEST K1ABC K1ABC TEST ", 60.0);
+        s->search.advance(300.0);
+        return s;
+    };
+    const auto dflt = run(CallSearchConfig{}.cq_max_gap_spaces), off = run(0.0);
+    ASSERT_NE(dflt->row("W3ABC"), nullptr);
+    ASSERT_NE(dflt->row("K1ABC"), nullptr);
+    EXPECT_FALSE(dflt->row("W3ABC")->cq);
+    EXPECT_TRUE(off->row("W3ABC")->cq);
+    EXPECT_TRUE(dflt->row("K1ABC")->cq);
+    ASSERT_EQ(dflt->search.calls().size(), off->search.calls().size());
+    for (const CallRow& r : dflt->search.calls()) {
+        ASSERT_NE(off->row(r.base), nullptr) << r.base;
+        EXPECT_EQ(r.points, off->row(r.base)->points) << r.base;
+    }
+}
+
+namespace {
+
+// Symbols for TEST, a pause of pause_s, then the call's words, each character char_s long and the words char_s apart; with untimed,
+// the call's characters all at one instant (no duration).
+std::vector<DecodedSymbol> paced(const std::vector<std::string>& after, double char_s, double pause_s, bool untimed = false) {
+    std::vector<DecodedSymbol> out;
+    double t = 0.0;
+    const auto word = [&](const std::string& w, bool still) {
+        for (const char c : w) {
+            DecodedSymbol s;
+            s.text = std::string(1, c);
+            s.start_s = t;
+            s.end_s = still ? t : t + char_s;
+            if (!still) t += char_s;
+            out.push_back(s);
+        }
+    };
+    const auto space = [&](double gap_s) {
+        DecodedSymbol s;
+        s.text = " ";
+        s.start_s = t;
+        s.end_s = t + gap_s;
+        t += gap_s;
+        out.push_back(s);
+    };
+    word("TEST", false);
+    space(pause_s);
+    for (const std::string& w : after) {
+        word(w, untimed);
+        space(char_s);
+    }
+    return out;
+}
+
+int paced_cq(const std::vector<DecodedSymbol>& s, const std::string& base, double gap_spaces) {
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.cq_max_gap_spaces = gap_spaces;
+    int found = -1;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+    return found;
+}
+
+}  // namespace
+
+TEST(CqFlag1, TheGapRuleScalesWithTheSendersSpeed) {
+    // A 3 s pause after TEST: at 0.1 s a character W3ABC's word space is 7 x 0.5 s / 59 dits = 0.059 s, so 3 s is 51 of them and the
+    // frame is none at 10; at 1 s a character the space is 0.59 s and 3 s is 5.1 of them, inside 10.
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 0.1, 3.0), "W3ABC", 10.0), 0);
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 1.0, 3.0), "W3ABC", 10.0), 1);
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 0.1, 3.0), "W3ABC", 0.0), 1);  // no limit
+}
+
+TEST(CqFlag1, AnUntimedCallKeepsItsFrame) {
+    // The call's word of no duration gives no word space to measure by: the gap is not tested, whatever the earlier words' times.
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "K"}, 0.1, 3.0, true), "W3ABC", 10.0), 1);
+    std::vector<DecodedSymbol> none = paced({"W3ABC", "K"}, 0.1, 3.0);
+    for (DecodedSymbol& s : none) s.start_s = s.end_s = 0.0;
+    EXPECT_EQ(paced_cq(none, "W3ABC", 10.0), 1);
+}
+
+TEST(CqFlag1, APauseBetweenTheCallsRepeats) {
+    // The frame is measured from the call's first copy past its repeats: TEST W3ABC, a pause, W3ABC again, flags both copies; a pause
+    // before the first copy does not.
+    std::vector<DecodedSymbol> s = paced({"W3ABC"}, 0.1, 0.1);
+    std::vector<DecodedSymbol> again = paced({"W3ABC"}, 0.1, 0.1);  // to append: the call after a 3 s pause
+    const double shift = s.back().end_s + 3.0;
+    for (std::size_t i = 4; i < again.size(); ++i) {  // past TEST: the pause symbol, then W3ABC and its space
+        DecodedSymbol x = again[i];
+        x.start_s += shift;
+        x.end_s += shift;
+        if (i == 4) x.text = " ";
+        s.push_back(x);
+    }
+    const std::vector<Word> w = words_of(s);
+    ASSERT_EQ(w.size(), 3u);  // TEST W3ABC W3ABC
+    ReadOptions options;
+    options.cq_max_gap_spaces = 10.0;
+    int flagged = 0, readings = 0;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options)) {
+        if (r.base != "W3ABC" || r.reading != Reading::Whole) continue;
+        ++readings;
+        flagged += r.cq ? 1 : 0;
+    }
+    EXPECT_EQ(readings, 2);
+    EXPECT_EQ(flagged, 2);
+    EXPECT_EQ(paced_cq(paced({"W3ABC", "W3ABC"}, 0.1, 3.0), "W3ABC", 10.0), 0);
 }
