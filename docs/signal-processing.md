@@ -2,8 +2,8 @@
 
 How KZ4AP Skimmer turns a radio's I/Q samples into Morse text. It covers the stages before the decoders (sections 1–7)
 and, in full, the chains under development or discussion: the segmental
-decoder (section 8e) with its live operation (section 10) and the callsign stage
-(section 11), and the viterbi decoder with the model the two share (section 8d). Every other chain gets a short summary pointing to its
+decoder (8e), its live operation (10), the callsign stage
+(11), and the viterbi decoder with the model the two share (8d). Every other chain gets a short summary pointing to its
 appendix. Every value carries its unit and its class: **derived**
 (it follows from the mathematics), **measured** (set by an experiment),
 **heuristic** (a judgment call; "chosen by measurement" where a test set
@@ -14,10 +14,10 @@ publication).
 The **appendix** (section A) is the reference: each rule's exact form, the
 derivations, provenance, limitations, the parameter table (A.10) and the
 tests' and benchmark's definitions (A.11). Results and evidence are in the
-results records under `docs/plans/`, engineering choices in `docs/decision-log.md`.
+results records (`docs/plans/`), engineering choices in `docs/decision-log.md`.
 
-**Maintenance rule:** this document is brought up to date at each checkpoint
-and before any merge into `main`, and may lag in between. Numbers are for the
+**Maintenance rule:** this document is updated at each checkpoint
+and before any merge into `main`, and may lag between. Numbers are for the
 default 192 kHz input unless stated.
 
 ## 0. Units and symbols
@@ -25,10 +25,10 @@ default 192 kHz input unless stated.
 Nothing is calibrated to volts or dBm. Amplitudes are in **FS** (full
 scale: the WAV's integers scaled to [−1, 1)), powers in **FS²**, and
 absolute levels in **dBFS** (dB relative to 1 FS²; a complex tone of
-amplitude 1 FS reads 0 dBFS). A signal-to-noise ratio always names the
-bandwidth its noise is measured in, e.g. "dB SNR in 500 Hz". Log-likelihoods
-are in nats (natural logarithms); a *neper* is a natural logarithm of an amplitude ratio. Time constants are in seconds, or in
-dits where the text says so.
+amplitude 1 FS reads 0 dBFS). A signal-to-noise ratio always names its
+noise bandwidth, e.g. "dB SNR in 500 Hz". Log-likelihoods
+are in nats (natural logarithms); a *neper* is a natural logarithm of an amplitude ratio. Time constants are in seconds, or
+dits where stated.
 
 | Symbol | Meaning | Default |
 |---|---|---|
@@ -141,8 +141,8 @@ channels read too.
 the band's (section 4): Hann-windowed FFTs of 4N points, bins of
 **Δf_d = 5.86 Hz**, a window of 170.7 ms, a frame every 85.3 ms.
 
-**Averaging and floor.** Each bin's power is averaged with a one-pole
-average of **τ = 1 s**, in linear power. The floor is the median of all
+**Averaging and floor.** Each bin's power has a one-pole
+average, **τ = 1 s**, in linear power. The floor is the median of all
 averaged bins (receiver audio: the passband's), every second frame.
 
 **Finding a station.** A bin is a candidate when its average stands
@@ -531,17 +531,19 @@ only (dit runs, tiny pieces: whole only); keyword+5NN (UR5NN) signed; a 5NN word
 general bars: an unlisted call's occurrences within 10 Hz (measured) and 120 s of a reported call's own reading
 containing it (DL3I; other forms: starting or ending it, WB4HR), unless reported signed. Listed calls skip bars.
 
-**Short calls** (`short-busts-1`). An unlisted call whose characters cost under 12.5 nats as noise text (Σ(e ln 2 +
-1.41), e a character's elements: E5E 9.08) is judged at one place, never pooled: its readings within 300 Hz of one
-of them (up to 600 Hz across). Chance text reads such a string about e^(8.23 − cost) times per 30 min over a band
-(measured; slope −1 per nat derived); 12.5 chosen in-sample. Dit runs never pool.
+**Short calls** (`short-busts-1`, `-2`). An unlisted call whose characters cost under 12.5 nats as noise text (Σ(e ln 2 +
+1.41), e a character's elements: E5E 9.08) is judged at one place, never pooled: readings within 300 Hz of one
+(600 Hz across). Chance text reads it about e^(8.23 − cost) times per 30 min a band (measured; slope −1
+per nat derived); 12.5 chosen in-sample. Dit runs never pool. Under 16 nats (K5IU 14.65), never framed, it needs 3
+points (chosen on half the recordings, half held out).
 
 **Variants.** A call one edit from, prefix of or extension of a better-supported call within 150 Hz is held there; two
 edits (4+ characters, or K1T and K1BX) need over twice the points. One-edit ties: the earlier, or within 1 s the later.
 Listed calls weigh triple (not X-stripped); the five forms hold nothing unreported. A word joined to letters after it
 (K4VR T) counts for the longer given 1.5 points besides (variants: always, neither). Rows leave when the points their
 report used (pooled, or at one place) fail. Off, variants: a reported Morse-near rival heard within 30 Hz with twice
-the points holds a garble; a sure listed word passes alone.
+the points holds a garble; a sure listed word passes alone; repeats within 300 s; an unproven track's readings
+taken back.
 
 **List.** A row per base call, placed where last signed, else bare, else named; *signed* if any reading was.
 
@@ -5411,6 +5413,9 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Callsign stage: a dit run | a call of E, I, S, H and 5 alone (E5E, S55S), unlisted: at least this many points, fewer when a counted occurrence signed, at one place, never pooled; holds no rival back unreported (2; 1: from a list only; 0: as any call of tiny pieces) | `dit_run_form` 2, `dit_run_points` 4, `dit_run_points_signed` 3, `is_dit_run` | heuristic, the forms' bars (A.12); no such call confirmed on the 23 real recordings, ours or CW Skimmer's, measured |
 | Callsign stage: an established rival | a reported call one edit away (or a prefix or extension), heard (an own occurrence) within this many Hz of the place and `window_s` of now, with at least this many times the call's best points at one place, holds an unlisted call there, whatever their points within `variant_hz`; with kinds 1 only for edits Morse makes likely (`morse_near`; 0: any) (ratio 0, the default: off; a variant) | `established_ratio` 0 (measured at 2 and 3), `established_hz` 30 Hz, `established_kinds` 1 | heuristic, chosen by measurement (A.12); 30 Hz lf-1's co-location radius |
 | Callsign stage: truncation for every form | with truncation evidence on, an unlisted call that a reported longer call starts or ends with (WB4HR in WB4HRL) counts its contained occurrences at `contained_weight` toward the general bars (framed, bare, named, tiny), as a 1x1's do toward its own; not toward the cut-number, unusual, CW-word, special or dit-run bars (0: the 1x1 and prefix-digit forms only) | `truncation_all` 1 | heuristic, the 1x1's rule extended; chosen by measurement (A.12) |
+| Callsign stage: a cheap call read bare | an unlisted call whose characters cost under this as noise text (`noise_text_nats`: K5IU 14.65 nats, KR8L 16.04), with no framed occurrence counted (no role, not sent twice), needs this many points; the form bars as before, the highest winning (0: `points_bare`, 2) | `cheap_bare_nats` 16 nats, `cheap_bare_points` 3 | heuristic, chosen on the tuning half of the 23 real recordings (the 1st, 3rd, ... by start time) and reported on the held-out half (A.12); 3 points the 1x1's bar |
+| Callsign stage: repeats within a span | an unlisted call's support counts only occurrences starting within this span of one of them, at one place or pooled (0: off, the default; a variant) | `repeat_span_s` 0 s (measured at 120 and 300 s) | heuristic, after CW Skimmer's buffer of 256 characters (about 100 s at 25 WPM); not taken by measurement (A.12) |
+| Callsign stage: an unproven track's readings | a track dying unproven (`TrackEvent::proven`) takes back the occurrences only it read (0: off, the default; a variant) | `unproven_takes_back` 0 | heuristic; not taken by measurement: a generated caller lost (A.12) |
 | App: decoder-only mode | off by default; on, no stage runs | `UserChoices::decoder_only`, `--decoder-only` | owner (2026-11-18) |
 | App: call list | every call by default; signed calls only an option | `UserChoices::signed_only`, `--signed-only` | owner (2026-11-18) |
 | App: known-call download | on the button only; file 16 MiB at most, listing 1 MiB; fails after 30 s without data | `kMaxListBytes`, `kMaxListingBytes`, `kTransferTimeoutMs` | owner (the button); limits heuristic |
@@ -6202,7 +6207,17 @@ places where `held_at` holds the call, so a fragment held there under the covers
 
 (d) *Truncation for every form* (`truncation_all`). With `truncation_evidence` 1, `containers` gives, for an unlisted call that is neither a 1x1 nor a prefix-digit call, the reported longer calls that start or end with its base (WB4HR in WB4HRL, K0FUX in IK0FUX; for those two forms, any longer call containing it, as before), and the general bars of the report test (`points_framed`, `points_bare`, `points_named`, `tiny_points`) are tested on the points truncation weighs (`Support::truncation_points`: a contained occurrence at `contained_weight`), as the 1x1's and the prefix-digit form's bars already were. The bars of the cut-number, unusual, CW-word, special and dit-run forms are not: they count every occurrence in full, and a contained signed occurrence lowers them (limitations below). The withdrawal of fragments and their rechecking (`withdraw_fragments`, `recheck_fragments`) reach these calls too.
 
-**Order and clock.** Tracks are read in the order of their ids, so the result does not depend on a library's hash. The app's stage gets the clock among the events: `DisplayFeed` puts a `StreamClock` in the updates at the first spectrum frame of each whole second, and `MainWindow` applies them in order, so the stage reads at the same place in the events as `kz4ap-calls` whatever the display's pace.
+**Short busts, continued** (`short-busts-2`). One rule by default and two variants, each with its own setting; at 0 each is the rule before.
+
+(e) *A cheap call read bare* (`cheap_bare_nats` 16 nats, `cheap_bare_points` 3). In `passes`, after the tiny call's bar, the named word's and the listed call's: an unlisted call whose support counted has no framed occurrence (no role, not sent twice: `Support::framed`) needs `counted` ≥ max(`points_bare`, `cheap_bare_points`) when `noise_text_nats`(base) < `cheap_bare_nats`, else `points_bare`, `counted` being the points truncation weighs ((d)). It is tested on the support the call is judged by: pooled, or at one place ((a)). With ν(c) = e(c) ln 2 + ln 4.09375 nats a character, 16 nats takes a call of four characters of at most 14 dots and dashes (K5IU and W1AW 14.65 nats; KR8L, 15 elements, 16.04 nats, is not cheap), of five of at most 12 (15.37 nats), and every call of three (at most 13 elements, 13.24 nats), whose 1x1 bar of 3 already asks as much. The form bars above apply as before; the highest bar wins.
+
+(f) *Repeats within a span* (`repeat_span_s` s, 0: off, a variant). Above 0, `stands` judges an unlisted call by spans: for each unheld occurrence a within `window_s`, the support of the unheld occurrences that start within [start_a, start_a + `repeat_span_s`], pooled for a call that pools, else at a's place ((a)); the call stands when some span's support passes. The report test and the withdrawal both read it. Cost: the spans make `stands` quadratic in a call's occurrences.
+
+(g) *An unproven track's readings* (`unproven_takes_back`, 0: off, a variant). Each occurrence records the track of its first reading (`Occurrence::track`) and whether another track's reading of the same transmission bettered it (`shared`); each track the bases it gave an occurrence (`TrackText::bases`). When a track dies with `TrackEvent::proven` false and the setting at 1, after its last words are read (`take_back`), each of those calls loses the occurrences only that track read, its count of readings with them, and a reported one that then fails `stands`, judged at the earlier of now and its last reading, is withdrawn; the fragments of withdrawn calls are rechecked. `kz4ap-calls --replay` reads the judge's verdict from a log's death line (`"p"`; a log without it: proven).
+
+*Near variants by index* (`short-busts-2`; no rule changed). `held_at` takes its rivals from `near_candidates`, not from a scan of every candidate: an index (`near_index_`) from each base with up to two of its characters deleted (`deletion_keys`, the base itself among them) to the bases that give it, since two strings within two edits share such a key (symmetric deletion: a substitution deletes the same position from both, an insertion deletes from the longer; derived), and an ordered set of the bases (`bases_`) for the calls that start the call or start with it, at any length (`prefix_held`). Every rival the scan reached, within the distance limit (at most 2) or by prefix, is among them, and the comparison that follows is the scan's. The rivals are taken in the order of their first readings (`Candidate::made`), not in the hash table's order, so the order in which a call withdraws the calls it beats no longer depends on the library (`Order and clock`, below); and the span of a rival's readings (`variant_s`) is tested after its distance, which rules out nearly every candidate first. A pruned candidate leaves the index (`prune`). *Measured:* on the 23 real recordings' logs (04e058e) every call list byte for byte the scan's (main 79c310e).
+
+**Order and clock.** Tracks are read in the order of their ids, and a call's rivals in the order of their first readings (since `short-busts-2`; before, in the hash table's order), so the result does not depend on a library's hash. The app's stage gets the clock among the events: `DisplayFeed` puts a `StreamClock` in the updates at the first spectrum frame of each whole second, and `MainWindow` applies them in order, so the stage reads at the same place in the events as `kz4ap-calls` whatever the display's pace.
 
 **Row.** The place is that of the reading of the highest rank, latest on a tie: rank = 2 x (signed 2, bare 1, named 0) + (a whole or glued
 reading 1). `call` is the base, or the most common form with a slash seen at least twice and more often than any other. A candidate not reported

@@ -723,9 +723,10 @@ TEST(CallSearch, TwoNearCallsFarApartAreTwoStations) {
 }
 
 // Words with a call's form in conversation (G5RV, K3S, N1MM) are calls of their own shapes since the owner's ruling (2026-11-22:
-// "No on keeping the list of calls for now"): read twice, G5RV and N1MM (1x2 calls' shapes) are reported at the bar of any
-// call, K3S (a 1x1) at three readings: the ruling's cost, with the setting of the 5NN words (cw_word_form) whatever it is. The
-// report glued to a keyword (TU5NN) is never reported without a signed reading, and from a list only (1) never.
+// "No on keeping the list of calls for now"): read twice, G5RV (a 1x2 call's shape, 16.04 nats as noise text) is reported at the
+// bar of any call, N1MM (13.26 nats, cheap: cheap_bare_nats) and K3S (a 1x1) at three readings: the ruling's cost, with the
+// setting of the 5NN words (cw_word_form) whatever it is. The report glued to a keyword (TU5NN) is never reported without a
+// signed reading, and from a list only (1) never.
 TEST(CallSearch, CommonWordsAreNoCalls) {
     const auto rows = [](double form, int times, double evidence = 1.0) {
         CallSearchConfig config;
@@ -743,7 +744,7 @@ TEST(CallSearch, CommonWordsAreNoCalls) {
     for (const double form : {1.0, 2.0}) {
         for (const double evidence : {1.0, 0.0}) {
             EXPECT_TRUE(rows(form, 1, evidence).empty()) << form << evidence;
-            EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV", "N1MM"})) << form << evidence;
+            EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV"})) << form << evidence;
             EXPECT_EQ(rows(form, 3, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
             EXPECT_EQ(rows(form, 8, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
         }
@@ -2130,6 +2131,7 @@ TEST(CallSearch, ACutNumbersShapeNeedsItsBar) {
     const auto run = [](double form, int times) {
         CallSearchConfig config;
         config.cut_number_form = form;
+        config.cheap_bare_nats = 0.0;  // 2T7A and 4T4T (14.65, 13.96 nats) are cheap: the plain bar of 2 is the one compared here
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->born(2, 3000.0);
@@ -2829,8 +2831,9 @@ TEST(FormEvidence, ACallEndingInKWithALongGapNeedsOnlyItsBar) {
 }
 
 // Running text that names a logger and an antenna with a call's form: since the owner's ruling (2026-11-22, "No on keeping the list
-// of calls for now") they are calls of their own shapes, so read twice (any call's bar) they are reported, once not, with the frame
-// rule or without: the ruling's cost, which the false-call checks on casual-QSO recordings measure.
+// of calls for now") they are calls of their own shapes, so read three times they are reported (K9AY 15.34 and N1MM 13.26 nats as
+// noise text, cheap, read bare: cheap_bare_nats), twice not, with the frame rule or without: the ruling's cost, which the
+// false-call checks on casual-QSO recordings measure.
 TEST(FormEvidence, RunningTextCountsAsBefore) {
     const auto run = [](double evidence, int times) {
         CallSearchConfig config;
@@ -2846,7 +2849,8 @@ TEST(FormEvidence, RunningTextCountsAsBefore) {
     };
     for (const double evidence : {1.0, 0.0}) {
         EXPECT_TRUE(run(evidence, 1).empty()) << evidence;
-        EXPECT_EQ(run(evidence, 2), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
+        EXPECT_TRUE(run(evidence, 2).empty()) << evidence;
+        EXPECT_EQ(run(evidence, 3), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
     }
 }
 
@@ -3332,6 +3336,7 @@ TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
     const auto run = [](double min_nats) {
         CallSearchConfig config;
         config.pool_min_nats = min_nats;
+        config.cheap_bare_nats = 0.0;  // N4EE is cheap too: the bar of 2 is the one this tests
         Stage s(config);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "N4EE ", 0.0);
