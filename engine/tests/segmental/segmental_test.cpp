@@ -360,7 +360,7 @@ TEST(ModelTables, AWeightIsTheFistsShiftAndWeightZeroIsTheOldFist) {
     // Weights {0, +0.2, -0.2, +0.4} at every stretch: speed s's first fist is the weightless tables' own, and a weight's fist at
     // stretch n reads the tables of a fist with shifts {w, w, -w, -w / g, -w / g} dots, g = 1.61^n: its letter and word gaps read
     // the stepped speed's dot g T_s, so that is -w T_s, the keyer's rule (a letter gap (3g - w) T_s at the median), not -w g T_s.
-    SegmentalConfig weighted;
+    SegmentalConfig weighted = loose_only();  // the weights alone, without the precise fist
     weighted.fist_weights_dots = {0.2, 0.0, -0.2, 0.4};
     weighted.fist_weight_prior = 0.05;
     weighted.fist_weight_stretched = true;
@@ -484,7 +484,7 @@ TEST(ModelTables, AScaledWeightMovesTheMediansInstead) {
 }
 
 TEST(ModelTables, AWeightsLetterGapsAndStretchesAreOptions) {
-    SegmentalConfig config;
+    SegmentalConfig config = loose_only();
     config.fist_weights_dots = {0.0, 0.4};
     config.fist_weight_prior = 0.01;
     config.fist_weight_letter_gaps = false;
@@ -795,7 +795,7 @@ TEST(SegmentalSearch, AHandSendersOverStaysLoose) {
 }
 
 TEST(SegmentalSearch, StandardWeightPaysTheWeightsChargeOnceAndReadsTheSame) {
-    SegmentalConfig config;
+    SegmentalConfig config = loose_only();  // the weights against none, the precise fist aside
     config.fist_weights_dots = {-0.2, 0.0, 0.2, 0.4};
     config.fist_weight_prior = 0.01;
     const ModelTables tables(config);
@@ -996,7 +996,8 @@ TEST(SegmentalSearch, AChangeNoGapArguesForIsNotOffered) {
 
 TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
     // The change off (p = 0) is main 76dc826's search: its texts and best scores on these keys, printed by main's own build of this
-    // file's helpers with the default configuration (Linux, g++ 11.4; review of farnsworth-1, m3). The scores to a relative 1e-8:
+    // file's helpers with the default configuration (Linux, g++ 11.4; review of farnsworth-1, m3), the precise fist off (weak-fist-1:
+    // fist_precise_sigma 0 is main's search too). The scores to a relative 1e-8:
     // MSVC's rounding reads all three gain-4 keys off g++'s (by 5.7e-6, 4.9e-6 and 1.1e-5 nats; the gain-100 ones agree exactly); a
     // change of reading moves a score by far more.
     struct Pinned {
@@ -1013,7 +1014,7 @@ TEST(SegmentalSearch, WithoutTheChangeTheSearchIsMains) {
         {"sender", 4.0, "CQ DE W1AW PSE K TEST NOW SLOWER THE TEXT GOES ON", 12040.667595858835},
         {"sender", 100.0, "CQDEW1AWPSEKTESTNOW SLOWER THE TEXT GOES ON", 320567.94883118413},
     };
-    SegmentalConfig off;
+    SegmentalConfig off = loose_only();
     off.gap_stretch_change_prior = 0.0;
     const ModelTables tables(off);
     for (const Pinned& p : pinned) {

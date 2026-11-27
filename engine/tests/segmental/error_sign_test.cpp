@@ -299,7 +299,7 @@ struct Probe {
 };
 
 Probe probe(const std::string& before, int dits, double gap_dots, const std::string& after, double snr_db, unsigned seed,
-            double rival_margin_nats) {
+            double rival_margin_nats, double precise_sigma = SegmentalConfig{}.fist_precise_sigma) {
     constexpr double kRate = 1500.0;
     constexpr int kDot = 45;
     std::vector<int> key(600, 0);
@@ -354,6 +354,8 @@ Probe probe(const std::string& before, int dits, double gap_dots, const std::str
         SegmentalConfig config;
         config.error_sign.min_dits = rule_on ? 5 : 0;
         config.rival_margin_nats = rival_margin_nats;
+        config.fist_precise_sigma = precise_sigma;
+        if (precise_sigma == 0.0) config.fist_precise_prior = 0.0;
         auto shared = std::make_shared<const SegmentalShared>(config, ChannelizerConfig{48000, 2048, 64, 150.0});
         SegmentalDecoder decoder(kRate, shared);
         decoder.set_noise_density_fs2_per_hz(n0_fs2_per_hz);
@@ -412,20 +414,22 @@ TEST(ErrorSign, TheConsumersListIsTheDecodersAndTheLiveReadingIsTheReadingAfterT
         {"", 6, 3.0, "CQ CQ DE W1AW W1AW K"},      // the row first: no context, no sign
         {"CQ CQ DE W1AW W1AW MAR", 5, 3.5, "HE"},  // followed by a word that starts with E's own letters
         // Gaps near the search's element-letter boundary: the story changes its mind about the row after a sign went out (at
-        // 2.2 dots, +20 dB S500, seed 3; at 2.5 dots with the margins, seed 17), and the sign is rewritten.
+        // 2.2 dots, +20 dB S500, seed 3; at 2.5 dots with the margins, seed 17), and the sign is rewritten. Found with the loose fist
+        // alone (before weak-fist-1); the precise fist, whose boundary lies lower (1.44 dots against 1.73), reads these rows at once,
+        // so the cases run with both.
         {"CQ CQ DE W1AW W1AW MAR", 7, 2.2, "MARCH K"},
         {"CQ CQ DE W1AW W1AW MAR", 7, 2.5, "MARCH K"},
     };
     int mismatches = 0, signs = 0, rewrites = 0;
     for (const Case& c : cases) {
-        for (const double snr : {20.0, 10.0}) for (const unsigned seed : {17u, 3u}) {
+        for (const double snr : {20.0, 10.0}) for (const unsigned seed : {17u, 3u}) for (const double precise : {SegmentalConfig{}.fist_precise_sigma, 0.0}) {
             for (const double rival : {0.0, 16.0}) {  // the margins' variant adds corrections of reason "confidence"
-                const Probe p = probe(c.before, c.dits, c.gap_dots, c.after, snr, seed, rival);
+                const Probe p = probe(c.before, c.dits, c.gap_dots, c.after, snr, seed, rival, precise);
                 mismatches += p.mismatches;
                 signs += p.sign_corrections;
                 rewrites += p.sign_rewrites;
                 EXPECT_EQ(p.list, p.off_read) << c.before << " | " << c.dits << " dits | " << c.after << ", " << snr << " dB S500, "
-                                              << rival << " nats, seed " << seed;
+                                              << rival << " nats, seed " << seed << ", precise sigma " << precise;
             }
         }
     }
