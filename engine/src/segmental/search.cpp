@@ -184,6 +184,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (precise_on) {
         log_weight[static_cast<std::size_t>(weighted_count)] = log_weight[0] + std::log(config.fist_precise_prior);
         log_weight[0] += std::log1p(-config.fist_precise_prior);
+        log_loose_refund_ = -std::log1p(-config.fist_precise_prior);
     }
     // The variants a fist's marks and element gaps read, and its letter and word gaps: with no weight on them, weight 0's (a precise
     // fist's letter and word gaps are weight 0's).
@@ -876,8 +877,9 @@ void Search::Impl::boundary(std::int64_t j) {
                 const double ended = e.base + mark_end + model.log_first_speed() + model.log_plain() +
                                      (length < kEdgeCount ? correction(false, length, j) : 0.0);
                 for (const ModelTables::OpenEnd& open : ends) {
-                    if (open.precise && precise_off) continue;  // no precise fist under the channel's tail
-                    const double end = ended + open.log_end;
+                    if (open.precise && precise_off) continue;  // no precise fist under the channel's tail, and weight 0's
+                    // loose fist takes back its ln(1 - pi_p): there the old prior
+                    const double end = ended + open.log_end + (precise_off && !open.weighted ? model.log_loose_refund() : 0.0);
                     if (open.weighted) {
                         stretched.push_back(Stretched{end, index, open.group, open.child, true, open.stretched});
                         continue;

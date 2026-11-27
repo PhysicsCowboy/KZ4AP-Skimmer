@@ -187,6 +187,8 @@ public:
     double log_stretched() const { return log_stretched_; }
     // nats: ln p of a letter or word gap that moves the stretch one step (SegmentalConfig::gap_stretch_change_prior); 0 when off
     double log_stretch_change() const { return log_stretch_change_; }
+    // nats: -ln(1 - pi_p), what a weight-0 loose birth takes back where no precise fist is offered (the channel's tail on; weak-fist-1).
+    double log_loose_refund() const { return log_loose_refund_; }
 
     int speeds() const { return speeds_; }
     int nodes() const { return nodes_; }
@@ -245,6 +247,7 @@ private:
     double log_plain_ = 0.0;
     double log_stretched_ = 0.0;
     double log_stretch_change_ = 0.0;
+    double log_loose_refund_ = 0.0;
     std::vector<double> letter_end_;
     double letter_start_ = 0.0;
     double letter_gap_cost_ = 0.0;
