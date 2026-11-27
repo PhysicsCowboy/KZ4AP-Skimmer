@@ -249,10 +249,6 @@ Role role_from(std::string_view prev, std::string_view next) {
     return Role::Unknown;
 }
 
-}  // namespace
-
-namespace {
-
 // The strings a base gives with up to two of its characters deleted, itself among them, each once (CallSearch::near_index_).
 std::vector<std::string> deletion_keys(const std::string& base) {
     std::vector<std::string> keys{base};
