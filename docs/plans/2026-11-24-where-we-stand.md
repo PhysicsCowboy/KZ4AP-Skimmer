@@ -45,7 +45,7 @@ The design names three decoder modes: classical, neural and hybrid. GUI work was
 - **CPU is parked at the goal.** The backlog lists masking the FT8 frequencies, untried. It would hide any CW sent there,
   so it would be an option for the owner.
 
-**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24; D2's thresholds come after checkpoint 5). It
+**Decoder milestone D** (the owner agreed D1, D3 and D2's span on 2026-11-24, and D2's bar on 2026-11-27). It
 supplements the design's order of work, which stands: D is the end point that milestone's first step, decoder robustness,
 lacked. When D is met, decoder work goes
 on in parallel with app work (GUI improvements, the telnet spot server). The thresholds were set before checkpoint 5
@@ -67,8 +67,16 @@ measured anything. Any that prove trivially met or out of reach go back to the o
   against W1AW's text.
   - The texts: the bulletins at 18 WPM, posted on arrl.org. The practice sessions use QST texts; the owner, an ARRL
     member, will choose and get them with us after the recordings (owner, 2026-11-24).
-  - The thresholds are set with the owner after checkpoint 5 has measured the errors. They come from the measured
-    values and the remaining errors' causes (the first proposal's 1% and 3% were judgment).
+  - **The bar (owner, 2026-11-27, option a): CW Skimmer parity.** Our CER at or below CW Skimmer 2.1's in every speed
+    group (passages pooled by speed, ordinary and auroral nights apart) and on every bulletin, both with and without
+    spaces. CW Skimmer's text is read off its decoder panel by screen OCR (`build/cws-text-1/`), replayed from the same
+    recordings and scored with the same scorers and passage windows as DeepCW (`build/d2-ext-1/`). DeepCW is reported
+    beside us at each checkpoint as a goal, not a bar. This replaces the first proposal's 1% and 3% (judgment).
+  - Met on 2026-11-27 by checkpoint 5's decodes: pooled over ordinary nights, CER with spaces 2.59% against CW
+    Skimmer's 10.48%, without spaces 1.20% against 2.90%; every group and bulletin at or below CW Skimmer's
+    (`build/cws-text-1/full/scores/summary.txt`). DeepCW is below us in five cells: without spaces at 10 WPM (21 against 27
+    edits in about 1 280 characters), 15 WPM (16 against 17) and 13 WPM on the auroral night (10 against 12); with spaces
+    at 15 WPM (20 against 22 edits in 2 344 characters) and 13 WPM on the auroral night (12 against 14 in 397).
 - **D3, plain text: the owner's ear.** All ear clips in `build/ear-1/copy.txt`, oracle path, `score_ear3` with its
   `<HH>` rule.
   - Pooled CER at most 2%.
