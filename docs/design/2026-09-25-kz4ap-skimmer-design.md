@@ -278,7 +278,8 @@ seeds any randomness.
 ## 5. Decoders
 
 All decoders sit behind one decoder interface and return the decode result
-described in §4.1. The user chooses the mode in the app; the first release has Classical only (§3.1). The evidence behind
+described in §4.1. The user chooses the mode in the app; the first release
+has Classical only (§3.1). The evidence behind
 this section is in `docs/research/decoder-survey.md` (section "Rank the
 candidates by evidence per CPU cycle"); the work items are in
 `docs/backlog.md`, section 1.
