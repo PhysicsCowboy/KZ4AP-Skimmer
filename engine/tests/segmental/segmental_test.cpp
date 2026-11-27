@@ -546,7 +546,7 @@ TEST(SegmentalSearch, ReadsAHeavilyWeightedFist) {
 }
 
 TEST(ModelTables, TheDefaultWeightsAreZeroAndTwoHeavierAtStandardSpacingOnly) {
-    const SegmentalConfig config;
+    const SegmentalConfig config = loose_only();
     EXPECT_EQ(config.fist_weights_dots, (std::vector<double>{0.0, 0.2, 0.4}));
     EXPECT_DOUBLE_EQ(config.fist_weight_prior, 0.01);
     EXPECT_TRUE(config.fist_weight_letter_gaps);
@@ -555,6 +555,19 @@ TEST(ModelTables, TheDefaultWeightsAreZeroAndTwoHeavierAtStandardSpacingOnly) {
     const ModelTables plain(weightless());
     EXPECT_EQ(tables.fists(), plain.fists() + 2 * plain.speeds());
     EXPECT_EQ(tables.fists(), 242);
+}
+
+TEST(ModelTables, TheDefaultFistHasAPreciseTwinAtWeightZeroAtEveryStretch) {
+    // weak-fist-1's defaults: sigma_p 0.1 with a tail of 0.1, prior 0.5, at every stretch: 242 + 178 = 420 fists at m = 1.
+    const SegmentalConfig config;
+    EXPECT_DOUBLE_EQ(config.fist_precise_sigma, 0.1);
+    EXPECT_DOUBLE_EQ(config.fist_precise_prior, 0.5);
+    EXPECT_DOUBLE_EQ(config.fist_precise_tail, 0.1);
+    EXPECT_TRUE(config.fist_precise_stretched);
+    const ModelTables tables(config);
+    const ModelTables plain(weightless());
+    EXPECT_EQ(tables.fists(), 2 * plain.fists() + 2 * plain.speeds());
+    EXPECT_EQ(tables.fists(), 420);
 }
 
 TEST(SegmentalSearch, TheDefaultFistReadsEar11sWeightedHandWhereTheWeightlessOneReadsDitsAsDashes) {
@@ -592,6 +605,7 @@ TEST(ModelTables, APreciseFistIsWeightZeroWithItsOwnSigmaForTheKeyerTimedLengths
     SegmentalConfig config = weightless();
     config.fist_precise_sigma = 0.1;
     config.fist_precise_prior = 0.5;
+    config.fist_precise_tail = 0.0;         // pure: the tail is checked below
     config.gap_stretch_change_prior = 0.0;  // the fists alone
     SegmentalConfig plain_config = weightless();
     plain_config.gap_stretch_change_prior = 0.0;
@@ -657,6 +671,41 @@ TEST(ModelTables, APreciseFistIsWeightZeroWithItsOwnSigmaForTheKeyerTimedLengths
     SegmentalConfig unstretched = config;
     unstretched.fist_precise_stretched = false;
     EXPECT_EQ(ModelTables(unstretched).fists(), plain.fists() + plain.speeds());
+    // With a tail eta: the keyer-timed lengths' ln P is ln((1 - eta) P_precise + eta P_loose) over the loose fist's range; letter and
+    // word gaps untouched; the survivals mixed alike.
+    SegmentalConfig tailed = config;
+    tailed.fist_precise_tail = 0.1;
+    const ModelTables mixed(tailed);
+    for (const int speed : {0, 12, 31}) {
+        const int f = mixed.first_fist(speed);
+        const int p = mixed.first_of_group(mixed.group_of(f) + 1);
+        const int g = plain.first_fist(speed);
+        ASSERT_TRUE(mixed.precise_of(p));
+        for (int kind = 0; kind < 3; ++kind) {
+            ASSERT_EQ(mixed.range(kind, p).lo, plain.range(kind, g).lo);
+            ASSERT_EQ(mixed.range(kind, p).hi, plain.range(kind, g).hi);
+            for (int length = plain.range(kind, g).lo; length <= plain.range(kind, g).hi; ++length) {
+                const double tight = length >= reference.range(kind, g).lo && length <= reference.range(kind, g).hi
+                                         ? std::exp(reference.log_end(kind, g, length)) : 0.0;
+                // a length outside the pure precise fist's range holds its own value there (not tabled): only its tail counts
+                if (tight == 0.0) {
+                    EXPECT_GE(mixed.log_end(kind, p, length), std::log(0.1) + plain.log_end(kind, g, length) - 1e-12);
+                    continue;
+                }
+                EXPECT_NEAR(mixed.log_end(kind, p, length), std::log(0.9 * tight + 0.1 * std::exp(plain.log_end(kind, g, length))), 1e-9)
+                    << speed << " " << kind << " " << length;
+            }
+        }
+        for (const int kind : {3, 4}) {
+            EXPECT_EQ(mixed.range(kind, p).lo, plain.range(kind, g).lo);
+            EXPECT_EQ(mixed.range(kind, p).hi, plain.range(kind, g).hi);
+        }
+        // Far out on the element gap's range the tail keeps a length within ln 0.1 of the loose fist (a contaminated log-normal), where
+        // the pure precise fist leaves it out.
+        const int far = plain.range(2, g).hi;
+        EXPECT_GT(far, reference.range(2, g).hi);
+        EXPECT_NEAR(mixed.log_end(2, p, far), std::log(0.1) + plain.log_end(2, g, far), 1e-6);
+    }
     // What cannot be is refused.
     for (const auto& [sigma, prior] : {std::pair{-0.1, 0.5}, std::pair{std::nan(""), 0.5}, std::pair{std::numeric_limits<double>::infinity(), 0.5}, std::pair{0.1, 0.0},
                                        std::pair{0.1, 1.0}, std::pair{0.1, -0.1}, std::pair{0.0, 1.0}}) {
@@ -664,6 +713,11 @@ TEST(ModelTables, APreciseFistIsWeightZeroWithItsOwnSigmaForTheKeyerTimedLengths
         bad.fist_precise_sigma = sigma;
         bad.fist_precise_prior = prior;
         EXPECT_THROW(ModelTables{bad}, std::invalid_argument) << sigma << " " << prior;
+    }
+    for (const double eta : {-0.1, 1.0, std::nan("")}) {
+        SegmentalConfig bad = config;
+        bad.fist_precise_tail = eta;
+        EXPECT_THROW(ModelTables{bad}, std::invalid_argument) << eta;
     }
 }
 
@@ -681,9 +735,7 @@ TEST(SegmentalSearch, APreciseFistReadsEar06sShortLetterGapsWhereTheLooseOneMerg
         t.erase(std::remove(t.begin(), t.end(), ' '), t.end());
         return t;
     };
-    SegmentalConfig config;
-    config.fist_precise_sigma = 0.1;
-    config.fist_precise_prior = 0.5;
+    const SegmentalConfig config;  // the defaults: sigma_p 0.1, tail 0.1
     const ModelTables tables(config);
     const ModelTables loose_tables(loose_only());
     for (const double gain : {4.0, 100.0}) {
@@ -728,9 +780,7 @@ TEST(SegmentalSearch, AHandSendersOverStaysLoose) {
         }
         keyed.add(0, 400);
     }
-    SegmentalConfig config;
-    config.fist_precise_sigma = 0.1;
-    config.fist_precise_prior = 0.5;
+    const SegmentalConfig config;  // the defaults
     const ModelTables tables(config);
     const ModelTables loose_tables(loose_only());
     for (const double gain : {4.0, 100.0}) {

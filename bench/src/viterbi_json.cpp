@@ -527,7 +527,6 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"fist_weight_prior", &config.fist_weight_prior},
         {"fist_precise_sigma", &config.fist_precise_sigma},
         {"fist_precise_prior", &config.fist_precise_prior},
-        {"fist_precise_switch_prior", &config.fist_precise_switch_prior},
         {"fist_precise_tail", &config.fist_precise_tail},
         {"error_sign_gap_ratio_max", &config.error_sign.gap_ratio_max},
         {"error_sign_mark_ratio_max", &config.error_sign.mark_ratio_max},
@@ -597,10 +596,6 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
     }
     if (name == "fist_weight_stretched") {
         config.fist_weight_stretched = std::stod(text) != 0.0;
-        return;
-    }
-    if (name == "fist_precise_marks") {
-        config.fist_precise_marks = std::stod(text) != 0.0;
         return;
     }
     if (name == "fist_precise_stretched") {

@@ -48,6 +48,12 @@
 // w T_s shorter (the fist's shift, viterbi/fist.hpp): dots and dashes shift by +w, element gaps by -w, letter and word gaps by -w
 // too unless SegmentalConfig::fist_weight_letter_gaps is off. A fist is then (speed, weight, stretch), taken together at the
 // first mark's end, paying ln(1 - pi_w) for w = 0 or ln(pi_w / (weights - 1)) for another (pi_w: fist_weight_prior), once per over.
+//
+// A precise fist (weak-fist-1): at weight 0 and every stretch, a twin of the loose fist whose dots, dashes and element gaps, the
+// keyer-timed lengths, have sigma_p (SegmentalConfig::fist_precise_sigma) in ln(length) in place of the model's, with a tail eta of the
+// loose fist's (an epsilon-contaminated log-normal, fist_precise_tail); letter and word gaps as weight 0's. Weight 0's 1 - pi_w splits
+// into ln(1 - pi_p) loose and ln pi_p precise (fist_precise_prior), once per over. A precise story holds the element/letter-gap
+// boundary near 1.4 dots where the loose fist's lies at sqrt(3) = 1.73, so a sender with short letter gaps keeps his letters apart.
 #pragma once
 
 #include "kz4ap/decoder.hpp"
@@ -118,9 +124,6 @@ public:
         int change_lo = 1;
         int change_hi = 0;
         bool stretched = false;  // g above 1
-        // A precise fist's loose twin (the same speed and stretch at weight 0 with the model's sigmas), into which a letter or word gap
-        // may also end at ModelTables::log_precise_switch() (SegmentalConfig::fist_precise_switch_prior); -1 for none.
-        int twin = -1;
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     // A fist's change of spacing (SegmentalConfig::gap_stretch_change_prior; farnsworth-1).
@@ -180,8 +183,7 @@ public:
     double log_stretched() const { return log_stretched_; }
     // nats: ln p of a letter or word gap that moves the stretch one step (SegmentalConfig::gap_stretch_change_prior); 0 when off
     double log_stretch_change() const { return log_stretch_change_; }
-    // nats: ln p of a precise story's switch to its loose twin at a letter or word gap (weak-fist-1); 0 when off.
-    double log_precise_switch() const { return log_precise_switch_; }
+
     int speeds() const { return speeds_; }
     int nodes() const { return nodes_; }
     const viterbi::MorseTree& tree() const { return tree_; }
@@ -239,7 +241,6 @@ private:
     double log_plain_ = 0.0;
     double log_stretched_ = 0.0;
     double log_stretch_change_ = 0.0;
-    double log_precise_switch_ = 0.0;
     std::vector<double> letter_end_;
     double letter_start_ = 0.0;
     double letter_gap_cost_ = 0.0;

@@ -93,10 +93,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     if (precise_on) order.push_back(0.0);
     const int weight_count = static_cast<int>(order.size());
     const auto precise = [&](int k) { return k >= weighted_count; };
-    if (!(config.fist_precise_switch_prior >= 0.0 && config.fist_precise_switch_prior < 1.0))
-        throw std::invalid_argument("segmental: fist_precise_switch_prior must lie in [0, 1)");
-    const bool switch_on = precise_on && config.fist_precise_switch_prior > 0.0;
-    log_precise_switch_ = switch_on ? std::log(config.fist_precise_switch_prior) : 0.0;
+
     const int extra = (config.gap_stretches - 1) * config.gap_stretch_speed_steps;
     const int table_speeds = speeds_ + extra;
     const int stretch_count = config.gap_stretches;
@@ -118,8 +115,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 moved[kWordGap] -= w / g;
             }
             if (precise(static_cast<int>(fist_of.size()) / stretch_count))
-                for (const int kind : {kDot, kDash, kElementGap})
-                    if (kind == kElementGap || config.fist_precise_marks) longer.fist_sigmas[static_cast<std::size_t>(kind)] = config.fist_precise_sigma;
+                for (const int kind : {kDot, kDash, kElementGap}) longer.fist_sigmas[static_cast<std::size_t>(kind)] = config.fist_precise_sigma;
             shifts_of.push_back(longer.fist_shifts_dots);
             fist_sigmas_of.push_back(longer.fist_sigmas);
             medians_of.push_back(longer.fist_medians_dots);
@@ -346,7 +342,6 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.mark_hi = mark_hi(f);
         r.gap_hi = gap_hi(f);
         r.stretched = stretch_of(f) > 1.0;
-        if (switch_on && precise_of(f)) r.twin = first_fist(speed_of(f)) + (f - first_of_group(group_of(f)));
         ChangeRow& c = change_rows_[static_cast<std::size_t>(f)];
         c.stretch_down = stretch_down[static_cast<std::size_t>(f)];
         c.stretch_up = stretch_up[static_cast<std::size_t>(f)];
@@ -828,16 +823,6 @@ void Search::Impl::boundary(std::int64_t j) {
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
                 if (word_ends)
                     offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
-                // A precise story may go on loose (weak-fist-1): the same ends into its loose twin's slot at ln p, its letter and word
-                // gaps being the twin's own (so the gap's survival bound holds).
-                if (row.twin >= 0) {
-                    const std::size_t twin_slot = static_cast<std::size_t>(row.twin) * nodes;
-                    const double switched = letter + model.log_precise_switch();
-                    if (letter_ends)
-                        offer(mark_table, mark_second, mark_touched, twin_slot, switched - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
-                    if (word_ends)
-                        offer(mark_table, mark_second, mark_touched, twin_slot, switched - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
-                }
                 // A change of spacing (farnsworth-1), off the hot path: only where the story has a letter or word end of its own,
                 // which the local test reads against (review of farnsworth-1, M1). Never true with the change off (an empty range).
                 if (length >= row.change_lo && length <= row.change_hi)
