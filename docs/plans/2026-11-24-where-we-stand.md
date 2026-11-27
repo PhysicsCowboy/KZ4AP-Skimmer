@@ -61,13 +61,15 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     a call the RBN spotted that day. It failed (ours 518, CW Skimmer's 217), but most such calls belong to stations the
     RBN never spots because they do not call CQ. The test now has two parts.
     - **Calls heard calling CQ: the RBN judges.** Among the calls each program heard calling CQ (CW Skimmer: any spot
-      tagged CQ; ours: the call stage's CQ flag), our RBN-unconfirmed calls are at most CW Skimmer's. The RBN is built
+      tagged CQ; ours: a CQ flag being added to the call list, branch `cq-flag-1`, reported with its definition and
+      each program's count of confirmed CQ calls), our RBN-unconfirmed calls are at most CW Skimmer's. The RBN is built
       from CW Skimmers' CQ spots, so it is close to complete here: of CW Skimmer's 688 CQ-tagged no-list calls on these
       recordings, 683 are confirmed (scratch count, 2026-11-27).
     - **The rest: the owner's ear.** For the calls not heard calling CQ, a random sample of 50 unconfirmed calls from
-      each program, stratified in proportion to DE-tagged and untagged calls. The clips (about 8 s each at the first
-      report's time and frequency) are mixed so he does not know which program reported which. He writes the call he
-      hears, or none. Each program's false calls are estimated as its share found false times its count of unconfirmed
+      each program, stratified in proportion to its DE-tagged and untagged calls (CW Skimmer: its spot tag DE; ours: a
+      DE flag beside the CQ flag, the call read as the sender after DE). The clips (about 8 s each at the time and
+      frequency of the call's first report) are mixed so he does not know which program reported which. He writes the
+      call he hears, or none; a call is false when he writes none or a different call. Each program's false calls are estimated as its share found false times its count of unconfirmed
       calls in each stratum. Ours must be at most CW Skimmer's. More clips only if the result is close.
 - **D1b, skimmer: truth not from CW Skimmer.** The generated call sets, with known truth, replayed by both programs, if CW
   Skimmer accepts the files. If it does not, D1 rests on D1a alone, and that goes to the owner.
