@@ -74,8 +74,9 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     beside us at each checkpoint as a goal, not a bar. This replaces the first proposal's 1% and 3% (judgment).
   - Met on 2026-11-27 by checkpoint 5's decodes: pooled over ordinary nights, CER with spaces 2.59% against CW
     Skimmer's 10.48%, without spaces 1.20% against 2.90%; every group and bulletin at or below CW Skimmer's
-    (`build/cws-text-1/full/scores/summary.txt`). DeepCW is below us in three no-space groups (10 WPM, 21 against 27
-    edits in about 1 280 characters; 15 WPM, 16 against 17; 13 WPM on the auroral night, 10 against 12).
+    (`build/cws-text-1/full/scores/summary.txt`). DeepCW is below us in five cells: without spaces at 10 WPM (21 against 27
+    edits in about 1 280 characters), 15 WPM (16 against 17) and 13 WPM on the auroral night (10 against 12); with spaces
+    at 15 WPM (20 against 22 edits in 2 344 characters) and 13 WPM on the auroral night (12 against 14 in 397).
 - **D3, plain text: the owner's ear.** All ear clips in `build/ear-1/copy.txt`, oracle path, `score_ear3` with its
   `<HH>` rule.
   - Pooled CER at most 2%.
