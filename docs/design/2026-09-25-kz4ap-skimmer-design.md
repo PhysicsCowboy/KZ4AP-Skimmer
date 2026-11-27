@@ -1,6 +1,6 @@
 # KZ4AP Skimmer — Design
 
-- **Author:** Kenton Randolph Brown, KZ4AP
+- **Author:** KZ4AP
 - **Date:** 2026-09-25
 - **Status:** Draft for review
 - **Revised 2026-09-27:** owner's decisions on the development order after
@@ -45,7 +45,7 @@ The project serves four goals, all of which matter:
 | Radio input, first release | SDRplay via SDRplay API 3.x, and playback of I/Q recording files | The author's hardware; recording playback makes decoding testable and lets people try the app without an SDRplay. |
 | Receiver-audio input | Directly after the live display (owner's decision, 2026-09-27): a receiver's audio output into a sound card, decoded through the same detector, channelizer and decoders (§3.3) | Lets the decoder copy whatever the operator is listening to on his own receiver; it needs the live-input plumbing the live display brings. |
 | Relationship to manta | Evaluate manta (HagaleTechnologies/manta) and consider integrating parts of it into the decoder and any later RBN server; later decide between building KZ4AP's own RBN server and contributing to manta (§3.2) | manta may serve the same purpose in a more collaborative spirit, and its MIT-or-Apache-2.0 license lets KZ4AP reuse its code (§3.2). |
-| Decoder | Three user-selectable modes: Classical, Neural, Hybrid (see §5) | Lets users trade CPU for accuracy, and lets the benchmark decide what works. |
+| Decoder | Three user-selectable modes: Classical, Neural, Hybrid (see §5); Neural and Hybrid after the first release (§3.1) | Lets users trade CPU for accuracy, and lets the benchmark decide what works. |
 | Names | Display name "KZ4AP Skimmer"; GitHub repository `KZ4AP-Skimmer`; program file name `kz4ap-skimmer` | Identifiers cannot contain spaces; lowercase-hyphenated is the Linux convention for program names. |
 | Hosting | GitHub, repository owned by the PhysicsCowboy account | Free automated builds on Windows and Linux (§8); personal ownership. |
 | Research on CW Skimmer | Only where needed to interoperate: the telnet spot line format and the standard data files (`MASTER.SCP`, `cty.dat`) | We are not cloning CW Skimmer screen-for-screen; a full functional spec of it would cost weeks and describe behavior we may not copy. |
@@ -74,7 +74,8 @@ in that order; the letters below name features, not their order.
 - **D. Telnet spot server.** Spots served in DX-cluster format so local
   logging and contest programs can use them (not an RBN feed). Under the
   order of §3.1 it now comes after callsign matching, as the last milestone
-  of the first release.
+  of the first release. (The letter is unrelated to decoder milestone D,
+  §3.1.)
 
 ### Next release
 
@@ -116,6 +117,32 @@ in this order (owner's decision, 2026-09-27):
 
 RBN upload (F) may follow later; whether it is KZ4AP's own server or a
 contribution to manta is decided later (§3.2).
+
+**Decoder milestone D** (owner, 2026-11-24 and 2026-11-27) ends step 1's
+open-ended robustness work. When D is met, decoder work continues alongside
+app work. Each checkpoint measures it; the current scores are in the
+checkpoint records.
+
+- **D1a, skimmer, real recordings:** every real recording CW Skimmer 2.1 has
+  replayed. Both programs run with no call list and are judged by the RBN.
+  - Confirmed calls are at least CW Skimmer's in total and at least 90% of
+    its count on each recording.
+  - On calls heard calling CQ, our RBN-unconfirmed calls are at most CW
+    Skimmer's.
+  - On the rest, our false calls, estimated from the owner's blind copy of
+    sampled clips, are at most CW Skimmer's.
+- **D1b, skimmer, generated sets with known truth:** true calls at least CW
+  Skimmer's, false calls at most its count.
+- **D2, plain text, W1AW at 5 to 35 WPM:** CER at or below CW Skimmer's in
+  every speed group and bulletin, with and without spaces.
+- **D3, plain text, the owner's ear clips:** on each kind of clip, CER at or
+  below that of CW Skimmer and VE3NEA's DeepCW, each decoder given the same
+  60 s of lead-in from the source recording.
+- **Timebox:** if D is not met by 2026-12-15, the owner reviews it with the
+  developer.
+
+**Neural and Hybrid modes (§5.1) come after the first release** (owner,
+2026-11-24).
 
 ### 3.2 Relationship to manta
 
@@ -251,7 +278,8 @@ seeds any randomness.
 ## 5. Decoders
 
 All decoders sit behind one decoder interface and return the decode result
-described in §4.1. The user chooses the mode in the app. The evidence behind
+described in §4.1. The user chooses the mode in the app; the first release
+has Classical only (§3.1). The evidence behind
 this section is in `docs/research/decoder-survey.md` (section "Rank the
 candidates by evidence per CPU cycle"); the work items are in
 `docs/backlog.md`, section 1.
@@ -294,10 +322,12 @@ decoder rather than after it. The bar: at most 40 ms of CPU per channel-second
 (100 signals at half of an 8-core desktop's capacity), about 8 ms the goal, and
 about as many callsigns copied as CW Skimmer on a real recording. How the decoder
 works is no longer specified here: `docs/signal-processing.md` describes it,
-and the steps below are history.
+and the steps below are history. Since 2026-11-27, decoder milestone D (§3.1)
+sets when app work runs alongside the decoder: once D is met.
 
 Inside the decoder-robustness milestone (§3.1, item 1), in this order,
-following the survey's ranking:
+following the survey's ranking. Steps 2 (Neural) and 4 (Hybrids) come after
+the first release (§3.1).
 
 1. **Front end: dit-matched filter and soft likelihoods.** A complex filter
    matched to the current dit estimate (B ≈ 1/T, about 21 Hz at 25 WPM)

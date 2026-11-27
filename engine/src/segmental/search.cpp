@@ -79,16 +79,29 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         throw std::invalid_argument("segmental: fist_weight_prior must lie in [0, 1)");
     if (weights.size() > 1 && !(config.fist_weight_prior > 0.0))
         throw std::invalid_argument("segmental: weights other than 0 need fist_weight_prior above 0");
+    // A precise fist (weak-fist-1): weight 0 at every stretch (g = 1 only with fist_precise_stretched off) with fist_precise_sigma in place
+    // of the model's sigma for dots, dashes and element gaps, the keyer-timed lengths; letter and word gaps as weight 0's. It is one more
+    // variant after the weights, k = weights.
+    if (!(config.fist_precise_sigma >= 0.0 && std::isfinite(config.fist_precise_sigma)))
+        throw std::invalid_argument("segmental: fist_precise_sigma must be finite and at least 0 (0 for none)");
+    const bool precise_on = config.fist_precise_sigma > 0.0;
+    if (!(config.fist_precise_prior >= 0.0 && config.fist_precise_prior < 1.0) || (precise_on && !(config.fist_precise_prior > 0.0)))
+        throw std::invalid_argument("segmental: fist_precise_prior must lie in [0, 1), above 0 with fist_precise_sigma on");
     std::vector<double> order{0.0};
     for (const double w : weights)
         if (w != 0.0) order.push_back(w);
+    const int weighted_count = static_cast<int>(order.size());  // the weights; variant k < this is weight order[k], model's sigmas
+    if (precise_on) order.push_back(0.0);
     const int weight_count = static_cast<int>(order.size());
+    const auto precise = [&](int k) { return k >= weighted_count; };
+
     const int extra = (config.gap_stretches - 1) * config.gap_stretch_speed_steps;
     const int table_speeds = speeds_ + extra;
     const int stretch_count = config.gap_stretches;
     std::vector<std::array<double, 5>> shifts_of;   // by variant k x stretches + n: dots of the table's speed
     std::vector<std::array<double, 5>> medians_of;  // the same
     std::vector<viterbi::Fist> fist_of;             // the same
+    std::vector<std::array<double, 5>> fist_sigmas_of;  // the same: ln(length)
     for (const double w : order) {
         for (int n = 0; n < stretch_count; ++n) {
             viterbi::ViterbiConfig longer = model;
@@ -102,7 +115,10 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 moved[kLetterGap] -= w / g;
                 moved[kWordGap] -= w / g;
             }
+            if (precise(static_cast<int>(fist_of.size()) / stretch_count))
+                for (const int kind : {kDot, kDash, kElementGap}) longer.fist_sigmas[static_cast<std::size_t>(kind)] = config.fist_precise_sigma;
             shifts_of.push_back(longer.fist_shifts_dots);
+            fist_sigmas_of.push_back(longer.fist_sigmas);
             medians_of.push_back(longer.fist_medians_dots);
             fist_of.emplace_back(longer);
         }
@@ -120,9 +136,10 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             const int group = static_cast<int>(group_speed_.size());
             group_speed_.push_back(speed);
             group_weight_.push_back(order[static_cast<std::size_t>(k)]);
+            group_precise_.push_back(precise(k) ? 1 : 0);
             group_weight_index.push_back(k);
             first_of_group_.push_back(static_cast<int>(speed_of_.size()));
-            const int stretches = k == 0 || config.fist_weight_stretched ? config.gap_stretches : 1;
+            const int stretches = k == 0 || config.fist_weight_stretched || (precise(k) && config.fist_precise_stretched) ? config.gap_stretches : 1;
             for (int n = 0; n < stretches; ++n) {
                 const int stepped = speed + n * config.gap_stretch_speed_steps;
                 if (n > 0 && dot_s(stepped) > config.gap_unit_max_s) break;
@@ -159,14 +176,38 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
             if (f + 1 < first_of_group(group + 1) && (!plain || config.gap_stretch_change_from_plain)) stretch_up[static_cast<std::size_t>(f)] = f + 1;
         }
     }
+    // The variant's prior, once per over: weight 0 1 - pi_w (and of it 1 - pi_p loose, pi_p precise), another weight pi_w shared alike.
     std::vector<double> log_weight(static_cast<std::size_t>(weight_count), 0.0);
-    if (weight_count > 1) {
+    if (weighted_count > 1) {
         log_weight[0] = std::log1p(-config.fist_weight_prior);
-        for (int k = 1; k < weight_count; ++k) log_weight[static_cast<std::size_t>(k)] = std::log(config.fist_weight_prior / (weight_count - 1));
+        for (int k = 1; k < weighted_count; ++k) log_weight[static_cast<std::size_t>(k)] = std::log(config.fist_weight_prior / (weighted_count - 1));
     }
-    // The variants a fist's marks and element gaps read, and its letter and word gaps: with no weight on them, weight 0's.
+    if (precise_on) {
+        log_weight[static_cast<std::size_t>(weighted_count)] = log_weight[0] + std::log(config.fist_precise_prior);
+        log_weight[0] += std::log1p(-config.fist_precise_prior);
+        log_loose_refund_ = -std::log1p(-config.fist_precise_prior);
+    }
+    // The variants a fist's marks and element gaps read, and its letter and word gaps: with no weight on them, weight 0's (a precise
+    // fist's letter and word gaps are weight 0's).
     const auto own_variant = [&](int k) { return k * stretch_count; };
-    const auto gap_variant = [&](int k, int n) { return config.fist_weight_letter_gaps && k != 0 ? k * stretch_count + n : 0; };
+    const auto gap_variant = [&](int k, int n) { return config.fist_weight_letter_gaps && k != 0 && !precise(k) ? k * stretch_count + n : 0; };
+
+    // A precise variant's keyer-timed lengths with a tail (fist_precise_tail eta): ln((1 - eta) P_precise + eta P_loose), the loose fist
+    // the same weight-0 variant with the model's sigmas, over the loose fist's range. tail_of: that loose variant, or -1 for none.
+    const double eta = config.fist_precise_tail;
+    if (!(eta >= 0.0 && eta < 1.0)) throw std::invalid_argument("segmental: fist_precise_tail must lie in [0, 1)");
+    const auto tail_of = [&](int v, int kind) { return eta > 0.0 && kind < kLetterGap && precise(v / stretch_count) ? v % stretch_count : -1; };
+    const double log_keep_precise = std::log1p(-eta), log_tail = eta > 0.0 ? std::log(eta) : -kInf;
+    const auto mix = [&](double precise_value, double loose_value) {
+        const double a = log_keep_precise + precise_value, b = log_tail + loose_value;
+        const double top = std::max(a, b);
+        return top == -kInf ? -kInf : top + std::log(std::exp(a - top) + std::exp(b - top));
+    };
+    const auto survival = [&](int v, viterbi::Kind kind, int speed, int tau) {
+        const double s = fist_of[static_cast<std::size_t>(v)].log_survival(kind, speed, tau);
+        const int t = tail_of(v, static_cast<int>(kind));
+        return t < 0 ? s : mix(s, fist_of[static_cast<std::size_t>(t)].log_survival(kind, speed, tau));
+    };
 
     // Each kind's lengths per speed of its own and weight: dots, dashes and element gaps at the speed itself, letter and word gaps at
     // the stepped speed. Made as first asked for, kind by kind.
@@ -175,15 +216,18 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     const auto table = [&](int kind, int speed, int k) {
         const std::size_t index = static_cast<std::size_t>((kind * variant_count + k) * table_speeds + speed);
         if (made[index] == 0) {
-            const double sigma = model.fist_sigmas[static_cast<std::size_t>(kind)];
+            const int t = tail_of(k, kind);
+            const double sigma = fist_sigmas_of[static_cast<std::size_t>(t < 0 ? k : t)][static_cast<std::size_t>(kind)];
             const double dot_samples = dot_s(speed) / model.sample_interval_s;
             const double median = medians_of[static_cast<std::size_t>(k)][static_cast<std::size_t>(kind)] * dot_samples;
             const double shift = shifts_of[static_cast<std::size_t>(k)][static_cast<std::size_t>(kind)] * dot_samples;
             const int lo = std::max(1, static_cast<int>(std::floor(shift + median * std::exp(-config.duration_z_max * sigma))));
             const int hi = std::max(lo, static_cast<int>(std::ceil(shift + median * std::exp(config.duration_z_max * sigma))));
             by_speed[index] = Range{lo, hi, static_cast<int>(log_end_.size())};
-            for (int length = lo; length <= hi; ++length)
-                log_end_.push_back(fist_of[static_cast<std::size_t>(k)].log_end(static_cast<viterbi::Kind>(kind), speed, length));
+            for (int length = lo; length <= hi; ++length) {
+                const double value = fist_of[static_cast<std::size_t>(k)].log_end(static_cast<viterbi::Kind>(kind), speed, length);
+                log_end_.push_back(t < 0 ? value : mix(value, fist_of[static_cast<std::size_t>(t)].log_end(static_cast<viterbi::Kind>(kind), speed, length)));
+            }
             made[index] = 1;
         }
         return by_speed[index];
@@ -223,15 +267,14 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
     mark_survival_length_.resize(static_cast<std::size_t>(group_count));
     for (int group = 0; group < group_count; ++group) {
         const int speed = group_speed_[static_cast<std::size_t>(group)];
-        const viterbi::Fist& fist = fist_of[static_cast<std::size_t>(own_variant(group_weight_index[static_cast<std::size_t>(group)]))];
+        const int variant = own_variant(group_weight_index[static_cast<std::size_t>(group)]);
         // As far as a mark can run; a birth's first mark, which may yet be a slower speed's, clips here.
         const int length_count = mark_hi_[static_cast<std::size_t>(group)] + 2;
         mark_survival_offset_[static_cast<std::size_t>(group)] = static_cast<int>(mark_survival_.size());
         mark_survival_length_[static_cast<std::size_t>(group)] = length_count;
         for (int length = 0; length < length_count; ++length) {
             const int tau = std::max(length, 1);
-            mark_survival_.push_back(std::max(fist.log_survival(viterbi::Kind::Dot, speed, tau),
-                                              fist.log_survival(viterbi::Kind::Dash, speed, tau)));
+            mark_survival_.push_back(std::max(survival(variant, viterbi::Kind::Dot, speed, tau), survival(variant, viterbi::Kind::Dash, speed, tau)));
         }
     }
     gap_survival_offset_.resize(static_cast<std::size_t>(fists_));
@@ -240,7 +283,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         const int speed = speed_of_[static_cast<std::size_t>(f)];
         const int stepped = gap_speed[static_cast<std::size_t>(f)];
         const int k = weight_index[static_cast<std::size_t>(f)];
-        const viterbi::Fist& own = fist_of[static_cast<std::size_t>(own_variant(k))];
+        const int own = own_variant(k);
         const viterbi::Fist& gaps = fist_of[static_cast<std::size_t>(gap_variant(k, stretch_index[static_cast<std::size_t>(f)]))];
         const int longest_length = gap_hi_[static_cast<std::size_t>(f)] + 1;
         gap_survival_offset_[static_cast<std::size_t>(f)] = static_cast<int>(gap_survival_.size());
@@ -248,7 +291,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         for (int length = 0; length <= longest_length; ++length) {
             if (length >= kSurvivalFineLengths && ((length - kSurvivalFineLengths) & 15) != 0) continue;
             const int tau = std::max(length, 1);
-            double survive = std::max({own.log_survival(viterbi::Kind::ElementGap, speed, tau),
+            double survive = std::max({survival(own, viterbi::Kind::ElementGap, speed, tau),
                                        gaps.log_survival(viterbi::Kind::LetterGap, stepped, tau) - letter_gap_cost_,
                                        gaps.log_survival(viterbi::Kind::WordGap, stepped, tau) - word_gap_cost_});
             // and its ends at a neighboring stretch, with the change's cost
@@ -301,6 +344,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
         r.mark_hi = mark_hi(f);
         r.gap_hi = gap_hi(f);
         r.stretched = stretch_of(f) > 1.0;
+        if (precise_of(f)) r.twin = first_fist(speed_of(f)) + (f - first_of_group(group_of(f)));
         ChangeRow& c = change_rows_[static_cast<std::size_t>(f)];
         c.stretch_down = stretch_down[static_cast<std::size_t>(f)];
         c.stretch_up = stretch_up[static_cast<std::size_t>(f)];
@@ -355,7 +399,7 @@ ModelTables::ModelTables(const SegmentalConfig& config) {
                 const Range& r = range(label, plain);
                 if (length >= r.lo && length <= r.hi)
                     open_ends_.push_back(OpenEnd{log_end(label, plain, length) + prior, plain, group_speed_[static_cast<std::size_t>(group)],
-                                                 group, next, has_stretches, k != 0});
+                                                 group, next, has_stretches, k != 0, precise(k)});
             }
         }
         open_survival_.push_back(survive);
@@ -485,6 +529,7 @@ struct Search::Impl {
     std::array<std::array<double, kEdgeCount - 1>, 2> short_correction{};
 
     bool spacing_on = false;
+    bool tail_seen = false;  // the channel's tail has been on at a boundary searched (weak-fist-1)
     // Whether an element of this base may open in this state at j (SegmentalConfig::open_spacing_dots); if so, it is noted.
     static bool may_open(LastOpened& last, int spacing, double base, std::int64_t j) {
         if (last.boundary_plus_1 != 0 && j + 1 - last.boundary_plus_1 <= spacing && base <= last.base) return false;
@@ -757,6 +802,11 @@ void Search::Impl::boundary(std::int64_t j) {
     double best_dropped = -kInf;
     std::int32_t best_dropped_text = viterbi::SharedText::kEmpty;
 
+    // Once the channel's tail has been on, no precise fist goes on (weak-fist-1; SegmentalConfig::fist_precise_under_tail): the
+    // channel scatters, whether or not its tail is read at this moment.
+    tail_seen = tail_seen || sums.tail_length(j) > 0;
+    const bool precise_off = !config.fist_precise_under_tail && tail_seen;
+
     // 1. The open elements: each offers its ends here, and its partial score.
     for (std::int32_t index = 0; index < gap_count; ++index) {
         const Element& e = gaps[static_cast<std::size_t>(index)];
@@ -778,14 +828,18 @@ void Search::Impl::boundary(std::int64_t j) {
                       index, kEndElement, stamp);
             if (letter_ends || word_ends) {
                 const double letter = ended_gap + model.letter_end(node) + letter_start;
+                // A precise story goes on loose at a letter or word gap where the channel's tail is on (weak-fist-1): the next letter
+                // opens at its loose twin, whose letter and word gaps are its own.
+                const int next_fist = row.twin >= 0 && precise_off ? row.twin : static_cast<int>(e.speed);
+                const std::size_t letter_slot = static_cast<std::size_t>(next_fist) * nodes;
                 if (letter_ends)
-                    offer(mark_table, mark_second, mark_touched, first_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
+                    offer(mark_table, mark_second, mark_touched, letter_slot, letter - letter_gap_cost + end_cost(lg, length), index, kEndLetter, stamp);
                 if (word_ends)
-                    offer(mark_table, mark_second, mark_touched, first_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
+                    offer(mark_table, mark_second, mark_touched, letter_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
                 // A change of spacing (farnsworth-1), off the hot path: only where the story has a letter or word end of its own,
                 // which the local test reads against (review of farnsworth-1, M1). Never true with the change off (an empty range).
                 if (length >= row.change_lo && length <= row.change_hi)
-                    offer_changes(e.speed, index, length, letter,
+                    offer_changes(next_fist, index, length, letter,
                                   std::max(letter_ends ? -letter_gap_cost + end_cost(lg, length) : -kInf,
                                            word_ends ? -word_gap_cost + end_cost(wg, length) : -kInf), stamp);
             }
@@ -827,7 +881,9 @@ void Search::Impl::boundary(std::int64_t j) {
                 const double ended = e.base + mark_end + model.log_first_speed() + model.log_plain() +
                                      (length < kEdgeCount ? correction(false, length, j) : 0.0);
                 for (const ModelTables::OpenEnd& open : ends) {
-                    const double end = ended + open.log_end;
+                    if (open.precise && precise_off) continue;  // no precise fist under the channel's tail, and weight 0's
+                    // loose fist takes back its ln(1 - pi_p): there the old prior
+                    const double end = ended + open.log_end + (precise_off && !open.weighted ? model.log_loose_refund() : 0.0);
                     if (open.weighted) {
                         stretched.push_back(Stretched{end, index, open.group, open.child, true, open.stretched});
                         continue;

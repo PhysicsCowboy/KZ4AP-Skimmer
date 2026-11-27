@@ -982,10 +982,32 @@ Open:
   weight that shifts element gaps only, or a prior that keeps it for hand-sent overs.
 - **The dash-to-dot ratio** as a fist parameter (a keyer's third setting; VE3NEA's hand style draws dashes of 4.48 dots).
 - **The best fixed weight per clip is not reached** on ear06 and ear09 (16 and 2 edits against 6 and 0 at a fixed +0.4): there
-  the weightless reading scores higher under the model. A σ per kind fitted to real fists might move it.
+  the weightless reading scores higher under the model. *Answered by weak-fist-1 (2026-11-27):* ear06's sender is not weighted
+  (dots 48 ms, element gaps 48 ms on our own edges); +0.4 helped only by moving the element/letter-gap boundary from 1.73 to 1.33
+  dots, under his short letter gaps, at 167 nats' cost on his marks. The precise fist (A.8e, "A precise fist") moves the boundary
+  without the misfit: ear06 reads 8 edits, ear09 0 (tuning clips, not held out).
 - **The scaled form** (`fist_weight_scaled`): the weight moves the medians, not the lengths. It read VE3NEA's conditions a little
   better at high levels and everything else alike (A.8e's provenance); to take it, run it on the whole set and the replay sets.
 - **The weight within an over** changes only by a rescue.
+
+### Past the precise fist (found 2026-11-27, `weak-fist-1`)
+
+The segmental decoder's fist has a precise twin at weight 0, σ = 0.1 for dots, dashes and element gaps with a tail of 0.1 at the
+loose σ = 0.3, off once the channel's tail has been on (`docs/signal-processing.md`, A.8e, "A precise fist"). Open:
+- **Letter gaps as short as an element gap.** ear06's sender leaves 1.1 to 1.2 dots between some letters (THE read as 6E twice,
+  measured on our edges); timing cannot part them, and the unigram symbol prior charges two letters against one. AS read as `<AS>`
+  at a 1.40-dot gap, just under the precise boundary (1.44 dots). A text model above the letter (letter bigrams or words) is the
+  standard fix; it would touch call reading too, so it needs the generated call sets and the replay sets.
+- **A precise story broken by fast fading is reborn at g = 1.** In a Farnsworth over the new story then reads letter gaps as word
+  spaces to the over's end: W1AW's auroral 10 WPM passage gained 57 to 76 spaces with a tail of 0 or 0.05. The tail of 0.1 and the
+  tail rule hold it on the measured passages, not in general. To try: a birth or rescue that keeps the story's stretch, or the
+  step up from g = 1 (`gap_stretch_change_from_plain`, a measured variant that cost real recordings' calls).
+- **The tail rule is sticky and per stream.** A channel whose tail turned on once reads loose to its end, and a strong neighbor's
+  keying in the channel may turn it on for a weak station (untested). A rule that lets the precise fist back when the tail has
+  stayed off long enough is untried.
+- **Precision at the other weights, and per kind** (a weighted keyer; VE3NEA's paddle draws dashes at σ 0.016 and element gaps at
+  0.05): untried. A precise story's switch to its loose twin at any letter gap (`fist_precise_switch_prior`, ln p) was tried and
+  taken out: it moved W1AW's auroral passage no better once the tail was in.
 
 ### Benchmark scenarios to add first
 

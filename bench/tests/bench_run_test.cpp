@@ -632,9 +632,15 @@ TEST_F(BenchRun, SegmentalReadsPastAStrongNeighborBehindTheNarrowerFiltersSidelo
     const double untapered = cer({"--set", "front_taper_ratio=0"});
     std::cout << "measured: neighbor 100 Hz, +12 dB re wanted: CER " << tapered << " with E = T/4, " << untapered << " with E = 4.235 ms\n";
     EXPECT_LE(tapered, 0.1);
-    // The control: at 4.235 ms the narrower stream does not earn the lead (measured 0.807; 0.205 since text-level-1, whose level on
-    // the channel's floor no longer moves with the neighbor's leak floor, so the widest filter reads more of it).
-    EXPECT_GE(untapered, tapered + 0.1);
+    // The control, on the loose fist alone: at 4.235 ms the narrower stream does not earn the lead (measured 0.807; 0.205 since
+    // text-level-1, whose level on the channel's floor no longer moves with the neighbor's leak floor, so the widest filter reads more
+    // of it). With the precise fist (weak-fist-1) the widest filter reads this text past the neighbor too (0.048 measured), so the
+    // taper's effect is measured without it.
+    const double loose_tapered = cer({"--set", "fist_precise_sigma=0", "--set", "fist_precise_prior=0"});
+    const double loose_untapered = cer({"--set", "front_taper_ratio=0", "--set", "fist_precise_sigma=0", "--set", "fist_precise_prior=0"});
+    std::cout << "measured, loose fist alone: CER " << loose_tapered << " with E = T/4, " << loose_untapered << " with E = 4.235 ms\n";
+    EXPECT_LE(loose_tapered, 0.1);
+    EXPECT_GE(loose_untapered, loose_tapered + 0.1);
 }
 
 TEST_F(BenchRun, SegmentalReadsALateStationPastACloseNeighborThroughTheDetector) {

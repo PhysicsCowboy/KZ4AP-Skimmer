@@ -48,6 +48,15 @@
 // w T_s shorter (the fist's shift, viterbi/fist.hpp): dots and dashes shift by +w, element gaps by -w, letter and word gaps by -w
 // too unless SegmentalConfig::fist_weight_letter_gaps is off. A fist is then (speed, weight, stretch), taken together at the
 // first mark's end, paying ln(1 - pi_w) for w = 0 or ln(pi_w / (weights - 1)) for another (pi_w: fist_weight_prior), once per over.
+//
+// A precise fist (weak-fist-1): at weight 0 and every stretch, a twin of the loose fist whose dots, dashes and element gaps, the
+// keyer-timed lengths, have sigma_p (SegmentalConfig::fist_precise_sigma) in ln(length) in place of the model's, with a tail eta of the
+// loose fist's (an epsilon-contaminated log-normal, fist_precise_tail); letter and word gaps as weight 0's. Weight 0's 1 - pi_w splits
+// into ln(1 - pi_p) loose and ln pi_p precise (fist_precise_prior), once per over. A precise story holds the element/letter-gap
+// boundary near 1.4 dots where the loose fist's lies at sqrt(3) = 1.73, so a sender with short letter gaps keeps his letters apart.
+// Once a stream's channel tail has been on (RunningSums::tail_length > 0 at a boundary searched; sticky), no birth or rescue offers a
+// precise fist (the loose weight-0 fist then pays the old prior) and a precise story's letter and word ends go into its loose twin's
+// slot (FistRow::twin), unless SegmentalConfig::fist_precise_under_tail: the tail's scatter moves the edges the precise fist reads.
 #pragma once
 
 #include "kz4ap/decoder.hpp"
@@ -118,6 +127,9 @@ public:
         int change_lo = 1;
         int change_hi = 0;
         bool stretched = false;  // g above 1
+        // A precise fist's loose twin (weight 0 at the same speed and stretch, the model's sigmas), at which its story goes on from a
+        // letter or word gap where the channel's tail is on (SegmentalConfig::fist_precise_under_tail off); -1 for a loose fist.
+        int twin = -1;
     };
     const FistRow& row(int fist) const { return rows_[static_cast<std::size_t>(fist)]; }
     // A fist's change of spacing (SegmentalConfig::gap_stretch_change_prior; farnsworth-1).
@@ -147,7 +159,8 @@ public:
         int group;       // (speed, weight)
         int child;       // the node of its label
         bool stretched;  // the group has other stretches
-        bool weighted;   // a weight other than 0: offered only inside the beam of the best so far, as the stretches
+        bool weighted;   // a weight other than 0, or precise: offered only inside the beam of the best so far, as the stretches
+        bool precise;    // a precise fist's (SegmentalConfig::fist_precise_sigma): not offered where the channel's tail is on
     };
     std::span<const OpenEnd> open_ends(int length) const {
         const auto first = static_cast<std::size_t>(open_end_first_[static_cast<std::size_t>(length)]);
@@ -168,6 +181,8 @@ public:
     int group_of(int fist) const { return group_of_[static_cast<std::size_t>(fist)]; }
     // dots: the fist's weight w
     double weight_of(int fist) const { return group_weight_[static_cast<std::size_t>(group_of(fist))]; }
+    // Whether a fist is precise: its dots, dashes and element gaps at SegmentalConfig::fist_precise_sigma (weak-fist-1).
+    bool precise_of(int fist) const { return group_precise_[static_cast<std::size_t>(group_of(fist))] != 0; }
     // 1: the fist's gap stretch g
     double stretch_of(int fist) const { return stretch_of_[static_cast<std::size_t>(fist)]; }
     // nats: what taking g = 1 costs, and any other (see above)
@@ -175,6 +190,9 @@ public:
     double log_stretched() const { return log_stretched_; }
     // nats: ln p of a letter or word gap that moves the stretch one step (SegmentalConfig::gap_stretch_change_prior); 0 when off
     double log_stretch_change() const { return log_stretch_change_; }
+    // nats: -ln(1 - pi_p), what a weight-0 loose birth takes back where no precise fist is offered (the channel's tail on; weak-fist-1).
+    double log_loose_refund() const { return log_loose_refund_; }
+
     int speeds() const { return speeds_; }
     int nodes() const { return nodes_; }
     const viterbi::MorseTree& tree() const { return tree_; }
@@ -227,10 +245,12 @@ private:
     std::vector<int> first_of_group_;        // by group, and the fists' count at the end
     std::vector<int> group_speed_;           // by group
     std::vector<double> group_weight_;       // by group, dots
+    std::vector<std::uint8_t> group_precise_;  // by group: 1 for a precise fist (SegmentalConfig::fist_precise_sigma)
     std::vector<double> stretch_of_;         // by fist
     double log_plain_ = 0.0;
     double log_stretched_ = 0.0;
     double log_stretch_change_ = 0.0;
+    double log_loose_refund_ = 0.0;
     std::vector<double> letter_end_;
     double letter_start_ = 0.0;
     double letter_gap_cost_ = 0.0;
