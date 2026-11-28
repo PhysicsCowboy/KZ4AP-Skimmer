@@ -4244,6 +4244,8 @@ TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
     EXPECT_NE(run("DE W4PM K ", 3)->row("W4PM"), nullptr);   // W4PMK: a sign-off
     EXPECT_NE(run("QRZ W6SX E ", 2)->row("W6SX"), nullptr);  // W6SXE: a stray E (KC2LRC-2's W6SX, RBN-confirmed)
     EXPECT_NE(run("DE N2ZQ T K ", 3)->row("N2ZQ"), nullptr); // N2ZQT: a stray T
+    // G4AOK: the whole word G4A and the next word, a join that covers it (joined_covers): no hold without readings of its own.
+    EXPECT_NE(run("DE G4A OK ", 3)->row("G4A"), nullptr);
     // The longer call on a carrier 50 Hz away is another station: each is reported at its own place.
     CallSearchConfig config;
     config.extension_ratio = 1.0;

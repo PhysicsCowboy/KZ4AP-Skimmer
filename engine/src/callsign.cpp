@@ -2057,22 +2057,25 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
 bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
     if (config_.extension_ratio <= 0.0 || fragment.known) return false;
     if (!adds_tail(longer.base, fragment.base)) return false;
-    // Held only where the longer call was read on the fragment's carrier (truncation_hz, the containment's: a fragment lies within
-    // 10 Hz of its longer call), in the window; the points compared are each call's over the band in the window, so a call reported
-    // on its own carrier is not held by a longer reading where another station names it (a runner's N6RF D E: N6RFD).
+    // The longer call's readings on the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its
+    // longer call) in the window, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the fragment's
+    // word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
     const auto in_window = [&](const Occurrence& o) { return std::abs(now_s - o.end_s) <= config_.window_s; };
-    const auto here = [&](const Occurrence& o) { return in_window(o) && std::abs(o.freq_hz - freq_hz) <= config_.truncation_hz; };
-    if (std::none_of(longer.recent.begin(), longer.recent.end(), here)) return false;
+    const auto counted = [&](const Occurrence& l) {
+        return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && l.covers != fragment.base;
+    };
     double longer_points = 0.0;
     for (const Occurrence& l : longer.recent)
-        if (in_window(l)) longer_points += l.points;
+        if (counted(l)) longer_points += l.points;
     if (longer_points < config_.covers_own_points) return false;
-    // The fragment's points outside the transmissions the longer call was also read in (overlapping in time on one carrier).
+    // The fragment's points in the window over the band, outside the transmissions those readings of the longer call also read
+    // (overlapping in time): so a call reported on its own carrier is not held where another station names it with a longer
+    // reading (a runner's N6RF D E: N6RFD).
     double fragment_own = 0.0;
     for (const Occurrence& f : fragment.recent) {
         if (!in_window(f)) continue;
         const bool shared = std::any_of(longer.recent.begin(), longer.recent.end(), [&](const Occurrence& l) {
-            return in_window(l) && std::abs(l.freq_hz - f.freq_hz) <= config_.truncation_hz && l.start_s < f.end_s && f.start_s < l.end_s;
+            return counted(l) && std::abs(l.freq_hz - f.freq_hz) <= config_.truncation_hz && l.start_s < f.end_s && f.start_s < l.end_s;
         });
         if (!shared) fragment_own += f.points;
     }
