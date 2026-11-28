@@ -701,8 +701,9 @@ struct CallSearchConfig {
     // ReadOptions::cq_after_call; on by measurement (A.12).
     double cq_after_call = 1.0;
     // ---- The RBN's keywords (cq-rbn-1; the owner, 2026-11-28: "We care about what *RBN* tags as calls"). ReadOptions::
-    // cq_lookback_chars (characters; 256, CW Skimmer's buffer, documented), cq_lookback_after and cq_lookback_repeats (a count).
-    // Read into the list's column `cq` only: they change no call. Chosen by measurement on the 25 D1a recordings (A.12).
+    // cq_lookback_chars (characters; 256, CW Skimmer's buffer, documented), cq_lookback_after, cq_lookback_repeats (a count) and
+    // cq_lookback_gap_spaces. Read into the list's column `cq` only: they change no call. All off, variants, by measurement on the 25
+    // D1a recordings: at every setting measured the lookback flagged more calls CW Skimmer lists untagged than calls it tags CQ (A.12).
     double cq_lookback_chars = 0.0;
     double cq_lookback_after = 0.0;
     double cq_lookback_repeats = 0.0;

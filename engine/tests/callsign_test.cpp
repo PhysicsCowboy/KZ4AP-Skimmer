@@ -4877,6 +4877,27 @@ TEST(CqRbn1, APauseLongerThanTheGapEndsTheLookback) {
     EXPECT_TRUE(flagged);
 }
 
+TEST(CqRbn1, TheDefaults) {
+    // Off, variants, by measurement on the 25 D1a recordings (A.12); read_calls's own defaults off too.
+    const CallSearchConfig c;
+    EXPECT_EQ(c.cq_lookback_chars, 0.0);
+    EXPECT_EQ(c.cq_lookback_after, 0.0);
+    EXPECT_EQ(c.cq_lookback_repeats, 0.0);
+    EXPECT_EQ(c.cq_lookback_gap_spaces, 0.0);
+    const ReadOptions o;
+    EXPECT_EQ(o.cq_lookback_chars, 0u);
+    EXPECT_EQ(o.cq_lookback_after, 0);
+    EXPECT_EQ(o.cq_lookback_repeats, 0);
+    EXPECT_EQ(o.cq_lookback_gap_spaces, 0.0);
+    // At the stage's defaults QRZ before a call flags none, as on main.
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "QRZ OK W1AW W1AW ", 0.0);
+    s.search.advance(60.0);
+    ASSERT_NE(s.row("W1AW"), nullptr);
+    EXPECT_FALSE(s.row("W1AW")->cq);
+}
+
 TEST(CqRbn1, TheStageLooksBackOverTextReadBeforeAndChangesNoCall) {
     // QRZ read at 0 s, the call sent twice 30 s later: read once the first text has settled, the lookback reaches the earlier text
     // the stage keeps (history_s). The row's every field but `cq` is the same with the lookback off.
