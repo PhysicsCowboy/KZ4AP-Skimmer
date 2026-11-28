@@ -38,6 +38,9 @@ def test_deepcw_ruling():
     assert F.deepcw_ruling("W1ABD", ["DE W1ABC K"]) == (F.FALSE, "W1ABC")
     assert F.deepcw_ruling("W1ABC", ["4?5CQ.P/8P."]) == ("", "")
     assert F.deepcw_ruling("W1ABC", ["W1ABD", "W1ABC"]) == (F.REAL, "W1ABC")       # real anywhere wins
+    assert F.deepcw_ruling("K4MW", ["K 4 M W K 4 M"]) == (F.REAL, "K 4 M W")       # spaced apart, joined
+    assert F.deepcw_ruling("K4MIL", ["KIMA DE K4 MIL GU"]) == (F.REAL, "K4 MIL")
+    assert F.deepcw_ruling("K4MW", ["K 4 M"]) == ("", "")                           # joins never make a false ruling
 
 
 def _rulings(**kw):
@@ -118,6 +121,19 @@ def test_evidence_neighbor_and_places():
     row2 = dict(row, call="KB8BGU", us_license="")
     ev2 = F.evidence(row2, "ours", idx, {"KB8BG"}, [])
     assert ev2.neighbor == "" and ev2.tx_at_place == 3 and ev2.named_near == 1
+
+
+def test_pick_and_clip_jobs():
+    assert F.pick([1, 2], 3) == [1, 2]
+    assert F.pick(list(range(10)), 3) == [0, 5, 9]
+    rs = [_reading("W1ABC", t, 1000.0 + 0.5 * i) for i, t in enumerate((100.0, 102.0, 200.0, 300.0, 400.0))]
+    jobs = F.clip_jobs(_ev(at_place=rs, place_hz=1000.0))
+    assert [j["t0_s"] for j in jobs] == [100.0 - F.CLIP_BEFORE_S, 300.0 - F.CLIP_BEFORE_S, 400.0 - F.CLIP_BEFORE_S]
+    assert [j["freq_hz"] for j in jobs] == [1000.0, 1001.5, 1002.0]           # each clip one reading's time and frequency
+    spot = F.clip_jobs(_ev(place_hz=500.0, cws_times=[50.0, 52.0, 900.0]))
+    assert len(spot) == F.SPOT_TIMES_PER_CALL * len(F.SPOT_OFFSETS_HZ) and {j["basis"] for j in spot} == {"spot"}
+    assert sorted({j["freq_hz"] for j in spot}) == [460.0, 500.0, 540.0]
+    assert F.clip_jobs(_ev()) == [] and F.clip_jobs(_ev(), fallback_s=40.0)[0]["basis"] == "list"
 
 
 def test_population_and_shares(tmp_path):

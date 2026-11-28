@@ -430,8 +430,9 @@ def combine(rulings: dict[str, str]) -> str:
 # The band and lead-in were chosen on 120 RBN-confirmed calls none of which is labeled (build/judges-1, dcw_variants.py), never on the
 # owner's labels: DeepCW read the call (its word, `deepcw_ruling` real) in 18 of 120 clips with a 150 Hz band and 10 s of lead-in, 17
 # with 150 Hz and 30 s, 59 with 250 Hz and 10 s, 73 with 2000 Hz and 30 s (D3's setting; and a wrong word, `false`, in 9), and in 1 of
-# 240 control clips 600 Hz away. Its input is a 22-bin strip of +/-129 Hz trained on white noise across it: a band narrower than the
-# strip blinds it. (A decision log entry, judges-1, records the departure from the 100-150 Hz clip first planned.)
+# 240 control clips 600 Hz away; with up to JOIN_WORDS words of its text joined (it spaces a call's characters apart), 80 of 120 at
+# 2000 Hz and 30 s, the controls unchanged. Its input is a 22-bin strip of +/-129 Hz trained on white noise across it: a band narrower
+# than the strip blinds it. (A decision log entry, judges-1, records the departure from the 100-150 Hz clip first planned.)
 CLIP_BAND_HZ = 2000.0         # Hz: the clip's band, centered on the station
 CLIP_BEFORE_S = 30.0          # s of lead-in before a reading's start
 CLIP_AFTER_S = 4.0            # s after a reading's end (DeepCW emits a character after it ends)
@@ -483,6 +484,7 @@ def clip_jobs(ev: Evidence, fallback_s: float | None = None) -> list[dict]:
 # ----------------------------------------------------------------------------------------------------------------------------------
 # DeepCW's text against a call.
 
+JOIN_WORDS = 4   # words of DeepCW's text joined to find a call it spaced apart (a call has at most 4 runs: K 4 M W); for `real` only
 CW_PREFIXES = ("CQ", "DE", "TU", "TEST", "5NN")      # words a decoder runs onto a call's front for lack of a space
 CW_SUFFIXES = ("K", "KN", "BK", "DE", "TU", "5NN", "TEST", "AR", "SK", "UR")
 
@@ -506,9 +508,12 @@ def deepcw_ruling(call: str, texts: list[str]) -> tuple[str, str]:
     onto its front or back (`word_forms`); false when none is, but a call-shaped word is one edit from it or has it as a truncation;
     else no ruling."""
     words = [w for t in texts for w in _WORD.findall(t.upper())]
-    for w in words:
-        if call in word_forms(w):
-            return REAL, w
+    split = [_WORD.findall(t.upper()) for t in texts]
+    for k in range(1, JOIN_WORDS + 1):   # DeepCW often spaces a call's characters apart (K 4 M W): up to JOIN_WORDS words joined
+        for ws in split:
+            for i in range(len(ws) - k + 1):
+                if call in word_forms("".join(ws[i:i + k])):
+                    return REAL, " ".join(ws[i:i + k])
     for w in words:
         for b in word_forms(w):
             if base_call(b) == b and b != call and related(call, b):
