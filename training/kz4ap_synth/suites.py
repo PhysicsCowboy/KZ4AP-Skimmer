@@ -178,7 +178,8 @@ def _answer_offset_hz(label: dict) -> float | None:
 
 
 def _message(rng) -> str:
-    return MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng))
+    # The milestone-1 suite's message, frozen evidence: its calls as drawn before 2026-11-28 (issued_only False).
+    return MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng, issued_only=False))
 
 
 def _text(rng, wpm: float, available_s: float, keying: str = "machine") -> str:
@@ -394,7 +395,7 @@ def pauses(seed: int) -> list[Recording]:
     specs = []
     for f, p in zip(_slots(len(cases), 2400.0, rng, BIN_HZ / 2), cases):
         start = _start(rng)
-        call = random_callsign(rng)
+        call = random_callsign(rng, issued_only=False)  # frozen milestone-1 evidence
         specs.append(SignalSpec(f"CQ TEST {call} {call}", f, 25.0, 15.0, start, repeats=3, pause_s=p,
                                 tag=f"pause {p:g} s"))
     return [Recording(f"pauses-s{seed}", "pauses", 48000, 80.0, 1000 * seed + 80, False, specs)]
@@ -423,7 +424,7 @@ def crowded(seed: int) -> list[Recording]:
     for code, spacing in enumerate(CROWDED_SPACING_HZ):
         rng = np.random.default_rng([seed, 11, code])
         specs = scenario_band(rng, 25, 40.0, 48000, min_spacing_hz=spacing, span_hz=5000.0,
-                              wpm_range=(10.0, 60.0), snr_range=(10.0, 30.0))
+                              wpm_range=(10.0, 60.0), snr_range=(10.0, 30.0), issued_only=False)
         for s in specs:
             s.tag = f"spacing {spacing:g} Hz"
         recs.append(Recording(f"crowded-{spacing:g}Hz-s{seed}", "crowded", 48000, 40.0, 1000 * seed + 110 + code,
@@ -433,7 +434,7 @@ def crowded(seed: int) -> list[Recording]:
 
 def band(seed: int) -> list[Recording]:
     rng = np.random.default_rng([seed, 12])
-    specs = scenario_band(rng, 20, 30.0, 192000, wpm_range=(10.0, 60.0), snr_range=(10.0, 60.0))
+    specs = scenario_band(rng, 20, 30.0, 192000, wpm_range=(10.0, 60.0), snr_range=(10.0, 60.0), issued_only=False)
     for s in specs:
         s.tag = "band"
     return [Recording(f"band-s{seed}", "band", 192000, 30.0, 1000 * seed + 120, False, specs)]
@@ -446,7 +447,7 @@ def ragchew(seed: int) -> list[Recording]:
     points = [snr for snr in RAGCHEW_SNR_DB for _ in range(2)]
     specs = []
     for f, snr in zip(_slots(len(points), 1500.0, rng, BIN_HZ / 2), points):
-        a, b = random_operator(rng), random_operator(rng)
+        a, b = random_operator(rng, issued_only=False), random_operator(rng, issued_only=False)  # frozen evidence
         senders = [Sender(a.call, 25.0, "paddle"), Sender(b.call, 25.0, "paddle")]
         specs.append(qso_spec(ragchew_overs(rng, a, b), senders, f, snr, _start(rng), tag="ragchew 25 wpm"))
     noise_seed = 1000 * seed + 130
@@ -458,7 +459,7 @@ def _qso(rng, f: float, offset_hz: float, tag: str) -> SignalSpec:
     """A whole ragchew by two operators with their own speeds (QSO_WPM_RANGE), styles
     (VE3NEA's mix) and imbalances; the answering one offset_hz away, -6 ... +6 dB re the
     caller's key-down power; the caller at S500 = 15 dB."""
-    a, b = random_operator(rng), random_operator(rng)
+    a, b = random_operator(rng, issued_only=False), random_operator(rng, issued_only=False)  # frozen evidence
     senders = [Sender(op.call, round(float(rng.uniform(*QSO_WPM_RANGE)), 1), draw_style(rng),
                       round(draw_imbalance_dits(rng), 3)) for op in (a, b)]
     senders[1].offset_hz = offset_hz
@@ -897,12 +898,16 @@ def tuning2(seed: int, per_cell: int | None = None) -> list[Recording]:
             + _pack(drifts, prefix="F2-drift", group="F2 tuning", seed=seed, code=7, bin_slots=True))
 
 
-def _qso2(rng, caller_cell: int, offsets: Cells, group: str, tag: str) -> SignalSpec:
+def _qso2(rng, caller_cell: int, offsets: Cells, group: str, tag: str, issued_only: bool = False,
+          edges: dict | None = None) -> SignalSpec:
     """A whole ragchew (messages.ragchew, as groups G and H) by two operators: the caller's speed drawn within
     caller_cell; the answering station's speed cell drawn uniformly from the 10 and its speed within it; each side's
     keying style from VE3NEA's mix and its imbalance from his distribution; the answering station offsets (cell 1)
-    above the caller, at -6 to +6 dB relative to the caller's key-down power; the caller at S500 10-20 dB."""
-    a, b = random_operator(rng), random_operator(rng)
+    above the caller, at -6 to +6 dB relative to the caller's key-down power; the caller at S500 10-20 dB.
+    issued_only: random_operator's; False for DEV2, frozen as generated (the coordinator's ruling, 2026-11-28), True for
+    D1b's copies (d1b_qso_suite). edges: the keying edges' SignalSpec fields, D17_EDGES (DEV2e) when None."""
+    edges = D17_EDGES if edges is None else edges
+    a, b = random_operator(rng, issued_only), random_operator(rng, issued_only)
     wpm_a, d_a = pick(SPEED_CELLS, caller_cell, rng)
     cell_b = int(rng.integers(1, len(SPEED_CELLS) + 1))
     wpm_b, d_b = pick(SPEED_CELLS, cell_b, rng)
@@ -920,13 +925,14 @@ def _qso2(rng, caller_cell: int, offsets: Cells, group: str, tag: str) -> Signal
               "imbalance_dits": _distribution(imbalances[0], IMBALANCE_TEXT),
               "answer_imbalance_dits": _distribution(imbalances[1], IMBALANCE_TEXT),
               "answer_offset_hz": d_off, "answer_relative_db": d_rel, "s500_db": d_snr}
-    return qso_spec(ragchew_overs(rng, a, b), senders, 0.0, snr, _start(rng), tag=tag, **D17_EDGES, design=design)
+    return qso_spec(ragchew_overs(rng, a, b), senders, 0.0, snr, _start(rng), tag=tag, **edges, design=design)
 
 
 def _qsos2(seed: int, per_cell: int | None, group: str, code: int, offsets: Cells, prefix: str, name: str,
-           tag: str, per_station: bool) -> list[Recording]:
+           tag: str, per_station: bool, issued_only: bool = False, edges: dict | None = None) -> list[Recording]:
     n = _per_cell(group, per_cell)
-    batches = [(f"c{v:02d}", [[_qso2(_signal_rng(seed, code, v, rep), v, offsets, group, tag)] for rep in range(n)])
+    batches = [(f"c{v:02d}", [[_qso2(_signal_rng(seed, code, v, rep), v, offsets, group, tag, issued_only, edges)]
+                              for rep in range(n)])
                for v in SPEED_CELLS.numbers]
     recs = _pack(batches, prefix=prefix, group=name, seed=seed, code=code)
     return [replace(r, per_station_only=per_station) for r in recs]
@@ -950,6 +956,21 @@ def qso2_separate_tracks(seed: int, per_cell: int | None = None) -> list[Recordi
     caller speed cell."""
     return _qsos2(seed, per_cell, "H2", 9, QSO2_SEPARATE_OFFSET, "H2-qso", "H2 QSO, separate tracks",
                   "separate tracks", True)
+
+
+def d1b_qso_suite(seeds: int = 2) -> list[Recording]:
+    """D1b's G2 and H2 files (milestone D's generated call sets, design §3.1): DEV2's G2 and H2 QSOs of seeds 1 ... seeds
+    as first generated on 2026-10-06 (the files D1b was first scored on: SignalSpec's default edges, 5 ms inside the
+    marks, before DEV2e's D17 edges), but with the issued-only call draw, so that a QSO without a call the FCC never
+    issues is byte for byte that file and the four of seeds 1 and 2 that had one (G2-qso-c01-0-s2, G2-qso-c08-0-s2,
+    H2-qso-c02-0-s1, H2-qso-c04-0-s2) carry it in its issued form. Names as DEV2's."""
+    recs = []
+    for seed in range(1, seeds + 1):
+        recs += _qsos2(seed, None, "G2", 8, QSO2_SAME_OFFSET, "G2-qso", "G2 QSO, same track", "same track", False,
+                       issued_only=True, edges={})
+        recs += _qsos2(seed, None, "H2", 9, QSO2_SEPARATE_OFFSET, "H2-qso", "H2 QSO, separate tracks",
+                       "separate tracks", True, issued_only=True, edges={})
+    return recs
 
 
 def farnsworth2(seed: int, per_cell: int | None = None) -> list[Recording]:
@@ -1059,7 +1080,7 @@ def full_suite(seeds: int = 1) -> list[Recording]:
     return recs
 
 
-SUITES = {"smoke": smoke_suite, "full": full_suite, "dev2": dev2_suite, "n2": n2_suite}
+SUITES = {"smoke": smoke_suite, "full": full_suite, "dev2": dev2_suite, "n2": n2_suite, "d1b-qso": d1b_qso_suite}
 
 
 def check_recording(rec: Recording) -> None:

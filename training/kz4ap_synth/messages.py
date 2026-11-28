@@ -103,9 +103,52 @@ def _letters(rng, count: int) -> str:
     return "".join(LETTERS[int(i)] for i in rng.integers(26, size=count))
 
 
-def callsign(rng) -> str:
+def us_prefix(prefix: str) -> bool:
+    """Whether a call's letters before its digit are in the United States' amateur series: K, N, W, or two letters
+    starting with K, N or W, or AA to AL (the engine's us_prefix, engine/src/callsign.cpp)."""
+    if len(prefix) == 1:
+        return prefix in "KNW"
+    return len(prefix) == 2 and prefix.isalpha() and (prefix[0] in "KNW" or (prefix[0] == "A" and prefix[1] <= "L"))
+
+
+def us_form_issued(prefix: str, suffix: str) -> bool:
+    """Whether the FCC issues a US call of this prefix and suffix (one digit between them), as the engine's us_form
+    reads 47 CFR 97.3(a)(11): 1 to 3 letters after the digit; after a two-letter prefix starting with A or N (AA-AL,
+    NA-NZ: Groups A and B) 1 or 2 letters only, FEMA's ?F#EMA aside; a 1x1 (K, N or W, one letter) only in the special
+    event system, whose letter is never X. Checked against the FCC's HD.dat of 2026-11-15 (1 607 237 calls ever
+    issued): no call of A or N with two prefix letters and three after the digit but AF0EMA-AF9EMA and NF0EMA-NF9EMA;
+    every other two-letter form the generator draws is present. 1x1 calls are not in that file (their coordinators
+    keep them). A prefix outside the US series is not judged here (True)."""
+    if not us_prefix(prefix):
+        return True
+    if not 1 <= len(suffix) <= 3 or not suffix.isalpha():
+        return False
+    if len(prefix) == 2 and prefix[0] in "AN" and len(suffix) == 3:
+        return prefix[1] == "F" and suffix == "EMA"
+    if len(prefix) == 1 and len(suffix) == 1:
+        return suffix != "X"
+    return True
+
+
+def issued_suffix(prefix: str, suffix: str) -> str:
+    """The suffix as drawn, made a form the FCC issues without drawing again (so a seed's later draws stay the same):
+    after AA-AL or NA-NZ three letters lose the last (AA3IQY -> AA3IQ); a 1x1's X becomes Y (K1X -> K1Y; Y's share of
+    1x1 calls doubled, a heuristic). Any other suffix is returned as it is."""
+    if us_form_issued(prefix, suffix):
+        return suffix
+    if len(prefix) == 2 and len(suffix) == 3:
+        return suffix[:2]
+    if len(prefix) == 1 and suffix == "X":
+        return "Y"
+    raise ValueError(f"no issued form for {prefix}#{suffix}")
+
+
+def callsign(rng, issued_only: bool = True) -> str:
     """A plausible amateur callsign: a US 1x2, 1x3, 2x1, 2x2 or 2x3 call, or a DX prefix,
-    digit and 1-3 letters; one call in 20 is portable (/P)."""
+    digit and 1-3 letters; one call in 20 is portable (/P). issued_only (the default): US calls only of the forms
+    issued_suffix mends (AA-AL and NA-NZ take at most 2 letters; of the prefixes drawn, AA-AK and NA-NC), from the same
+    draws; False: the draws before 2026-11-28, which could give AB7YDF or NA1ABC, for the frozen suites (milestone 1's
+    and DEV2)."""
     kind = int(rng.integers(6))
     digit = str(int(rng.integers(10)))
     if kind == 0:
@@ -113,7 +156,9 @@ def callsign(rng) -> str:
     elif kind == 1:
         call = _pick(rng, US_PREFIXES_1) + digit + _letters(rng, 3)
     elif kind == 2:
-        call = _pick(rng, US_PREFIXES_2) + digit + _letters(rng, int(rng.integers(1, 4)))
+        head = _pick(rng, US_PREFIXES_2)
+        tail = _letters(rng, int(rng.integers(1, 4)))
+        call = head + digit + (issued_suffix(head, tail) if issued_only else tail)
     else:
         call = _pick(rng, tuple(DX_QTHS)) + digit + _letters(rng, int(rng.integers(1, 4)))
     return call + ("/P" if rng.random() < 0.05 else "")
@@ -127,8 +172,9 @@ def prefix(call: str) -> str:
     return match.group(1)
 
 
-def random_operator(rng) -> Operator:
-    call = callsign(rng)
+def random_operator(rng, issued_only: bool = True) -> Operator:
+    """issued_only: callsign's (False for the frozen suites, milestone 1's and DEV2)."""
+    call = callsign(rng, issued_only)
     qth = DX_QTHS.get(prefix(call)) or _pick(rng, US_QTHS)
     antenna = _pick(rng, ANTENNAS)
     if rng.random() < 0.5:

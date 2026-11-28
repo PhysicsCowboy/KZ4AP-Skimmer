@@ -17,7 +17,7 @@ import numpy as np
 
 from .fading import FADING_RATE_HZ, full_rate_hz, gain_at, rayleigh_gain, slow_gain
 from .keying import timed_intervals
-from .messages import Over
+from .messages import Over, issued_suffix
 from .morse import keying_intervals
 from .tail import reach_s as tail_reach_s, tail_baseband
 
@@ -451,10 +451,16 @@ def qso_spec(overs: list[Over], senders: list[Sender], freq_offset_hz: float, sn
                       keying=senders[0].keying, senders=list(senders), overs=list(overs), **options)
 
 
-def random_callsign(rng) -> str:
+def random_callsign(rng, issued_only: bool = True) -> str:
+    """A prefix of CALL_PREFIXES, a digit and 1-3 letters. issued_only (the default): a US call only of a form the FCC
+    issues (messages.issued_suffix: AA with three letters loses the last, a 1x1's X becomes Y), from the same draws, so
+    a seed's other draws are unchanged; False: the draws before 2026-11-28 (AA3IQY, K1X), for the frozen milestone-1
+    suite."""
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     prefix = CALL_PREFIXES[rng.integers(len(CALL_PREFIXES))]
     suffix = "".join(letters[rng.integers(26)] for _ in range(int(rng.integers(1, 4))))
+    if issued_only:
+        suffix = issued_suffix(prefix, suffix)
     return f"{prefix}{rng.integers(10)}{suffix}"
 
 
@@ -474,10 +480,10 @@ def scenario_single() -> list[SignalSpec]:
 
 def scenario_band(rng, count: int, duration_s: float, sample_rate: int, min_spacing_hz: float = 1000.0,
                   span_hz: float | None = None, wpm_range: tuple[float, float] = (18.0, 36.0),
-                  snr_range: tuple[float, float] = (10.0, 30.0)) -> list[SignalSpec]:
+                  snr_range: tuple[float, float] = (10.0, 30.0), issued_only: bool = True) -> list[SignalSpec]:
     """count signals within +/-span_hz (default: 80% of the recording's span), at least
     min_spacing_hz apart (0 allows any overlap), with speeds and S500 drawn uniformly
-    from the given ranges."""
+    from the given ranges. issued_only: random_callsign's (False only for the frozen milestone-1 suite)."""
     span = 0.4 * sample_rate if span_hz is None else span_hz
     specs: list[SignalSpec] = []
     max_attempts = 1000 * count
@@ -490,7 +496,7 @@ def scenario_band(rng, count: int, duration_s: float, sample_rate: int, min_spac
         wpm = round(float(rng.uniform(*wpm_range)), 1)
         snr = round(float(rng.uniform(*snr_range)), 1)
         start = round(float(rng.uniform(0, 2)), 3)
-        message = MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng))
+        message = MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng, issued_only))
         text = fill_text(message, wpm, duration_s - start - 1.0)
         specs.append(SignalSpec(text, freq, wpm, snr, start))
     if len(specs) < count:
