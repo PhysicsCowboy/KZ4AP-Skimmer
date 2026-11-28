@@ -344,7 +344,7 @@ Taps and bandwidths derived; m = 2 selectable; edges at m = 3 E = T/4 = 9 ms (he
 **Stage 1: channel, filter, samples.** As section 8d.
 
 **Stage 2: the channel's floor.** A key-up sample scores 0 at whatever noise it is told; told 4.8 dB or more below the channel's
-real floor (the hiss reads quiet bins ±2 kHz around), a story earns by bridging gaps (measured). So, per sample,
+real floor, a story earns by bridging gaps (measured). So, per sample,
 
   σ² = max(N₀ B, 10^(0.3) L, Q₀.₁₀(e²) / 0.10536 × 10^(−0.3)) (FS²), B = 74.50 Hz,
 
@@ -362,12 +362,11 @@ its peak over 0.2 s (9 blocks), per stream; P_k the spectrum's bins |k| = 3 to 1
 derived; +3 dB re the leak and 0.2 s by measurement; 60 Hz, 320 Hz heuristics. A strong station's own keying, spread by the
 analyzer, reads as such a leak (noise only, stage 3); a variant subtracts it (A.8e).
 
-*The channel's tail.* Incoherent scattered power follows a mark's fall (the owner's 80 m clips: −10 to
-−15 dB re the mark for 40 ms, hardly following its level; A.8e). Per stream, runs above +10 dB re F
+*The channel's tail.* Incoherent scattered power follows a mark's fall (A.8e). Per stream, runs above +10 dB re F
 with median M ≥ +20 dB re F give e² − F from their last sample ≥ M/4 (h = 7, the template's half point; derived) to the next run,
 at m − h, memory 200 runs: the tail is g_m min(M̄, 4a²), g_m = Σ(e² − F)/ΣM, M̄ every run's M over 20 runs, 4a² 6 dB above
 the belief's level (the station's own tail). On if the mean of (e² − F)/M at m = 11 is ≥ −15 dB re the mark, to −25 dB re the mark
-or 48 ms, from the 33rd run (heuristics; the two statistics' split chosen on one clip). A variant, off: g_m a².
+or 48 ms, from the 33rd run (heuristics). A variant, off: g_m a².
 
 **Stage 3: the level filter.** A hidden Markov model over key (up, down) × level:
 
@@ -377,21 +376,23 @@ or 48 ms, from the 33rd run (heuristics; the two statistics' split chosen on one
   S₅₀₀ re σ² as −6 (heuristic).
 - *Key:* flips with 30 s⁻¹ × Δ = 0.08 per sample (chosen by measurement), with no timing.
 - *Level:* constant over a frame of 8 samples, 21.33 ms (heuristic). Between
-  frames ln a walks with variance 4.8² nepers²/s × 21.33 ms = (0.70 nepers)²
-  (chosen by measurement), as 25 passes of (p, 1 − 2p,
-  p), p = 0.3296, ends reflecting; and jumps anywhere with probability 0.05 s⁻¹ ×
-  21.33 ms = 1.07 × 10⁻³ (heuristic). A variant, off, widens the walk with the level (A.8e).
+  frames ln a walks, in the *fading* regime with variance 4.8² nepers²/s × 21.33 ms = (0.70 nepers)²
+  (chosen by measurement), as 25 passes of (p, 1 − 2p, p), p = 0.3296, ends reflecting, in the *steady* regime at 0.3
+  nepers/√s (one pass, p = 0.0322); and jumps anywhere with probability 0.05 s⁻¹ ×
+  21.33 ms = 1.07 × 10⁻³ (heuristic). A variant, off, widens the fading walk with the level (A.8e).
+- *Regime:* part of the state, changing at 1 s⁻¹ either way, (1 − e^(−2 × 1 s⁻¹ × 21.33 ms))/2 =
+  0.0209 a frame (derived), starting even; rate, walk: heuristics by measurement (A.8e).
+  A variant, off: the judge reads fading-only evidence.
 - *Emission:* key-up 1; key-down exp(x_k(l)), x_k(l) = wΛ(a_l; e_k, 1), with f′² =
   f² + (0.1727 nepers)²/12, f′ = 0.1117: the second term is the grid's own variance
   (derived).
 - *Belief:* the forward message runs every sample; the backward message, from flat,
-  over the last 16 frames every 8. P̂_t(l) ∝ (forward into frame t) × (backward
-  into t's end), key summed out of each: extrinsic of the frame's own 8 samples. Commit lag 170.7 to 338.7 ms.
-- *Walk set by the Doppler spread:* on the widest stream's complex y inside each mark (runs split at −10 dB re
-  their median, 8 ms in), |ρ(τ)| = |Σ y_(k+τ)y*_k − F ρ_n(τ)| / √(Σ(|y_k|² − F) Σ(|y_(k+τ)|² − F)), memory 100 runs;
+  over the last 16 frames every 8. P̂_t(l) ∝ Σ_r (forward into frame t)_r × (backward
+  into t's end)_r, key summed out of each: extrinsic of the frame's own 8 samples. Commit lag 170.7 to 338.7 ms.
+- *Walk set by the Doppler spread:* on the widest stream's complex y inside each mark, |ρ(τ)| = |Σ y_(k+τ)y*_k − F ρ_n(τ)| / √(Σ(|y_k|² − F) Σ(|y_(k+τ)|² − F)), memory 100 runs;
   f_D = 2σ_D from |ρ(21.33 ms)| = exp(−2π²σ_D²τ²) (Gaussian spectrum; derived). From 3 Hz (back under 2.5 Hz), runs at +10 dB S₅₀₀
-  or more, a spread's shape (ln |ρ| ∝ τ² within 0.4 to 1.6 at 8 to 18.67 ms) and each run's own |Σ| reading ≥ f_D/2,
-  every stream walks 1.4 f_D nepers/√s (4.8 to 20) by a Gaussian matrix over 10.67 ms frames (8 ms at m = 3; 21.33 ms with a
+  or more, and two checks against a neighbor's beat (A.8e),
+  every stream's fading regime walks 1.4 f_D nepers/√s (4.8 to 20) by a Gaussian matrix over 10.67 ms frames (8 ms at m = 3; 21.33 ms with a
   tail); heuristics by measurement. A variant, off, holds 21.33 ms until the tail is decided.
 
 **Stage 4: evidence and running sums.** Each committed sample yields L1_k =
@@ -4414,7 +4415,7 @@ level l is scored with the tables' level l − d (the plain terms in `push`, the
 sample in the ring and the `SampleContext`). So a step in σ² changes the noise each level is scored at and not the levels; the
 forward and backward messages run over the same grid. With `level_on_floor` 0 the floor is σ² itself, d = 0, as before.
 
-**The forward message** (`LevelEvidence::push`), α over (key up or down) × level, flat at the start. Per sample: x_k(l) = wz² +
+**The forward message** (`LevelEvidence::push`), α over (key up or down) × level (× regime with the steady regime: below), flat at the start. Per sample: x_k(l) = wz² +
 (float held value); top = max(0, max_l x_k(l)); new up = (0.92 up + 0.08 down)·e^(−top), new down = (0.92 down + 0.08 up)·e^(x_k(l)
 − top); scaled to sum 1. If the total is not finite and positive, α starts over flat (the guard of review F6). The key's step
 comes first, then the sample. At each frame's end, every 4th sample at m = 1 (text-fast-1: frames and blocks, below), `end_frame`,
@@ -4439,6 +4440,30 @@ summing to 1, and commutes with J. Below L₁ the kernel is a sampled Gaussian o
 themselves: the two differ by at most 1.4 × 10⁻³ in a column whose peak is 0.098 (measured; test
 `LevelEvidence.TheLevelDependentWalksKernelIsNormalizedMatchesThePassesAndStepsBackByItsTranspose`). Cost per step n² = 3 721
 multiply-adds against the passes' 25 × 3 × 61 = 4 575 (derived), not vectorized alike.
+
+**The steady regime** (slow-weak-1; `level_steady_walk_nepers_per_sqrt_s` 0.3, `level_regime_switch_per_s` 1; 0 leaves it out).
+The forward and backward messages are over (regime, key, level), laid out regime by regime (`alpha_`, `beta_`: regime 0, the
+fading one, key up then key down by level; then regime 1, the steady one), `entering_` and `beta_block_` by regime. Per sample,
+each level's key-down factor e^(x_k(l) − top) is computed once and both regimes take it (the emission does not depend on the
+regime); the key steps within each regime as before; the scale is over all four parts. At a block's end
+(`LevelEvidence::step_message`), forward: each regime's walk, the fading one as before (passes, the Doppler's matrices or the
+level-dependent kernel), the steady one as three-tap passes of p = W_s² T / (2 step²) / passes, W_s = 0.3 nepers/√s, step =
+0.17269 nepers, over T = 21.33 ms (kinds 1 and 3) or one frame of 10.67 ms (kind 2): 0.0322, one pass (0.0161 over a frame);
+each regime's jump as the walk's kind; then the mixing M, x₀′ = (1 − q)x₀ + q x₁ and x₁′ = (1 − q)x₁ + q x₀ for every
+(key, level), q = (1 − e^(−2rT))/2 = 0.0209 over 21.33 ms at r = 1 s⁻¹ (0.0106 over a frame; derived: the symmetric two-state
+chain's transition over T). M is symmetric, so backward is x′ = Dᵀ M x, the mixing first (test
+`LevelEvidence.TheSteadyRegimesStepKeepsTheMassAndStepsBackByItsTranspose`). Both regimes start at ½. The belief a frame reads is
+P̂_t(l) ∝ Σ_r entering_r(block's first frame)(l) × β_r(block's end)(l): the regime is summed out, and nothing after the level
+filter sees it. `steady_probability()` reads the forward message's share in regime 1 (tests). With one regime every operation is
+the code's before, in the same order.
+
+**The judge on the fading regime's evidence** (a variant, off: `judge_fading_only` 1; review of slow-weak-1). With two regimes, each
+committed frame also gets the fading regime's belief alone, P̂⁰_t(l) ∝ entering₀(l) × β₀(l), and each of its samples L1⁰ =
+ln Σ_l P̂⁰(l) e^(x(l)) over levels with P̂⁰ ≥ 10⁻⁴ (`LevelEvidence::fading_l1`); a second free key (5 switches/s, as the first) runs
+on L1⁰ (`Stream::free_key_fading`), F⁰. `keying_evidence()` then reports, for every view, F⁰ as the free key and S − (F − F⁰) as the
+Morse story: the regime's surplus on the channel, as a free key measures it, taken off the story's score. An approximation (the
+story's own path is not re-scored, and the surplus a free key gains is not the story's); the text is unchanged (checked on DEV2
+recordings: identical), only the track judge reads it.
 
 **The backward message and commit** (`LevelEvidence::commit`), written in 21.33 ms frames as while the walk is slow (in the code's
 10.67 ms frames twice the counts, and each block's first frame's entering and its end's β; below). When frames ended − next
@@ -4594,6 +4619,21 @@ signals and 4.8 sits at the fading end (`docs/decision-log.md`, 2026-10-30). f =
 strong levels, 0.2 costs the low group and fast speeds). The belief threshold 10⁻⁴ and the 8 groups: heuristics that bound the edges' cost when the belief is broad.
 The level-dependent walk (a variant, off): +20 and +40 dB S₅₀₀ re F are heuristics, where the strong stations of VE3NEA's conditions
 stand; W_h tried at 10 and 14 nepers per √s; not the default, pending its whole-set runs (measurements: decision log, 2026-11-21).
+The steady regime (slow-weak-1; `docs/decision-log.md`, 2026-11-27). *The diagnosis:* on DEV2 seed 1's slice (292 recordings,
+oracle path) A2 below 20 WPM read 0.02% CER without spaces at 2 dB S₅₀₀ and above and 45.0% below, every edit of those below
+2 dB S₅₀₀ (−8 to −4.6 dB S₅₀₀; 45 of 208 signals read 3 characters or fewer, the no-signal story winning); by S₅₀₀ 5% at −2 dB S₅₀₀,
+47% at −4 dB S₅₀₀, 93% at −6 dB S₅₀₀. Not the speed grid, element lengths, first words, word spaces or onsets: a slower walk alone mends
+most of it. In energy per dot, E/N₀ = S₅₀₀ × 500 Hz × 1.2 s / WPM, the 50% point lay at about +12.5 dB on S2 (10 to 13 WPM) and
+about +11.3 dB on A2 at all speeds, where e04 narrow's lay at about +8.8 dB and +9.6 dB (d3-ext-1, the same scorer): the decoder was
+not invariant to the time base, since the walk of 4.8 nepers/√s holds a level for a fixed time, not a fixed number of dots, and
+a slow weak sender's dots each carry the evidence of several frames. A walk of 1.2 or 0.3 nepers/√s for every channel read A2 below
+20 WPM and 2 dB S₅₀₀ at 23.1% and 17.5%, S2 16.7% and 15.1% (from 24.0%), the slice 8.08% and 7.69% (from 10.00%), but B2 at
+f_D ≥ 2 Hz 23.7% and 30.4% (from 20.8%): the walk's old trade between fading and steady signals, which a second regime takes
+apart. With it (W_s 0.3, r 0.1 s⁻¹) A2 below 20 WPM and 2 dB S₅₀₀ read 17.5%, S2 15.1%, B2 18.0% (from 18.9%; at f_D ≥ 2 Hz 22.1%), the
+slice 7.58%; r = 1 s⁻¹ 7.59%, B2 17.5% (at f_D ≥ 2 Hz 21.2%), E2 48.7% against 46.8% (1 377 symbols); W_s 0.15 read 18.2% against
+0.3's 18.6% on 11 of the A2 recordings, not pursued. With the regime (r = 1 s⁻¹) the 50% point in E/N₀ per dot moves to about +10.5 dB on S2 and +10.3 dB on A2 (seed 1's slice, interpolated between bins 2 dB wide in E/N₀ per dot), against e04 narrow's +8.8 and +9.6 dB: e04 keeps about 1.7 dB on the slow senders near threshold. W_s and r are heuristics by measurement on tuning material. They are in seconds, not dits, for a stated physical reason: they describe the path's level (how fast fading changes a carrier's amplitude, a time scale set by the Doppler spread in Hz, whatever the sender's speed), as the fading walk and the Doppler's walk are; the values themselves are not derived from it; the held-out
+runs are in the decision log. The look-ahead's measurement above was made with the walk alone and not repeated with the
+regime, whose memory is seconds (an untested limit).
 
 ### Running sums, search and scores (segmental)
 
@@ -4636,7 +4676,8 @@ These are the model's and, except where said, the viterbi decoder's too. The whi
 - **The first second has no floor.** Behind a receiver's filter a few false symbols appear before the floor is first in, at 1.056 s.
 - **The weight is one number per over** (segmental only). A sender whose weight changes within an over pays a rescue. Negative weights (light keying) are not on the grid: such a sender is read at w = 0 or by a shorter dot (ear02, fitted at about −0.16 dot, reads as before); −0.2 read VE3NEA's hand style better and his paddle worse. The dash-to-dot ratio is not a parameter: a ratio other than 3 (VE3NEA's hand style, 4.5) is read through the weight and the σ alone. A weight gives a story more ways to fit, so on a well-sent signal near a gap's boundary a weighted reading can win where the weightless one was right (the paddle cost above).
 - **The precise fist's narrower boundary** (segmental only; weak-fist-1). Under the precise fist an element gap of more than about 1.44 dots reads as a letter gap (1.73 under the loose one), so whatever moves an edge by a few tenths of a dot without a measured tail splits letters there: deep fast fading at high levels, or a weighted keyer (the precise fist is at weight 0 only; such a sender pays the misfit or is read loose). Letter gaps as short as an element gap are read by neither fist (ear06's THE as 6E at 1.1 to 1.2 dots; AS as `<AS>` at 1.40): only a text model above the letter could. A precise story broken by fading may go on at g = 1 by a rescue and read a Farnsworth sender's letter gaps as word spaces to the over's end (+57 to +76 spaces on W1AW's auroral 10 WPM passage with a tail of 0.05 or none; the tail of 0.1 and the tail rule hold it on the measured passages, not in general). The tail rule is sticky and per stream: a channel whose tail was once on reads loose to its end.
-- **DEV2's S2 and I2 under the precise fist** (weak-fist-1). S2 (A2's cell-5 signals stretched to half speed, the energy per dot kept, so 3 dB lower in S₅₀₀) reads a little worse on both seeds (+178 and +62 edits of about 67 000) while the A2 signals it copies read better (at −5 and −4 dB S₅₀₀ in S2's terms, seed 1, S2 1 919 to 2 034 and 935 to 1 013 edits where its sources go 867 to 589 and 371 to 222): the gain near threshold does not carry over to the slower timeline. The widest stream alone shows it too (one signal 69 to 95 edits), and raising both ceilings changes nothing: *not explained*. I2 on seed 2 adds 169 space edits while its edits without spaces fall 285 to 86: on I2-farnsworth-o3-3-s2 (18.6 WPM characters, 12.2 WPM overall, g ≈ 2.4) three signals read every letter gap as a word space, the story precise at g = 1 for the whole track where main's is loose at g = 2.59 (traced); a beam of 25 nats or `gap_stretch_prior` 0.01 restores main's reading and the ceilings do not, so the precise story's stretched twin falls out of the 15-nat beam after its birth where the loose one does not; why is *not explained*.
+- **DEV2's S2 and I2 under the precise fist** (weak-fist-1). S2 (A2's cell-5 signals stretched to half speed, the energy per dot kept, so 3 dB lower in S₅₀₀) reads a little worse on both seeds (+178 and +62 edits of about 67 000) while the A2 signals it copies read better (at −5 and −4 dB S₅₀₀ in S2's terms, seed 1, S2 1 919 to 2 034 and 935 to 1 013 edits where its sources go 867 to 589 and 371 to 222): the gain near threshold does not carry over to the slower timeline. The widest stream alone shows it too (one signal 69 to 95 edits), and raising both ceilings changes nothing: *not explained*. Since slow-weak-1 the larger part of S2's loss is explained: with one walk the level filter held a level for a fixed time, not a fixed number of dots, so a sender at half the speed and the same energy per dot read worse (A.8e Provenance, the steady regime); S2 on seed 1's slice 24.0% to 15.1% CER without spaces. Whether the precise fist's small S2 cost has the same cause was not traced. I2 on seed 2 adds 169 space edits while its edits without spaces fall 285 to 86: on I2-farnsworth-o3-3-s2 (18.6 WPM characters, 12.2 WPM overall, g ≈ 2.4) three signals read every letter gap as a word space, the story precise at g = 1 for the whole track where main's is loose at g = 2.59 (traced); a beam of 25 nats or `gap_stretch_prior` 0.01 restores main's reading and the ceilings do not, so the precise story's stretched twin falls out of the 15-nat beam after its birth where the loose one does not; why is *not explained*.
+- **The steady regime** (slow-weak-1). It holds a level for seconds, not a number of dots, so time-base invariance is only nearer: S2 still reads worse than the A2 signals it copies, and e04 narrow's 50% point near threshold still lies below ours (A.8e Provenance). Costs measured on seed 1's slice, by signal: I2 (Farnsworth) 0.16% to 0.51% CER without spaces, near threshold at about 30 WPM (2.7 to 3.8 dB S₅₀₀: two dots read as a dash, I as T, S as N), and its space edits up, signals whose letter gaps all read as word spaces (the precise fist's stretched twin lost, as under "DEV2's S2 and I2" above); E2 45.8% to 48.7% (1 377 symbols); B2 at f_D ≥ 2 Hz 20.8% to 21.2%. Held out on seed 2's slice: I2 0.13% to 0.38%, E2 76.6% to 84.7% (1 369 symbols), G2 0.28% to 0.62%; the neighbor cases of E2 were not traced. W1AW (D2), ordinary nights pooled, 248 to 267 edits with spaces, 144 to 159 without, nearly all in the faded 5 WPM passage of 2026-11-24 on 40 m (21 to 41: more garbles in its fade and a run of letter gaps read as word spaces), not traced further. At 3 Hz the steady regime with the jump explains a fading carrier at +10 dB S₅₀₀ about as well as the fading walk (0.997 steady, measured at r = 0.1 s⁻¹, not the default 1 s⁻¹) (`LevelEvidence.ASteadyCarrierIsTakenAsSteadyAndAFadingOneIsNot` uses 10 Hz). CPU: the level filter's per-sample and backward loops run twice (the emission once); on four real recordings (kz4ap-calls, the Linux machine, one thread a process) decoder 6.42 to 7.64 ms per channel-second, on 17% more channel-seconds, the tracks living longer (decision log), so the decoder's CPU per stream-hour rose 39%. *Tracks live longer* (the review of slow-weak-1; real recordings, kz4ap-calls, no list): quiet ends 14 731 to 13 623, text events +12.5%; matched by birth, tracks the walk alone retired as quiet or not Morse now live to fade or merge, writing noise-like text (O, 0, T, M runs on carriers near the center, as the receiver's DC spur), and on the generated contest the text a channel writes more than 10 s after its station's last burst, a neighbor 40 to 200 Hz away keying, rose 193 to 495 characters. On white noise alone the story earns nothing either way (an experiment: −2.5 to +1.7 nats per 8 s after a station stops, the quiet bar 40 nats). The judge's evidence is the story S and the free key F, both on the regime-summed belief, so the regime's sharper level makes a carrier's wander and a neighbor's leak earn as keying. The variant `judge_fading_only` (above) restores the quiet ends (14 807) and two thirds of the extra channel-seconds but few of the extra calls (decision log): the extra noise-like calls come mostly from text the walk alone also wrote, repeated more often. The look-ahead (16 frames) was not re-measured with it. The margins variant (off) was not re-examined: with the regime a strong station's letters stood at the ceiling 13 of 37 (`SegmentalMargins` runs with the walk alone). Four counterfactual tests (the impulse blanker's click train, the copies' own-power condition, the taper's control, the margins) no longer fail without their feature under the regime and are run with the walk alone.
 - **Each stream keeps its own tail rule** (`Search::Impl::tail_seen`). A stream whose tail has been on gives its weight-0 loose births back −ln(1 − π_p) = 0.69 nats an over, so its S − F gains that much an over on a stream that has not; against the 120 nats a narrower stream must stand above the leader, that alone could change the leader after about 174 overs (derived; not tested).
 - **Farnsworth spacing** is in the state (segmental only; viterbi: A.8d). A sender whose gaps change within an over pays a rescue, and a stretch costs 8.0 nats once per over, so a short Farnsworth over reads word spaces until that is earned back. Letter and word gaps stretch alike, by ARRL's rule; a sender who stretches only one pays the misfit on the other.
 - **The symbol prior agrees with the generator.** The on-air table is the one the filler text is drawn from; p_w is that text's mean word length and q the development set's count. Any CER on this text is therefore an upper estimate of what the
@@ -5299,8 +5340,9 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Segmental: noise above the floor | σ² taken at F × 10^(1.5 d / 10), d the nearest whole steps, at most 40 (60 dB re F; past it σ² as it is); level l scored as l − d; below −6 dB S₅₀₀ re σ² as −6 | `level_noise_above_floor_max_db` (60 dB), `level_noise_bottom` (1) | 60 dB heuristic (40 dB re the hiss the most measured); the bottom heuristic, the old grid's, chosen by the engine's neighbor tests |
 | Segmental: the grid in V | step²/12 = 0.002485 nepers² added to f²; f′ = 0.1117 | `level_grid_in_v` (1) | derived |
 | Segmental: key's switch rate | 30 s⁻¹, 0.08 per sample | `key_switch_per_s` | heuristic chosen by measurement |
-| Segmental: level's walk | 4.8 nepers/√s; per frame (0.70 nepers)²; 25 passes, p = 0.3296 | `level_walk_nepers_per_sqrt_s`; `LevelTables` | heuristic chosen by measurement; passes derived from it, the 0.33 per pass a numerical limit |
+| Segmental: level's walk (the fading regime) | 4.8 nepers/√s; per frame (0.70 nepers)²; 25 passes, p = 0.3296 | `level_walk_nepers_per_sqrt_s`; `LevelTables` | heuristic chosen by measurement; passes derived from it, the 0.33 per pass a numerical limit |
 | Segmental: level-dependent walk (variant) | off (0); with W_h > 0 the walk from a level L rises linearly in dB from 4.8 nepers/√s at L₁ = +20 dB S₅₀₀ re F to W_h at L₂ = +40 dB S₅₀₀ re F, a dense kernel, its columns Gaussians folded at the ends | `level_walk_high_nepers_per_sqrt_s` (0), `level_walk_rise_from_db_s500` (+20 dB S₅₀₀), `level_walk_rise_to_db_s500` (+40 dB S₅₀₀); `LevelTables::walk_kernel` | heuristics; tried at 10 and 14 nepers/√s, not adopted |
+| Segmental: steady regime of the level | a second regime walking 0.3 nepers/√s (one pass, p = 0.0322 over 21.33 ms), changing to and from the fading one at 1 s⁻¹, q = (1 − e^(−2rT))/2 = 0.0209 per 21.33 ms; both start at ½ | `level_steady_walk_nepers_per_sqrt_s` (0.3; 0 off), `level_regime_switch_per_s` (1); `LevelEvidence::step_message` | heuristics by measurement (slow-weak-1, A.8e Provenance); q derived from r |
 | Segmental: level's jump | 0.05 s⁻¹, 1.07 × 10⁻³ per frame, to flat | `level_jump_per_s` | heuristic |
 | Segmental: frame | 8 samples, 21.33 ms | `level_frame_s` | heuristic |
 | Segmental: the fast frame (text-fast-1) | 10.67 ms, 4 samples at m = 1; 8 ms, 1 sample at m = 3; joined into level_frame_s while the walk is slow and where a tail is modeled (and, with `doppler_hold_frames` 1, until it is decided) | `level_fast_frame_s` | heuristic by measurement |

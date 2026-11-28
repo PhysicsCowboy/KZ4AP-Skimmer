@@ -301,10 +301,12 @@ TEST(EngineCopies, OnTheWidestFilterAloneTheWeakerCallersTrackIsRetiredAsNotMors
 
 TEST(EngineCopies, WithoutItsOwnPowerTheWeakerCallerWouldBeTakenForACopy) {
     // The mutation check of the own-power condition: without it, and with the level difference at 6 dB (the callers stand 7 to 9 dB
-    // apart at the detector), the weaker caller's track is retired as a copy.
+    // apart at the detector), the weaker caller's track is retired as a copy. With the steady regime (slow-weak-1) it is not (measured),
+    // so the check is made with the level's walk alone, where the condition was shown to matter.
     const Scene r = run(two_callers(), [](EngineConfig& c) {
         c.copy_own_snr_max = -1.0;
         c.copy_level_db = 6.0;
+        c.segmental.level_steady_walk_nepers_per_sqrt_s = 0.0;
     });
     std::size_t copies = 0;
     for (const auto& [id, end] : r.ended)
@@ -315,8 +317,13 @@ TEST(EngineCopies, WithoutItsOwnPowerTheWeakerCallerWouldBeTakenForACopy) {
 
 TEST(EngineCopies, TwoCallersAtOnceKeepTheirTracksOnTheirOwnPowerAlone) {
     // The own-power condition's own share: with the level difference at 6 dB (the callers stand 7 to 9 dB apart at the detector, so
-    // the level does not protect them), the weaker caller's own power keeps its track.
-    const Scene r = run(two_callers(), [](EngineConfig& c) { c.copy_level_db = 6.0; });
+    // the level does not protect them), the weaker caller's own power keeps its track. With the level's walk alone, as its mutation
+    // check above: under the steady regime (slow-weak-1) the weaker caller is kept even without the condition, so only there do the
+    // two tests together show that the condition does the keeping.
+    const Scene r = run(two_callers(), [](EngineConfig& c) {
+        c.copy_level_db = 6.0;
+        c.segmental.level_steady_walk_nepers_per_sqrt_s = 0.0;
+    });
     for (const auto& [id, end] : r.ended) EXPECT_NE(end, TrackEnd::Copy) << "track " << id << " at " << r.freq_hz.at(id) << " Hz";
 }
 

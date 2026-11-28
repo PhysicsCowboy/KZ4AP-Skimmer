@@ -80,7 +80,7 @@ struct Outcome {
 };
 
 // The engine on x: oracle channels at `oracle_hz` (none: the detector's path), the blanker on or off.
-Outcome run(const std::vector<Sample>& x, bool on, std::vector<double> oracle_hz, double threshold_db = 0.0) {
+Outcome run(const std::vector<Sample>& x, bool on, std::vector<double> oracle_hz, double threshold_db = 0.0, double steady_walk = -1.0) {
     EventBus bus;
     EngineConfig config;
     config.sample_rate = kRate;
@@ -88,6 +88,7 @@ Outcome run(const std::vector<Sample>& x, bool on, std::vector<double> oracle_hz
     config.oracle_frequencies_hz = std::move(oracle_hz);
     config.impulse.on = on;
     config.impulse.threshold_db = threshold_db;
+    if (steady_walk >= 0.0) config.segmental.level_steady_walk_nepers_per_sqrt_s = steady_walk;
     std::vector<std::string> list;
     bus.subscribe([&](const Event& e) {
         if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
@@ -291,7 +292,11 @@ TEST(ImpulseBlanker, AClickTrainThroughAKeyedSignalLeavesItsText) {
     for (double t = 1.01; t < x.size() / static_cast<double>(kRate); t += 0.097) add_crash(x, t, 0.0005, 1000.0, static_cast<unsigned>(t * 1000));
     const Outcome on = run(x, true, {-20000.0});
     EXPECT_EQ(squeeze(on.text), "CQCQDEW1AWW1AWK") << on.text;
-    const Outcome off = run(x, false, {-20000.0});
+    // The check that the clicks matter: with the steady regime (slow-weak-1) this train no longer breaks the text without the blanker
+    // (measured), so the pair, blanker on and off, is also made with the level's walk alone.
+    const Outcome on_walk = run(x, true, {-20000.0}, 0.0, 0.0);
+    EXPECT_EQ(squeeze(on_walk.text), "CQCQDEW1AWW1AWK") << on_walk.text;
+    const Outcome off = run(x, false, {-20000.0}, 0.0, 0.0);
     EXPECT_NE(squeeze(off.text), "CQCQDEW1AWW1AWK") << off.text;
 }
 
