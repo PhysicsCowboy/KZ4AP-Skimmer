@@ -4029,6 +4029,7 @@ TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
     const auto run = [&](double gap) {
         CallSearchConfig config;
         config.cq_max_gap_spaces = gap;
+        config.cq_after_call = 0.0;  // the gap rule alone: K1ABC before TEST would unflag W3ABC by itself (calls-trunc-1)
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->text(1, 1000.0, "TU K1ABC TEST" + pause + "W3ABC 5NN ", 0.0);
@@ -4138,4 +4139,383 @@ TEST(CqFlag1, APauseBetweenTheCallsRepeats) {
     EXPECT_EQ(readings, 2);
     EXPECT_EQ(flagged, 2);
     EXPECT_EQ(paced_cq(paced({"W3ABC", "W3ABC"}, 0.1, 3.0), "W3ABC", 10.0), 0);
+}
+
+// ---- Prefix busts, merged symbols, answerers' CQ flags (calls-trunc-1)
+
+namespace {
+
+bool has_candidate(const Stage& s, const std::string& base) {
+    const std::vector<CallRow> c = s.search.candidates();
+    return std::any_of(c.begin(), c.end(), [&](const CallRow& r) { return r.base == base; });
+}
+
+double candidate_points(const Stage& s, const std::string& base) {
+    for (const CallRow& r : s.search.candidates())
+        if (r.base == base) return r.points;
+    return -1.0;
+}
+
+}  // namespace
+
+TEST(CallsTrunc1, AJoinIsReadAgainWhenItsLastLetterArrives) {
+    // A041's mechanism: a letter-spaced call whose first letter settles before its last is decoded. Read once, the join sees K B 8 B G
+    // and gives KB8BG; with join_reread, the U read later joins the words before it, and KB8BGU is read too.
+    const auto run = [](double reread) {
+        CallSearchConfig config;
+        config.join_reread = reread;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "CQ DE K B 8 B G ", 0.0);
+        s->search.advance(12.0);  // settled to 2 s: every word so far
+        s->text(1, 1000.0, "U K ", 1.7);
+        s->search.advance(30.0);
+        return s;
+    };
+    const auto off = run(0.0), on = run(1.0);
+    EXPECT_TRUE(has_candidate(*off, "KB8BG"));
+    EXPECT_FALSE(has_candidate(*off, "KB8BGU"));
+    EXPECT_TRUE(has_candidate(*on, "KB8BG"));
+    EXPECT_TRUE(has_candidate(*on, "KB8BGU"));
+    // The words read before give nothing again: KB8BG's one transmission is one occurrence, 0.75 points.
+    EXPECT_DOUBLE_EQ(candidate_points(*on, "KB8BG"), 0.75);
+    EXPECT_DOUBLE_EQ(candidate_points(*on, "KB8BGU"), 0.75);
+}
+
+TEST(CallsTrunc1, OnlyTheLongestJoinUnlessItAddsOnlySignOffs) {
+    const auto joined = [](const std::string& text, int longest) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.join_longest = longest;
+        std::vector<std::string> out;  // the joins from the word after DE
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.reading == Reading::Joined && r.first_word == 1) out.push_back(r.base);
+        return out;
+    };
+    using V = std::vector<std::string>;
+    EXPECT_EQ(joined("DE K B 8 B G U ", 0), (V{"KB8B", "KB8BG", "KB8BGU"}));
+    EXPECT_EQ(joined("DE K B 8 B G U ", 1), (V{"KB8BGU"}));
+    // A K or R after it is a sign-off or a roger: the call before it is read as well.
+    EXPECT_EQ(joined("DE W 4 PM K ", 1), (V{"W4PM", "W4PMK"}));
+    EXPECT_EQ(joined("DE W 4 PM R ", 1), (V{"W4PM", "W4PMR"}));
+}
+
+TEST(CallsTrunc1, ACallExtendingItsPrefixOnItsCarrierHoldsIt) {
+    // A043's mechanism in kind: two transmissions read W B 0 O D W (joins WB0O, WB0OD and WB0ODW, 0.75 each), one with the last W
+    // lost (WB0OD whole, 1 point). WB0OD has 2.5 points to WB0ODW's 1.5, so by points alone it holds WB0ODW and is reported. With
+    // extension_ratio 1, WB0OD's own points outside the transmissions WB0ODW was read in are 1, WB0ODW's 1.5 reach them and
+    // covers_own_points: WB0ODW holds WB0OD (and WB0O) on its carrier, and is reported once it passes its own bar.
+    const auto run = [](double ratio, int joined_sendings, int whole_sendings) {
+        CallSearchConfig config;
+        config.extension_ratio = ratio;
+        config.join_longest = 0.0;  // every join read, the shorter ones too
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        double t = 0.0;
+        for (int i = 0; i < joined_sendings; ++i, t += 30.0) s->text(1, 1000.0, "DE W B 0 O D W K ", t);
+        for (int i = 0; i < whole_sendings; ++i, t += 30.0) s->text(1, 1000.0, "DE WB0OD K ", t);
+        s->search.advance(t + 60.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0, 2, 1)->row("WB0OD"), nullptr);
+    EXPECT_EQ(run(0.0, 2, 1)->row("WB0ODW"), nullptr);
+    EXPECT_EQ(run(1.0, 2, 1)->row("WB0OD"), nullptr);
+    EXPECT_EQ(run(1.0, 2, 1)->row("WB0ODW"), nullptr);  // 1.5 points: below its bar of 2
+    EXPECT_EQ(run(1.0, 2, 1)->row("WB0O"), nullptr);
+    EXPECT_NE(run(1.0, 3, 1)->row("WB0ODW"), nullptr);  // 2.25
+    EXPECT_EQ(run(1.0, 3, 1)->row("WB0OD"), nullptr);
+    // The shorter call read alone more often than the longer at all stays: 3 of its own against 1.5.
+    EXPECT_NE(run(1.0, 2, 3)->row("WB0OD"), nullptr);
+    EXPECT_EQ(run(1.0, 2, 3)->row("WB0ODW"), nullptr);
+    // One transmission of the longer is no hold (covers_own_points 1.5): HC5A M.
+    EXPECT_NE(run(1.0, 1, 2)->row("WB0OD"), nullptr);
+}
+
+TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
+    const auto run = [](const std::string& text, int sendings) {
+        CallSearchConfig config;
+        config.extension_ratio = 1.0;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < sendings; ++i) s->text(1, 1000.0, text, 30.0 * i);
+        s->search.advance(30.0 * sendings + 60.0);
+        return s;
+    };
+    EXPECT_NE(run("DE W4PM K ", 3)->row("W4PM"), nullptr);   // W4PMK: a sign-off
+    EXPECT_NE(run("QRZ W6SX E ", 2)->row("W6SX"), nullptr);  // W6SXE: a stray E (KC2LRC-2's W6SX, RBN-confirmed)
+    EXPECT_NE(run("DE N2ZQ T K ", 3)->row("N2ZQ"), nullptr); // N2ZQT: a stray T
+    // G4AOK: the whole word G4A and the next word, a join that covers it (joined_covers): no hold without readings of its own.
+    EXPECT_NE(run("DE G4A OK ", 3)->row("G4A"), nullptr);
+    // The longer call on a carrier 50 Hz away is another station: each is reported at its own place.
+    CallSearchConfig config;
+    config.extension_ratio = 1.0;
+    config.join_longest = 0.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 1050.0);
+    s.text(1, 1000.0, "DE WB0OD K ", 0.0);
+    s.text(1, 1000.0, "DE WB0OD K ", 30.0);
+    for (int i = 0; i < 4; ++i) s.text(2, 1050.0, "DE W B 0 O D W K ", 60.0 + 30.0 * i);
+    s.search.advance(300.0);
+    EXPECT_NE(s.row("WB0OD"), nullptr);
+    EXPECT_NE(s.row("WB0ODW"), nullptr);
+}
+
+TEST(CallsTrunc1, APrefixTieGoesToTheLongerCall) {
+    // A020: WB3F read twice, then WB3FNJ twice at the same place, 2 points each. By default the tie goes to the earlier, WB3F; with
+    // prefix_tie_longer to the longer, which takes the row.
+    const auto run = [](double longer) {
+        CallSearchConfig config;
+        config.prefix_tie_longer = longer;
+        config.extension_ratio = 0.0;  // the tie alone: the extension rule would give WB3FNJ the place too
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE WB3F K ", 0.0);
+        s->text(1, 1000.0, "DE WB3F K ", 30.0);
+        s->text(1, 1000.0, "DE WB3FNJ K ", 60.0);
+        s->text(1, 1000.0, "DE WB3FNJ K ", 90.0);
+        s->search.advance(200.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0)->row("WB3F"), nullptr);
+    EXPECT_EQ(run(0.0)->row("WB3FNJ"), nullptr);
+    EXPECT_EQ(run(1.0)->row("WB3F"), nullptr);
+    EXPECT_NE(run(1.0)->row("WB3FNJ"), nullptr);
+    // Not for a stray letter added: W6SX against W6SXI (an I, which no stripping takes off the end) stays the earlier's.
+    CallSearchConfig config;
+    config.prefix_tie_longer = 1.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE W6SX K ", 0.0);
+    s.text(1, 1000.0, "DE W6SX K ", 30.0);
+    s.text(1, 1000.0, "DE W6SXI K ", 60.0);
+    s.text(1, 1000.0, "DE W6SXI K ", 90.0);
+    s.search.advance(200.0);
+    EXPECT_NE(s.row("W6SX"), nullptr);
+    EXPECT_EQ(s.row("W6SXI"), nullptr);
+}
+
+TEST(CallsTrunc1, ADollarIsAlsoReadAsVAndU) {
+    // A030: KC1YVU's V and U run together are $ (...-..-), which ends the word: KC1Y$ reads KC1Y. With merged_split 1 the word is also
+    // read with V U, a stripped reading (0.5 point); at 2 also with S X.
+    const auto run = [](double split, double ratio, int sendings) {
+        CallSearchConfig config;
+        config.merged_split = split;
+        config.extension_ratio = ratio;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < sendings; ++i) {  // each transmission read before the next, as on a stream
+            s->text(1, 1000.0, "DE KC1Y$ K ", 30.0 * i);
+            s->search.advance(30.0 * i + 15.0);
+        }
+        s->search.advance(30.0 * sendings + 60.0);
+        return s;
+    };
+    EXPECT_TRUE(has_candidate(*run(0.0, 0.0, 3), "KC1Y"));
+    EXPECT_FALSE(has_candidate(*run(0.0, 0.0, 3), "KC1YVU"));
+    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, 0.0, 3), "KC1YVU"), 1.5);
+    EXPECT_FALSE(has_candidate(*run(1.0, 0.0, 3), "KC1YSX"));
+    EXPECT_DOUBLE_EQ(candidate_points(*run(2.0, 0.0, 3), "KC1YSX"), 1.5);
+    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, 0.0, 3), "KC1Y"), 3.0);  // the word without the $ as before
+    EXPECT_NE(run(1.0, 0.0, 3)->row("KC1Y"), nullptr);
+    // With the extension rule, once the split readings reach covers_own_points (the third transmission) they hold the fragment
+    // at its next reading, which then leaves; and the longer call is reported on its own bar (4 x 0.5).
+    EXPECT_NE(run(1.0, 1.0, 3)->row("KC1Y"), nullptr);  // reported at its second transmission, before any hold
+    EXPECT_EQ(run(1.0, 1.0, 4)->row("KC1Y"), nullptr);
+    EXPECT_NE(run(1.0, 1.0, 4)->row("KC1YVU"), nullptr);
+    // The split letters take the $'s time: the reading is within the transmission.
+    CallSearchConfig config;
+    config.merged_split = 1.0;
+    Stage s(config);
+    std::vector<std::pair<std::string, Reading>> seen;
+    s.search.set_reading_log([&](const CallReading& r, double) {
+        if (r.base == "KC1YVU") {
+            seen.emplace_back(r.base, r.reading);
+            EXPECT_NEAR(r.start_s, 10.3, 1e-9);  // "DE " then K at 10.3 s
+            EXPECT_NEAR(r.end_s, 10.8, 1e-9);    // the $ from 10.7 to 10.8 s: its U ends with it
+        }
+    });
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE KC1Y$ K ", 10.0);
+    s.search.advance(40.0);
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen[0].second, Reading::Stripped);
+}
+
+TEST(CallsTrunc1, ACqAfterAnotherCallFlagsNoAnswer) {
+    const auto flag = [](const std::string& text, const std::string& base, int after_call) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.segment_joined = 1;
+        options.cq_after_call = after_call;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+        return found;
+    };
+    // The answerers of set A: the runner's call and TEST (or CQ) end his over; the call after it answers.
+    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
+             {"TU K0AD TEST W8TDA ", "W8TDA"}, {"K0AD TEST WA1FCN ", "WA1FCN"}, {"TU W6S TEST NG2H NG2H TU ", "NG2H"},
+             {"CQ CWT W8CAR CQ K1RIF DAN 1220 ", "K1RIF"}, {"TU KT T2M TEST N4JED ", "N4JED"}, {"K2WT TEST K7 D SE ", "K7DSE"},
+             {"K0AD E TEST W8TDA ", "W8TDA"}, {"K0AD TEST DE W8TDA ", "W8TDA"}, {"W8CAR CQ CWT K1RIF ", "K1RIF"}}) {
+        EXPECT_EQ(flag(text, call, 0), 1) << text;
+        EXPECT_EQ(flag(text, call, 1), 0) << text;
+    }
+    // The runner's own call before the keyword, or a copy of it with a stray letter, is his CQ; CQ with no call before it too.
+    for (const char* text : {"W1AW TEST W1AW ", "EW1AW TEST W1AW ", "CQ TEST W1AW ", "CQ CQ DE W1AW ", "TU TEST W1AW ", "CQ CWT W1AW ",
+                             "QRZ TEST W1AW "})
+        EXPECT_EQ(flag(text, "W1AW", 1), 1) << text;
+    // The fourth word: CQ, a word that is no call, DE, with another call before the CQ (N3QE's CQ EU, K4GM answering).
+    EXPECT_EQ(flag("N3QE CQ EU DE K4GM ", "K4GM", 0), 1);
+    EXPECT_EQ(flag("N3QE CQ EU DE K4GM ", "K4GM", 1), 0);
+    // A report run onto a word before the keyword is no station's call (the review of calls-trunc-1).
+    for (const char* text : {"TU5NN TEST W1AW ", "R5NN TEST W1AW ", "EE5NN TEST W1AW "})
+        EXPECT_EQ(flag(text, "W1AW", 1), 1) << text;
+    // A copy of it one edit off, as the decoder garbles a runner's call (the 2026-11-19 80 m CWT's N3AD, VE3KIU).
+    EXPECT_EQ(flag("R N3SD TEST N3AD ", "N3AD", 1), 1);
+    EXPECT_EQ(flag("TU UE3KIU CQ CWT VE3KIU ", "VE3KIU", 1), 1);
+    // Glued to the keyword: the pieces before it in its word, then the words before.
+    EXPECT_EQ(flag("K0AD TESTW8TDA ", "W8TDA", 0), 1);
+    EXPECT_EQ(flag("K0AD TESTW8TDA ", "W8TDA", 1), 0);
+}
+
+TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromItsSupport) {
+    // A049: one reading flagged CQ at 0 s, then two bare readings 4 kHz away an hour later report the call. By default the row takes
+    // the CQ flag and the first time from every reading; with row_flags_supported only from the occurrences that reported it.
+    const auto run = [](double supported) {
+        CallSearchConfig config;
+        config.row_flags_supported = supported;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, 5000.0);
+        s->text(1, 1000.0, "CQ K1ABC ", 0.0);
+        s->text(2, 5000.0, "K1ABC ", 3600.0);
+        s->text(2, 5000.0, "K1ABC ", 3630.0);
+        s->text(2, 5000.0, "CQ K1ABC ", 3700.0);  // after the report, a CQ reading where nothing holds it
+        s->search.advance(3800.0);
+        return s;
+    };
+    const auto before = run(0.0), after = run(1.0);
+    ASSERT_NE(before->row("K1ABC"), nullptr);
+    ASSERT_NE(after->row("K1ABC"), nullptr);
+    EXPECT_TRUE(before->row("K1ABC")->cq);
+    EXPECT_NEAR(before->row("K1ABC")->first_s, 0.3, 1e-9);
+    EXPECT_NEAR(after->row("K1ABC")->first_s, 3600.0, 1e-9);
+    EXPECT_TRUE(after->row("K1ABC")->cq);  // from the reading at 3 700 s
+    // Without that last reading, no CQ flag.
+    CallSearchConfig config;
+    config.row_flags_supported = 1.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 5000.0);
+    s.text(1, 1000.0, "CQ K1ABC ", 0.0);
+    s.text(2, 5000.0, "K1ABC ", 3600.0);
+    s.text(2, 5000.0, "K1ABC ", 3630.0);
+    s.search.advance(3700.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_FALSE(s.row("K1ABC")->cq);
+    EXPECT_FALSE(s.row("K1ABC")->de);
+}
+
+TEST(CallsTrunc1, TheDefaults) {
+    // On by the measurement of calls-trunc-1 (A.12): the longest join, the extension rule at ratio 1, the $ split into V U, no CQ
+    // flag after another call's CQ or TEST; variants off: the prefix tie to the longer, joins read again, a row's flags from its window.
+    const CallSearchConfig c;
+    EXPECT_EQ(c.join_longest, 1.0);
+    EXPECT_EQ(c.extension_ratio, 1.0);
+    EXPECT_EQ(c.prefix_tie_longer, 0.0);  // a variant since the review of calls-trunc-1
+    EXPECT_EQ(c.merged_split, 1.0);
+    EXPECT_EQ(c.cq_after_call, 1.0);
+    EXPECT_EQ(c.join_reread, 0.0);
+    EXPECT_EQ(c.row_flags_supported, 0.0);
+    const ReadOptions o;  // read_calls's own defaults: the rules before
+    EXPECT_EQ(o.join_longest, 0);
+    EXPECT_EQ(o.cq_after_call, 0);
+    EXPECT_EQ(o.join_reread_from, 0u);
+    // At the stage's defaults an answerer after the runner's call and TEST is listed and not flagged CQ; the runner is.
+    Stage s;
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "TU K0AD TEST W8TDA 5NN TU K0AD TEST ", 30.0 * i);
+    s.text(1, 1000.0, "CQ TEST K0AD K0AD TEST ", 60.0);
+    s.search.advance(200.0);
+    ASSERT_NE(s.row("W8TDA"), nullptr);
+    ASSERT_NE(s.row("K0AD"), nullptr);
+    EXPECT_FALSE(s.row("W8TDA")->cq);
+    EXPECT_TRUE(s.row("K0AD")->cq);
+}
+
+TEST(CallsTrunc1, ARowsFlagsFromItsWindowOrOnlyFromItsCountedSupport) {
+    // K1ABC read once after CQ at 1 000 Hz, where K1ABD, one edit away, is read four times and holds it; then twice bare at 5 000 Hz
+    // within the window, which reports it. At 1 the window's every occurrence gives the row its flags, held or not; at 2 only those
+    // the report counted, so the CQ reading K1ABD held gives none.
+    const auto run = [](double mode) {
+        CallSearchConfig config;
+        config.row_flags_supported = mode;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, 5000.0);
+        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "DE K1ABD K ", 20.0 * i);
+        s->text(1, 1000.0, "CQ K1ABC ", 100.0);
+        s->text(2, 5000.0, "K1ABC ", 300.0);
+        s->text(2, 5000.0, "K1ABC ", 330.0);
+        s->search.advance(400.0);
+        return s;
+    };
+    const auto window = run(1.0), counted = run(2.0), before = run(0.0);
+    ASSERT_NE(window->row("K1ABC"), nullptr);
+    ASSERT_NE(counted->row("K1ABC"), nullptr);
+    EXPECT_TRUE(before->row("K1ABC")->cq);
+    EXPECT_TRUE(window->row("K1ABC")->cq);
+    EXPECT_NEAR(window->row("K1ABC")->first_s, 100.3, 1e-9);
+    EXPECT_FALSE(counted->row("K1ABC")->cq);
+    EXPECT_NEAR(counted->row("K1ABC")->first_s, 300.0, 1e-9);
+}
+
+TEST(CallsTrunc1, TheStagePassesJoinLongestToTheReader) {
+    // read_track hands CallSearchConfig::join_longest to read_calls: at the default the shorter joins are not read at all.
+    const auto run = [](double longest) {
+        CallSearchConfig config;
+        config.join_longest = longest;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE K B 8 B G U K ", 0.0);
+        s->search.advance(60.0);
+        return s;
+    };
+    EXPECT_FALSE(has_candidate(*run(1.0), "KB8BG"));
+    EXPECT_TRUE(has_candidate(*run(1.0), "KB8BGU"));
+    EXPECT_TRUE(has_candidate(*run(0.0), "KB8BG"));
+}
+
+TEST(CallsTrunc1, TheFragmentsOwnPointsCountOverTheBand) {
+    // WB0OD signs four times on its own carrier (1 000 Hz); at 2 000 Hz W B 0 O D W is read three times (WB0ODW and WB0OD joined,
+    // 0.75 each, every transmission both). On the 2 000 Hz carrier alone WB0OD has no points of its own and WB0ODW would hold it and
+    // be reported; over the band WB0OD's four whole words outweigh WB0ODW's 2.25, so no hold, and WB0OD keeps the place by points.
+    CallSearchConfig config;
+    config.join_longest = 0.0;  // the shorter joins read, as on main
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 2000.0);
+    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "DE WB0OD K ", 20.0 * i);
+    for (int i = 0; i < 3; ++i) s.text(2, 2000.0, "W B 0 O D W ", 100.0 + 20.0 * i);
+    s.search.advance(300.0);
+    EXPECT_NE(s.row("WB0OD"), nullptr);
+    EXPECT_EQ(s.row("WB0ODW"), nullptr);
+}
+
+TEST(CallsTrunc1, AStrayLetterAddedIsNoTail) {
+    // W B 0 O D I read three times (no whole word of WB0OD, so no cover) and WB0OD signed twice: WB0ODI has 2.25 points on the
+    // carrier against WB0OD's 2 of its own, but its added I is a tiny word, a stray, so the extension rule does not hold WB0OD,
+    // which keeps the place by points (4.25 against 2.25).
+    CallSearchConfig config;
+    config.join_longest = 0.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE W B 0 O D I K ", 20.0 * i);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE WB0OD K ", 60.0 + 20.0 * i);
+    s.search.advance(300.0);
+    EXPECT_NE(s.row("WB0OD"), nullptr);
+    EXPECT_EQ(s.row("WB0ODI"), nullptr);
 }

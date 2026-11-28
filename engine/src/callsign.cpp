@@ -155,6 +155,14 @@ bool stray_end(char c) { return c == 'E' || c == 'T' || c == 'K'; }
 // A call's place in an ordinary QSO (CallReading::qso_frame): DE before or after it, or sent twice; a sign-off after it alone is none.
 bool qso_frame_from(std::string_view prev, std::string_view next, bool twice) { return twice || prev == "DE" || next == "DE"; }
 bool tiny_word(std::string_view w) { return any_of_word(w, {"E", "T", "I", "EE", "TT", "IE", "EI", "ET", "TE"}); }
+// Whether `longer` is `shorter` with a tail of the call added: it starts with it, and what it adds is neither only K and R (a sign-off
+// or a roger after the call: W4PM K, W4PMK) nor a tiny word (E, T, I, EE, ET...: the strays a decoder scatters, which the stage
+// skips wherever it frames a call: W6SX E, W6SXE). CallSearchConfig::extension_ratio, prefix_tie_longer.
+bool adds_tail(std::string_view longer, std::string_view shorter) {
+    if (longer.size() <= shorter.size() || !longer.starts_with(shorter)) return false;
+    const std::string_view added = longer.substr(shorter.size());
+    return added.find_first_not_of("KR") != std::string_view::npos && !tiny_word(added);
+}
 
 // The piece of a word a keyword is glued to. Returned in order; empty when the word does not split that way.
 std::vector<std::string> split_glued(const std::string& w) {
@@ -696,16 +704,30 @@ namespace {
 // Whether a call is read as the station calling CQ (CallReading::cq), from the words before it past its repeats and stray E, T, I,
 // nearest first (p1, p2, p3; empty for none): CQ or TEST, or DX, POTA, SOTA or an event word after CQ, each perhaps then DE; or CQ,
 // any one word that is no call (CQ EU DE: not CQ W1AW DE, where the call after DE answers W1AW) and DE. With `garbled`, a word one
-// edit from CQ or TEST is either (ReadOptions::cq_garbled). The number of those words the frame takes, 1 to 3; 0 for none.
-int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, bool garbled) {
+// edit from CQ or TEST is either (ReadOptions::cq_garbled). The number of those words the frame takes, 1 to 3; 0 for none. With
+// `after_call` (ReadOptions::cq_after_call), p4 the word before p3 and `call` the call's base: none when the word right before the
+// frame's CQ or TEST is another call (K0AD TEST W8TDA: K0AD's over ends there), not this call, a word containing it or one it contains.
+int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, std::string_view p4, bool garbled, bool after_call,
+              std::string_view call) {
     const auto cq = [&](std::string_view w) { return w == "CQ" || w == "CQCQ" || (garbled && near_cq(w)); };
     const auto cq_or_test = [&](std::string_view w) { return cq(w) || w == "TEST" || w == "TESTTEST" || (garbled && near_test(w)); };
     const auto between = [](std::string_view w) { return w == "DX" || w == "POTA" || w == "SOTA" || is_cq_event_word(w); };
-    if (cq_or_test(p1)) return 1;
-    if (between(p1) && cq(p2)) return 2;
+    // The word before the keyword: another station's call, whose over the keyword ends.
+    const auto closes = [&](std::string_view before, int k) {
+        if (!after_call || before.empty()) return k;
+        const auto p = parse_call(before);
+        // A word of CW (R5NN, TU5NN, EE5NN: a report run onto a word) is no station's call.
+        if (!p || call.empty() || p->cw_word || is_keyword_report(p->base)) return k;
+        // The call itself, garbled by one edit (N3SD TEST N3AD: the arbitration's near variant), or with letters added or lost.
+        const bool same = p->base.find(call) != std::string::npos || call.find(p->base) != std::string_view::npos ||
+                          edit_distance(p->base, call, 1) <= 1;
+        return same ? k : 0;
+    };
+    if (cq_or_test(p1)) return closes(p2, 1);
+    if (between(p1) && cq(p2)) return closes(p3, 2);
     if (p1 != "DE") return 0;
-    if (cq_or_test(p2)) return 2;
-    return !p2.empty() && !parse_call(p2) && cq(p3) ? 3 : 0;
+    if (cq_or_test(p2)) return closes(p3, 2);
+    return !p2.empty() && !parse_call(p2) && cq(p3) ? closes(p4, 3) : 0;
 }
 
 // Whether the words right after a call, n1 and n2 (past its repeats and stray E, T, I), are a report or an exchange sent to it
@@ -839,10 +861,13 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
     // The marks from the three tokens before the call (nearest first) and the two after it; the call starts at call_start_s in word
     // call_word. The variants (ReadOptions::cq_exchange_rule, cq_max_gap_spaces) take CQ back from a call followed by an exchange, or
     // one whose frame has a gap longer than so many word spaces, 7 dits each, the dit the call's word's length over its dits.
-    const auto marks_of = [&](const std::array<Tok, 3>& p, const std::array<Tok, 2>& n, std::size_t call_word, double call_start_s) {
+    const auto marks_of = [&](const std::array<Tok, 4>& p, const std::array<Tok, 2>& n, std::size_t call_word, double call_start_s,
+                              std::string_view call) {
         SenderMarks m;
         m.de = p[0].text == "DE";
-        const int k = cq_sender(p[0].text, p[1].text, p[2].text, cq_garbled);
+        const auto parsed = parse_call(call);
+        const std::string base = parsed ? parsed->base : std::string(call);
+        const int k = cq_sender(p[0].text, p[1].text, p[2].text, p[3].text, cq_garbled, options.cq_after_call != 0, base);
         m.cq = k > 0;
         if (m.cq && options.cq_exchange_rule != 0 && exchange_after(n[0].text, n[1].text)) m.cq = false;
         if (m.cq && options.cq_max_gap_spaces > 0.0) {
@@ -865,13 +890,15 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         std::size_t b = last;
         while (b < words.size() && words[b].text == text) ++b;
         const std::size_t p1 = prev_index(a), p2 = prev_index(p1), n1 = next_index(b), n2 = n1 == none ? none : next_index(n1 + 1);
-        return marks_of({word_tok(p1), word_tok(p2), word_tok(prev_index(p2))}, {word_tok(n1), word_tok(n2)}, first, words[a].start_s);
+        const std::size_t p3 = prev_index(p2);
+        return marks_of({word_tok(p1), word_tok(p2), word_tok(p3), word_tok(prev_index(p3))}, {word_tok(n1), word_tok(n2)}, first,
+                        words[a].start_s, text);
     };
     // The same for a piece of word i, given the tokens before it in the word, nearest first, and after it: those that are no copy of it
     // and no stray E, T, I, then the words before word i (after it).
     const auto cq_in_word = [&](const std::vector<std::string_view>& earlier, const std::vector<std::string_view>& later_pieces,
                                 std::string_view call, std::size_t i) {
-        std::array<Tok, 3> p{};
+        std::array<Tok, 4> p{};
         std::size_t n = 0;
         for (const std::string_view t : earlier) {
             if (n == p.size()) break;
@@ -887,7 +914,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             q[m++] = Tok{t, words[i].start_s, words[i].end_s};
         }
         for (std::size_t j = next_index(i + 1); m < q.size() && j != none; j = next_index(j + 1)) q[m++] = word_tok(j);
-        return marks_of(p, q, i, words[i].start_s);
+        return marks_of(p, q, i, words[i].start_s, call);
     };
     // The frames tolerant of one garbled word a call has in words [first, last) (CallReading::loose_frame), past its repeats.
     const auto loose_of = [&](const std::string& text, const std::string& base, std::size_t first, std::size_t last) {
@@ -1007,7 +1034,11 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         const bool ends_in_cq = w.size() >= 5 && w.ends_with("CQ") && parse_call(w.substr(0, w.size() - 2));
         const bool ends_in_de = w.size() >= 5 && w.ends_with("DE") && parse_call(w.substr(0, w.size() - 2)) && i + 1 < words.size() && words[i + 1].text != w && parse_call(words[i + 1].text);
         const bool ends_in_word = ends_in_cq || ends_in_de;
-        if (!ends_in_word && parse_call(w)) {
+        // A word already read gives only the joins that reach the words now read (ReadOptions::join_reread_from).
+        const bool joins_only = i < options.join_reread_from;
+        if (joins_only) {
+            direct = direct || (!ends_in_word && parse_call(w).has_value());
+        } else if (!ends_in_word && parse_call(w)) {
             const bool twice = (i > 0 && words[i - 1].text == w) || (i + 1 < words.size() && words[i + 1].text == w);
             const std::size_t before_emit = out.size();
             emit(w, Reading::Whole, i, i + 1, role_of(w, i, i + 1), twice);
@@ -1020,7 +1051,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         // A joined word cut by segment_word (ReadOptions::segment_joined): the copies of each believed call, each with the role its
         // neighbors on the path give (past its other copies and stray E, T, I; the words around at the word's ends).
         bool segmented = false;
-        if (!direct && options.segment_joined != 0 && w.size() >= options.segment_min_chars &&
+        if (!joins_only && !direct && options.segment_joined != 0 && w.size() >= options.segment_min_chars &&
             (options.segment_joined == 2 || split_glued(w).empty())) {
             const std::vector<Segment> segs = segment_word(w, options.costs);
             const Word& word = words[i];
@@ -1084,7 +1115,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 }
             }
         }
-        if (!direct && !segmented) {
+        if (!joins_only && !direct && !segmented) {
             // A word glued: its pieces, each with the role its neighbors in the word give.
             const std::vector<std::string> pieces = split_glued(w);
             const Word& word = words[i];
@@ -1118,7 +1149,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         }
         // A stray character on either end; both sides of the question stay, for the evidence to decide.
         // An X in front is TU run onto the call when asked (ReadOptions::x_as_tu): T and U with no letter space are X.
-        if (!lone_keyword && w.size() >= 4) {
+        if (!joins_only && !lone_keyword && w.size() >= 4) {
             for (std::size_t n = 1; n <= 2 && n + 3 <= w.size(); ++n) {
                 if (!stray_start(w[n - 1]) && !(options.x_as_tu != 0 && w[n - 1] == 'X')) break;
                 const std::string rest = w.substr(n);
@@ -1154,20 +1185,42 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         };
         // Short words that make a call together.
         if (w.size() <= 4 && !is_cw_word(w)) {
-            std::string joined = w;
+            std::string concat = w;
             // The fragment a joined reading covers: the first word as a call by itself, as the whole reading above took it. A
-            // shorter joined reading from this word (K 4VR T: K4VR for K4VRT) is none: as one, it lost window-confirmed calls
-            // (HB9T, KZ8R, K8BZ, HC5A, W6SX) on the replays of call-arb-1.
+            // shorter joined reading from this word (K 4VR T: K4VR for K4VRT) is covered by none: as one, it lost window-confirmed
+            // calls (HB9T, KZ8R, K8BZ, HC5A, W6SX) on the replays of call-arb-1. (With join_longest, below, such a shorter join is
+            // not read at all, unless the longer adds only K and R words.)
             const auto first = direct && !lone_keyword ? parse_call(w) : std::nullopt;
             const std::string fragment = first ? first->base : std::string();
+            // The concatenations that parse: the joined text and its last word.
+            std::vector<std::pair<std::string, std::size_t>> parses;
             for (std::size_t j = i + 1; j < words.size() && j <= i + 5; ++j) {
                 const std::string& next = words[j].text;
                 if (is_prosign(next) || next.size() > 4) break;
                 if ((is_keyword(next) && next != "K" && next != "R") || is_cw_word(next)) break;
-                joined += next;
-                if (joined.size() > 9) break;
-                if (!parse_call(joined)) continue;
-                if (options.joined_periodic != 0 && periodic_text(joined, j + 1)) continue;
+                concat += next;
+                if (concat.size() > 9) break;
+                if (!parse_call(concat)) continue;
+                if (options.joined_periodic != 0 && periodic_text(concat, j + 1)) continue;
+                parses.emplace_back(concat, j);
+            }
+            // Whether words (j, k] are only K and R: a sign-off or a roger after a call, no letters of it.
+            const auto only_sign_offs = [&](std::size_t j, std::size_t k) {
+                for (std::size_t m = j + 1; m <= k; ++m)
+                    if (words[m].text != "K" && words[m].text != "R") return false;
+                return true;
+            };
+            for (std::size_t q = 0; q < parses.size(); ++q) {
+                const std::string& joined = parses[q].first;
+                const std::size_t j = parses[q].second;
+                // Only the longest (ReadOptions::join_longest): a longer parse that adds any word but K and R takes it, a stray E,
+                // T or I too (K Z9 V EE: KZ9VEE only), unlike the extension rule's adds_tail, which exempts those strays (A.12,
+                // limitations: exempting them here measured no clear gain).
+                bool longer = false;
+                for (std::size_t m = q + 1; m < parses.size() && options.join_longest != 0 && !longer; ++m)
+                    longer = !only_sign_offs(j, parses[m].second);
+                if (longer) continue;
+                if (j < options.join_reread_from) continue;  // read before, with this word
                 const std::size_t before_emit = out.size();
                 emit(joined, Reading::Joined, i, j + 1, role_of(joined, i, j + 1));
                 if (out.size() > before_emit) {
@@ -1388,13 +1441,26 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_garbled = static_cast<int>(config_.cq_garbled);
     options.cq_exchange_rule = static_cast<int>(config_.cq_exchange_rule);
     options.cq_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
-    for (CallReading& r : read_calls(words, from, to, timed_by, options)) {
+    options.cq_after_call = static_cast<int>(config_.cq_after_call);
+    options.join_longest = static_cast<int>(config_.join_longest);
+    // The joins of the five words before, which may reach into the words now read (CallSearchConfig::join_reread): a join takes at
+    // most five words after its first.
+    std::size_t read_from = from;
+    if (config_.join_reread != 0.0) {
+        read_from = from >= 5 ? from - 5 : 0;
+        options.join_reread_from = from;
+    }
+    for (CallReading& r : read_calls(words, read_from, to, timed_by, options)) {
         const std::size_t a = words[r.first_word].first, b = words[r.last_word - 1].last;
         // The least margin; an unknown one (-1) wins the minimum, so that a reading is sure only if every symbol says so.
         double least = std::numeric_limits<double>::infinity();
         for (std::size_t i = a; i < b; ++i) least = std::min(least, margin_of(t.symbols[i].probability));
         r.margin_nats = std::isfinite(least) ? least : CallReading::kUnknownMargin;
         add(r, t);
+    }
+    if (config_.merged_split != 0.0) {
+        options.join_reread_from = 0;
+        read_merged(t, words, from, to, skip, options);
     }
     t.read_to = t.base + words[to - 1].last;
     // Keep the context, eight words back (heuristic: a call's frame is at most a few words), and what a correction may yet change.
@@ -1406,6 +1472,80 @@ void CallSearch::read_track(TrackText& t, bool all) {
     if (drop > 0) {
         t.symbols.erase(t.symbols.begin(), t.symbols.begin() + static_cast<std::ptrdiff_t>(drop));
         t.base += drop;
+    }
+}
+
+void CallSearch::read_merged(TrackText& t, const std::vector<Word>& words, std::size_t from, std::size_t to, const std::vector<char>& skip,
+                             const ReadOptions& options) {
+    // The symbols just read, a `$` beside them included: the words' own and the one after the last (a `$` ends a word).
+    const std::size_t lo = words[from].first > 0 ? words[from].first - 1 : 0;
+    const std::size_t hi = std::min(t.symbols.size(), words[to - 1].last + 1);
+    bool any = false;
+    for (std::size_t k = lo; k < hi && !any; ++k) any = t.symbols[k].text == "$";
+    if (!any) return;
+    // The two splits of ...-..- into two letters, each with its letters' lengths in dits (a dot 1, a dash 3, 1 inside a letter) and
+    // the letter space lost between them (1 dit): V U 9 + 1 + 7 and S X 5 + 1 + 11, 17 dits in all.
+    struct Split {
+        const char* first;
+        const char* second;
+        double first_dits;
+    };
+    const Split splits[] = {{"V", "U", 9.0}, {"S", "X", 5.0}};
+    const int count = config_.merged_split >= 2.0 ? 2 : 1;
+    for (int n = 0; n < count; ++n) {
+        const Split& sp = splits[n];
+        std::vector<DecodedSymbol> alt;
+        std::vector<char> alt_skip;
+        std::vector<std::size_t> orig;     // per symbol of alt: its index in t.symbols
+        std::vector<char> inserted;        // per symbol of alt: a letter of a split `$`
+        alt.reserve(t.symbols.size() + 4);
+        for (std::size_t k = 0; k < t.symbols.size(); ++k) {
+            const DecodedSymbol& s = t.symbols[k];
+            const char sk = k < skip.size() ? skip[k] : 0;
+            if (s.text != "$") {
+                alt.push_back(s);
+                alt_skip.push_back(sk);
+                orig.push_back(k);
+                inserted.push_back(0);
+                continue;
+            }
+            const double d = s.end_s - s.start_s;
+            DecodedSymbol a = s, b = s;
+            a.text = sp.first;
+            b.text = sp.second;
+            a.end_s = s.start_s + d * sp.first_dits / 17.0;
+            b.start_s = s.start_s + d * (sp.first_dits + 1.0) / 17.0;
+            for (const DecodedSymbol& x : {a, b}) {
+                alt.push_back(x);
+                alt_skip.push_back(sk);
+                orig.push_back(k);
+                inserted.push_back(1);
+            }
+        }
+        const std::vector<Word> alt_words = words_of(alt, std::span<const char>(alt_skip));
+        const std::span<const DecodedSymbol> timed_by =
+            config_.glued_pieces_timed != 0.0 ? std::span<const DecodedSymbol>(alt) : std::span<const DecodedSymbol>();
+        for (std::size_t wi = 0; wi < alt_words.size(); ++wi) {
+            const Word& w = alt_words[wi];
+            const std::size_t o = orig[w.first];
+            if (o < lo || o >= hi) continue;
+            if (std::none_of(inserted.begin() + static_cast<std::ptrdiff_t>(w.first), inserted.begin() + static_cast<std::ptrdiff_t>(w.last),
+                             [](char c) { return c != 0; }))
+                continue;
+            for (CallReading& r : read_calls(alt_words, wi, wi + 1, timed_by, options)) {
+                // Only readings that hold a split letter: the others are the word's readings without the `$`, read already.
+                const std::size_t a = alt_words[r.first_word].first, b = alt_words[r.last_word - 1].last;
+                bool split = false;
+                for (std::size_t i = a; i < b && !split; ++i)
+                    split = inserted[i] != 0 && alt[i].start_s >= r.start_s - 1e-9 && alt[i].end_s <= r.end_s + 1e-9;
+                if (!split) continue;
+                r.reading = Reading::Stripped;
+                double least = std::numeric_limits<double>::infinity();
+                for (std::size_t i = a; i < b; ++i) least = std::min(least, margin_of(alt[i].probability));
+                r.margin_nats = std::isfinite(least) ? least : CallReading::kUnknownMargin;
+                add(r, t);
+            }
+        }
     }
 }
 
@@ -1483,9 +1623,11 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             if (r.role != Role::Unknown && o.role == Role::Unknown) o.role = r.role;
             o.margin = std::max(o.margin, margin);
             if (o.covers.empty() && !r.covers.empty()) o.covers = r.covers;
+            o.cq = o.cq || r.cq;
+            o.de = o.de || r.de;
             c.covers = c.covers || !r.covers.empty();
             const bool was_reported = c.reported;
-            evaluate(c, freq_hz, r.end_s);
+            evaluate(c, freq_hz, r.end_s, &o);
             after_reading(c, was_reported ? &o : nullptr, r.end_s);
             return;
         }
@@ -1504,6 +1646,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     o.margin = margin;
     o.flat = flat;
     o.covers = r.covers;
+    o.cq = r.cq;
+    o.de = r.de;
     o.track = track.id;
     if (std::find(track.bases.begin(), track.bases.end(), c.base) == track.bases.end()) track.bases.push_back(c.base);
     c.covers = c.covers || !r.covers.empty();
@@ -1513,7 +1657,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     ++c.forms[r.full];
     c.last_s = std::max(c.last_s, r.end_s);
     const bool was_reported = c.reported;
-    evaluate(c, freq_hz, r.end_s);
+    evaluate(c, freq_hz, r.end_s, &c.recent.back());
     after_reading(c, was_reported ? &c.recent.back() : nullptr, r.end_s);
 }
 
@@ -1527,6 +1671,9 @@ void CallSearch::after_reading(const Candidate& c, const Occurrence* touched, do
 void CallSearch::count(Support& s, const Occurrence& o, const std::vector<const Candidate*>& by) const {
     s.points += o.points;
     if (o.flat) s.flat += o.points;
+    s.first_s = std::min(s.first_s, o.start_s);
+    s.cq = s.cq || o.cq;
+    s.de = s.de || o.de;
     s.framed = s.framed || o.framed;
     s.loose = s.loose || o.loose;
     s.sender = s.sender || o.sender;
@@ -1739,6 +1886,9 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
         if (span && (o.start_s < span->first || o.start_s > span->second)) continue;
         if (held ? (*held)[k] != 0 : held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
         counted.push_back(&o);
+        s.first_s = std::min(s.first_s, o.start_s);
+        s.cq = s.cq || o.cq;
+        s.de = s.de || o.de;
         s.framed = s.framed || o.framed;
         s.loose = s.loose || o.loose;
         s.sender = s.sender || o.sender;
@@ -1880,13 +2030,19 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
                    a.best_points >= config_.established_ratio * std::max(b.best_points, 1.0) &&
                    (config_.established_kinds == 0.0 || prefix || morse_near(c.base, other.base)) && heard_near(a, freq_hz, now_s);
         };
+        // A longer call extending a shorter one on its carrier (CallSearchConfig::extension_ratio).
+        const auto extends = [&](const Candidate& a, const Candidate& b) { return prefix && extension_holds(a, b, freq_hz, now_s); };
         const auto beats = [&](const Candidate& a, double pa, double fa, const Candidate& b, double pb, double fb) {
             if (established(a, b)) return true;
             if (established(b, a)) return false;
+            if (extends(a, b)) return true;
+            if (extends(b, a)) return false;
             if (a.known && !b.known) return listed(pa, fa) >= pb;
             if (b.known && !a.known) return pa >= listed(pb, fb);
             if (pa > need * pb) return true;
             if (pa != pb || d != 1) return false;
+            // A tie between a call and one it starts: the longer, its tail read (CallSearchConfig::prefix_tie_longer).
+            if (config_.prefix_tie_longer != 0.0 && (adds_tail(a.base, b.base) || adds_tail(b.base, a.base))) return a.base.size() > b.base.size();
             // A tie: the earlier call, unless they begin on one word (within 1 s; heuristic), where the later is what a correction made of it.
             if (std::abs(a.first_s - b.first_s) <= 1.0) return a.made > b.made;
             return a.first_s < b.first_s;
@@ -1900,6 +2056,34 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         }
     }
     return held;
+}
+
+bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
+    if (config_.extension_ratio <= 0.0 || fragment.known) return false;
+    if (!adds_tail(longer.base, fragment.base)) return false;
+    // The longer call's readings on the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its
+    // longer call) in the window, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the fragment's
+    // word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
+    const auto in_window = [&](const Occurrence& o) { return std::abs(now_s - o.end_s) <= config_.window_s; };
+    const auto counted = [&](const Occurrence& l) {
+        return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && l.covers != fragment.base;
+    };
+    double longer_points = 0.0;
+    for (const Occurrence& l : longer.recent)
+        if (counted(l)) longer_points += l.points;
+    if (longer_points < config_.covers_own_points) return false;
+    // The fragment's points in the window over the band, outside the transmissions those readings of the longer call also read
+    // (overlapping in time): so a call reported on its own carrier is not held where another station names it with a longer
+    // reading (a runner's N6RF D E: N6RFD).
+    double fragment_own = 0.0;
+    for (const Occurrence& f : fragment.recent) {
+        if (!in_window(f)) continue;
+        const bool shared = std::any_of(longer.recent.begin(), longer.recent.end(), [&](const Occurrence& l) {
+            return counted(l) && std::abs(l.freq_hz - f.freq_hz) <= config_.truncation_hz && l.start_s < f.end_s && f.start_s < l.end_s;
+        });
+        if (!shared) fragment_own += f.points;
+    }
+    return longer_points >= config_.extension_ratio * fragment_own;
 }
 
 std::pair<double, double> CallSearch::covered_points(const Candidate& fragment, const Candidate& longer, double freq_hz, double now_s) const {
@@ -1931,7 +2115,7 @@ std::pair<double, double> CallSearch::covered_points(const Candidate& fragment, 
     return {fragment_points, longer_points};
 }
 
-void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
+void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s, const Occurrence* touched) {
     const Support s = support(c, freq_hz, now_s, config_.same_place_hz, true);
     c.best_points = std::max(c.best_points, s.points);
     // Its near variants at this place: which are better supported, and what the weaker add.
@@ -1950,18 +2134,35 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
         if (pool) return !stands(loser, std::min(now_s, loser.last_s));
         return !own_place || winner_best > loser.best_points || !stands_elsewhere(loser, freq_hz, now_s);
     };
+    // The row's first time and flags (CallSearchConfig::row_flags_supported): from an occurrence of the reported call a reading goes
+    // to, at 1 any, at 2 only where no variant holds it; at its report from its occurrences within window_s (1) or those the test
+    // counted (2).
+    const double flags_mode = config_.row_flags_supported;
+    const auto note = [&](double first_s, bool cq, bool de) {
+        c.row_first_s = std::min(c.row_first_s, first_s);
+        c.row_cq = c.row_cq || cq;
+        c.row_de = c.row_de || de;
+    };
     if (held) {
         if (c.reported) {
+            if (touched && flags_mode == 1.0) note(touched->start_s, touched->cq, touched->de);
             if (leaves(c, rival_best)) withdraw(c);
             else update_row(c);
         }
         return;
     }
     if (c.reported) {
+        if (touched && flags_mode != 0.0) note(touched->start_s, touched->cq, touched->de);
         update_row(c);
     } else {
         Support at_report = s;
         if (pool ? stands(c, now_s, true, &at_report) : passes(c, s)) {
+            if (flags_mode >= 2.0) {
+                note(at_report.first_s, at_report.cq, at_report.de);
+            } else if (flags_mode != 0.0) {
+                for (const Occurrence& o : c.recent)
+                    if (std::abs(now_s - o.end_s) <= config_.window_s) note(o.start_s, o.cq, o.de);
+            }
             // Pooled, the test that reports is the test that withdraws (local points can exceed pooled ones: they keep held occurrences
             // within same_place_hz), so a row does not come and go.
             report(c, now_s);
@@ -2012,8 +2213,9 @@ void CallSearch::update_row(const Candidate& c) {
             it->call = form;
         }
     }
+    const bool supported = config_.row_flags_supported != 0.0 && std::isfinite(c.row_first_s);
     it->freq_hz = c.freq_hz;
-    it->first_s = c.first_s;
+    it->first_s = supported ? c.row_first_s : c.first_s;
     it->reported_s = c.reported_s;
     it->last_s = c.last_s;
     it->heard_s = heard_at_place_s(c);
@@ -2022,8 +2224,8 @@ void CallSearch::update_row(const Candidate& c) {
     it->known = c.known;
     it->heard = c.heard;
     it->framed = c.framed;
-    it->cq = c.cq;
-    it->de = c.de;
+    it->cq = config_.row_flags_supported != 0.0 ? c.row_cq : c.cq;
+    it->de = config_.row_flags_supported != 0.0 ? c.row_de : c.de;
 }
 
 void CallSearch::prune(double now_s) {
