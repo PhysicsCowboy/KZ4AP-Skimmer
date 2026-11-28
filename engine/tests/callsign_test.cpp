@@ -1001,10 +1001,9 @@ TEST(CallSearch, WithAListAWordNamedOncePassesOnlyListed) {
 TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefixAndDigit) {
     // short_variant_ratio, 2: K1T beside K1BX at one place, read three times against seven. Off, K1T stands (two edits, a call of
     // three characters: no pair under the rule of edit distance 1). Another prefix and digit, or a weaker rival, holds nothing back.
-    // The element rule off here (element_ratio): K1T's elements are a run of K1BX's (T, B's first dash), so it holds K1T on its
-    // carrier whenever read there as often (below).
-    const auto run = [](CallSearchConfig config, const std::string& rival, int rival_times, bool elements = false) {
-        if (!elements) config.element_ratio = 0.0;
+    // K1T's elements are also a run of K1BX's (T, B's first dash): for the pair, a variant, the element rule asks the short pair's
+    // ratio too, so the measured guard stands with the rule on (the default); where the pair is no variant, it alone decides.
+    const auto run = [](CallSearchConfig config, const std::string& rival, int rival_times) {
         Stage s(config);
         s.born(1, 1000.0);
         double t = 0.0;
@@ -1016,7 +1015,10 @@ TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefi
     EXPECT_FALSE(run(CallSearchConfig{}, "K1BX", 7));
     CallSearchConfig off;
     off.short_variant_ratio = 0.0;
+    off.element_ratio = 0.0;  // with the element rule, no longer a variant, the pair is the rule's: K1BX's 7 hold K1T's 3
     EXPECT_TRUE(run(off, "K1BX", 7));
+    off.element_ratio = 1.0;
+    EXPECT_FALSE(run(off, "K1BX", 7));
     EXPECT_TRUE(run(CallSearchConfig{}, "K2BX", 7));
     EXPECT_TRUE(run(CallSearchConfig{}, "K1BX", 5));
     // The pair's own ratio, not far_variant_ratio: at 3 the rival's 7 points do not reach 3 x 3, at 2 they pass 2 x 3.
@@ -1028,13 +1030,20 @@ TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefi
     two.short_variant_ratio = 2.0;
     two.far_variant_ratio = 3.0;
     EXPECT_FALSE(run(two, "K1BX", 7));
-    // More than two edits apart (K1T and K1BXY, three) is no pair. (K1BXYZ, four, has no US form since call-form-1.)
-    EXPECT_TRUE(run(CallSearchConfig{}, "K1BXY", 7));
-    // With the element rule (the default), a rival whose elements hold K1T's holds it at any distance given as many points on the
-    // carrier: K1BX read 5 times, K1BXY 7; not one read fewer times (2 against 3).
-    EXPECT_FALSE(run(CallSearchConfig{}, "K1BX", 5, true));
-    EXPECT_FALSE(run(CallSearchConfig{}, "K1BXY", 7, true));
-    EXPECT_TRUE(run(CallSearchConfig{}, "K1BX", 2, true));
+    // More than two edits apart (K1T and K1BXY, three) is no pair. (K1BXYZ, four, has no US form since call-form-1.) The element rule
+    // alone holds K1T there (an 11-element cut), at 1:1; with element_short_ratio 2, a call of 3 characters needs twice the points.
+    CallSearchConfig no_elements;
+    no_elements.element_ratio = 0.0;
+    EXPECT_TRUE(run(no_elements, "K1BXY", 7));
+    EXPECT_FALSE(run(CallSearchConfig{}, "K1BXY", 3));
+    CallSearchConfig short_ratio;
+    short_ratio.element_short_ratio = 2.0;
+    EXPECT_TRUE(run(short_ratio, "K1BXY", 5));
+    EXPECT_FALSE(run(short_ratio, "K1BXY", 6));
+    // With element_max_lost 5, K1BXY's 11 elements beyond K1T's hold nothing.
+    CallSearchConfig max_lost;
+    max_lost.element_max_lost = 5.0;
+    EXPECT_TRUE(run(max_lost, "K1BXY", 7));
 }
 
 TEST(Readings, AMaidenheadLocatorGivesNoCall) {
@@ -4535,6 +4544,8 @@ TEST(CallsElem1, TheDefaults) {
     EXPECT_EQ(c.element_ratio, 1.0);
     EXPECT_EQ(c.element_added, 0.0);
     EXPECT_EQ(c.pool_min_place, 0.0);
+    EXPECT_EQ(c.element_max_lost, 0.0);
+    EXPECT_EQ(c.element_short_ratio, 0.0);
 }
 
 TEST(CallsElem1, ElementStringsAndRuns) {
@@ -4610,6 +4621,82 @@ TEST(CallsElem1, ACallHoldingAnothersElementsOnItsCarrierHoldsIt) {
     // Reported first, the fragment is withdrawn once the longer call holds it on the carrier.
     EXPECT_NE(elem_run(0.0, 4, 2, 1000.0, true)->row("EA3U"), nullptr);
     EXPECT_EQ(elem_run(1.0, 4, 2, 1000.0, true)->row("EA3U"), nullptr);
+}
+
+namespace {
+// W5WMQ calls CQ four times on track 1 at 1 000 Hz, then W5E signs twice on track 2 at short_hz (A001's bust in kind): no other rule
+// relates them (three edits, a 1x1 against five characters), so only the carrier path can hold W5E.
+std::unique_ptr<Stage> w5_run(double ratio, double short_hz, int longs = 4) {
+    CallSearchConfig config;
+    config.element_ratio = ratio;
+    auto s = std::make_unique<Stage>(config);
+    s->born(1, 1000.0);
+    s->born(2, short_hz);
+    double t = 0.0;
+    for (int i = 0; i < longs; ++i, t += 20.0) {
+        s->text(1, 1000.0, "CQ W5WMQ ", t);
+        s->search.advance(t + 15.0);
+    }
+    for (int i = 0; i < 2; ++i, t += 20.0) {
+        s->text(2, short_hz, "DE W5E K ", t);
+        s->search.advance(t + 15.0);
+    }
+    s->search.advance(t + 60.0);
+    return s;
+}
+}  // namespace
+
+TEST(CallsElem1, TheCarrierIsTruncationHzEitherSideAcrossBuckets) {
+    // truncation_hz 10: held within 10 Hz either side, also across a bucket's edge (990.1 Hz lies in the bucket below 1 000 Hz's);
+    // beyond, not.
+    EXPECT_NE(w5_run(0.0, 1000.0)->row("W5E"), nullptr);
+    EXPECT_EQ(w5_run(1.0, 1000.0)->row("W5E"), nullptr);
+    EXPECT_EQ(w5_run(1.0, 1009.9)->row("W5E"), nullptr);
+    EXPECT_EQ(w5_run(1.0, 990.1)->row("W5E"), nullptr);
+    EXPECT_NE(w5_run(1.0, 1010.1)->row("W5E"), nullptr);
+    EXPECT_NE(w5_run(1.0, 989.9)->row("W5E"), nullptr);
+    EXPECT_NE(w5_run(1.0, 1000.0)->row("W5WMQ"), nullptr);
+}
+
+TEST(CallsElem1, ATieOnTheCarrierGoesToTheLonger) {
+    // Two CQs of W5WMQ against W5E's two signed readings: 2 points each, at ratio 1 the tie holds W5E.
+    EXPECT_EQ(w5_run(1.0, 1000.0, 2)->row("W5E"), nullptr);
+    EXPECT_NE(w5_run(0.0, 1000.0, 2)->row("W5E"), nullptr);
+}
+
+TEST(CallsElem1, AFragmentReadMoreOftenKeepsBoth) {
+    // A pair related only by elements is judged by the element rule alone: EA3U read five times is not held, and holds nothing.
+    EXPECT_NE(elem_run(1.0, 2, 5)->row("EA3FZT"), nullptr);
+    EXPECT_NE(elem_run(1.0, 2, 5)->row("EA3U"), nullptr);
+}
+
+TEST(CallsElem1, AListedFragmentIsNotHeld) {
+    auto known = std::make_shared<KnownCalls>();
+    known->add("EA3U");
+    Stage s(CallSearchConfig{}, known);
+    s.born(1, 1000.0);
+    double t = 0.0;
+    for (int i = 0; i < 4; ++i, t += 20.0) {
+        s.text(1, 1000.0, "CQ EA3FZT ", t);
+        s.search.advance(t + 15.0);
+    }
+    for (int i = 0; i < 2; ++i, t += 20.0) {
+        s.text(1, 1000.0, "DE EA3U K ", t);
+        s.search.advance(t + 15.0);
+    }
+    s.search.advance(t + 60.0);
+    EXPECT_NE(s.row("EA3U"), nullptr);
+}
+
+TEST(CallsElem1, ElementCutEdgeCases) {
+    EXPECT_FALSE(element_cut("W5WMQ", "W5WMQ"));
+    EXPECT_FALSE(element_cut("W1AWX", "W1AW"));   // longer than L
+    EXPECT_TRUE(element_cut("W1AWX", "W1AW/P"));  // X is the start of the slash's code
+    EXPECT_TRUE(element_cut("K1T", "K1BXY"));
+    EXPECT_FALSE(element_cut("E", "EE"));         // a run of characters
+    EXPECT_TRUE(element_cut("E", "A"));           // one letter inside another
+    EXPECT_FALSE(element_cut("", "W1AW"));
+    EXPECT_EQ(element_string("W1AW/P"), ".--|.----|.-|.--|-..-.|.--.");
 }
 
 TEST(CallsElem1, OneElementAddedOnlyWithTheVariant) {

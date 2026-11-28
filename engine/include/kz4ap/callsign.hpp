@@ -707,6 +707,11 @@ struct CallSearchConfig {
     // transmissions within same_place_hz of it: single readings scattered over the band do not add (0: every occurrence pools). A
     // variant, off: at 2, 76 confirmed calls lost for 129 likely-false ones over the 25 D1a recordings (A.12).
     double pool_min_place = 0.0;
+    // Bounds on the element rule (variants, review of calls-elem-1), each 0 off: when above 0, a cut that loses more than this many
+    // elements (dots and dashes, L's less S's) holds nothing (element_max_lost; 5, a digit's code, measured); and a call S of 3
+    // characters or fewer is held only at this ratio or more (element_short_ratio; 2, short_variant_ratio's value, measured).
+    double element_max_lost = 0.0;
+    double element_short_ratio = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -886,7 +891,8 @@ private:
     // Whether `longer`, extending `fragment`, holds it at this place (CallSearchConfig::extension_ratio).
     bool extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const;
     // Whether `longer`, holding `fragment`'s elements, holds it at this place (CallSearchConfig::element_ratio).
-    bool element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const;
+    // ratio: element_ratio, or for a pair that is also a variant the larger of it and the variant's need.
+    bool element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const;
     // The two sides of those rules at this place: the longer call's points within truncation_hz and window_s (with covers, leaving
     // out its joins that cover the fragment as a whole word), and the fragment's points within window_s over the band outside the
     // transmissions those readings also read.

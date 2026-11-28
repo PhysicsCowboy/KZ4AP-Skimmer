@@ -2091,7 +2091,9 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         // A longer call extending a shorter one on its carrier (CallSearchConfig::extension_ratio).
         const auto extends = [&](const Candidate& a, const Candidate& b) { return prefix && extension_holds(a, b, freq_hz, now_s); };
         // A call whose elements hold the other's on its carrier (CallSearchConfig::element_ratio).
-        const auto cuts = [&](const Candidate& a, const Candidate& b) { return elements && element_holds(a, b, freq_hz, now_s); };
+        // For a pair that is also a variant, at no less than the variant's own need (a short pair's or a far variant's ratio).
+        const double cut_ratio = variant ? std::max(need, config_.element_ratio) : config_.element_ratio;
+        const auto cuts = [&](const Candidate& a, const Candidate& b) { return elements && element_holds(a, b, freq_hz, now_s, cut_ratio); };
         const auto beats = [&](const Candidate& a, double pa, double fa, const Candidate& b, double pb, double fb) {
             if (variant && established(a, b)) return true;
             if (variant && established(b, a)) return false;
@@ -2129,14 +2131,20 @@ bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragm
     return longer_points >= config_.extension_ratio * fragment_own;
 }
 
-bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
+bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const {
     if (config_.element_ratio <= 0.0 || fragment.known) return false;
     if (!element_run(fragment.base, longer.base, fragment.elements, longer.elements, config_.element_added != 0.0)) return false;
+    // Bounds on the cut, variants: at most so many elements lost (element_max_lost), a short call's ratio (element_short_ratio).
+    if (config_.element_max_lost > 0.0) {
+        const auto marks = [](const std::string& e) { return static_cast<double>(e.size() - std::count(e.begin(), e.end(), '|')); };
+        if (marks(longer.elements) - marks(fragment.elements) > config_.element_max_lost) return false;
+    }
+    if (config_.element_short_ratio > 0.0 && fragment.base.size() <= 3) ratio = std::max(ratio, config_.element_short_ratio);
     // A run of elements inside a letter cannot come from a join of whole words (element_run refuses a run of characters), so no
     // reading of the longer call is left out as a cover.
     const auto [longer_points, fragment_own] = carrier_points(longer, fragment, freq_hz, now_s, false);
     if (longer_points < config_.covers_own_points) return false;
-    return longer_points >= config_.element_ratio * fragment_own;
+    return longer_points >= ratio * fragment_own;
 }
 
 std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
