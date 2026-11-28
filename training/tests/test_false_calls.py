@@ -53,6 +53,7 @@ def test_combine_order():
     assert F.combine(_rulings(fcc=F.FALSE, deepcw=F.REAL)) == F.FALSE
     assert F.combine(_rulings(deepcw=F.FALSE, others=F.REAL)) == F.REAL         # real evidence over DeepCW's contrary word
     assert F.combine(_rulings(deepcw=F.FALSE)) == F.FALSE
+    assert F.combine(_rulings(repeats=F.REAL)) == ""                            # repeats alone rule nothing
 
 
 def test_busts_and_coincidence():
@@ -111,11 +112,11 @@ def test_evidence_neighbor_and_places():
           _reading("KB8BGU", 300, 400, "named")]
     idx = F.RecordingIndex(rs)
     row = dict(recording="R", call="KB8BG", ours_freq_hz="100", rbn_class="unspotted", us_license="never", in_scp="0", ours="1")
-    ev = F.evidence(row, "ours", idx, set(), None, [])
+    ev = F.evidence(row, "ours", idx, set(), [])
     assert ev.tx_at_place == 1 and ev.neighbor.startswith("KB8BGU")
     # the longer call is not ruled a bust of its own truncation
     row2 = dict(row, call="KB8BGU", us_license="")
-    ev2 = F.evidence(row2, "ours", idx, {"KB8BG"}, None, [])
+    ev2 = F.evidence(row2, "ours", idx, {"KB8BG"}, [])
     assert ev2.neighbor == "" and ev2.tx_at_place == 3 and ev2.named_near == 1
 
 

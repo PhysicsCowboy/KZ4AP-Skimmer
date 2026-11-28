@@ -1,11 +1,17 @@
 """Milestone D's D1a false-call test: automatic judges of each reported call, calibrated against the owner's ear copy.
 
-    python -m kz4ap_proto.false_calls population --recordings RECS.csv --readings DIR --us-licenses HD.dat [--known MASTER.SCP] --out CALLS.csv
-    python -m kz4ap_proto.false_calls clips --calls CALLS.csv --recordings RECS.csv --readings DIR [--labels-only LABELS.csv] --out JOBS.csv
-    python -m kz4ap_proto.false_calls judge --calls CALLS.csv --recordings RECS.csv --readings DIR [--deepcw DEEPCW.csv] --out JUDGED.csv
+    python -m kz4ap_proto.false_calls population --recordings RECS.csv --us-licenses HD.dat [--known MASTER.SCP] --out CALLS.csv
     python -m kz4ap_proto.false_calls labels --scored-a A.csv --final-b B.csv --key-a KA.csv --key-b KB.csv --out LABELS.csv
+    python -m kz4ap_proto.false_calls clips --calls CALLS.csv --labels LABELS.csv --recordings RECS.csv --readings DIR
+        --us-licenses HD.dat [--known MASTER.SCP] --wavs WAVS.csv --out JOBS.csv
+    python -m kz4ap_proto.false_calls judge --calls CALLS.csv --labels LABELS.csv --recordings RECS.csv --readings DIR
+        --us-licenses HD.dat [--known MASTER.SCP] [--deepcw DEEPCW.csv] --out JUDGED.csv
     python -m kz4ap_proto.false_calls calibrate --judged JUDGED.csv --labels LABELS.csv --out-dir DIR
-    python -m kz4ap_proto.false_calls shares --judged JUDGED.csv --labels LABELS.csv --out-dir DIR
+    python -m kz4ap_proto.false_calls shares --judged JUDGED.csv --labels LABELS.csv --recordings RECS.csv --out-dir DIR [--draws N]
+
+RECS.csv: recording, set, rbn_csv, start_utc, seconds, center_khz, ours_list, cws_spots, cws_open_local_s, from_s (`read_recordings`);
+DIR holds each recording's `kz4ap-calls --readings` file as NAME.csv; WAVS.csv: recording, wav, mirror (where DeepCW's clips are cut);
+DEEPCW.csv: job, text (DeepCW's text of each clip of JOBS.csv, from an outside-decoder harness).
 
 The test (docs/design/2026-09-25-kz4ap-skimmer-design.md, section 3.1, D1a): a program's false share is its false calls divided by its
 calls, pooled over the D1a recordings (1 - precision); a call is one base callsign (calls_score.base_call) reported on one recording.
@@ -32,17 +38,21 @@ TRANSMISSION_GAP_S of the previous one's.
    so the lack of a spot is no evidence (no ruling).
 2. `others`: another station sent C: a reading of C with the role `named` (sent by whoever holds that track, so by C's correspondent)
    within OTHERS_HZ of the place, or a reading of C on another track (between SAME_HZ and OTHERS_HZ from the place): real.
-3. `repeats`: C read at its place (within SAME_HZ) in at least REPEATS_MIN separate transmissions: real.
+3. `repeats`: C read at its place (within SAME_HZ) in at least REPEATS_MIN separate transmissions: real. Calibrated and reported,
+   but not used by `combine` (REAL_JUDGES): a bust a station's fist or a decoder's habit makes is repeated too.
 4. `fcc`: a call of the US form never issued (rbn_judge.us_license `never`): false. `active` is weak alone (a one-edit garble of a
    confirmed US call is an active license 38.1% of the time, decision log 2026-11-19), so it rules nothing by itself.
 5. `neighbor`: a better-supported call B read near C's place (within NEIGHBOR_HZ) and time (within NEIGHBOR_S of a reading of C), B one
    edit from C (calls_score.edit_distance_one) or C a truncation of B (B starts or ends with C, one or two characters longer): false.
    B is better supported when the RBN confirmed it in the window, or it was read in at least NEIGHBOR_RATIO times as many
    transmissions as C and in at least two.
-6. `deepcw`: VE3NEA's DeepCW, run on narrow clips at the readings' (or spots') times and frequencies: real when its text holds C as a
-   word (or a word whose base call is C); false when it does not, but holds a call-shaped word one edit from C or of which C is a
-   truncation; no ruling when it holds neither.
-7. `scp`: C is in MASTER.SCP: real. The evidence is one-sided (owner, 2026-11-19): a call not in it is undecided.
+6. `deepcw`: VE3NEA's DeepCW, run on clips at C's readings' times and frequencies (each clip one reading's time and frequency: up to
+   CLIPS_PER_CALL transmissions, CLIP_BEFORE_S of lead-in, a band of CLIP_BAND_HZ around the station), or, for a CW Skimmer call we
+   never read at its place, at its spots' times and its place +/-40 Hz: real when its text holds C as a word, a word whose base call is
+   C, or C with CW words run onto it (`word_forms`); false when it does not, but holds a call-shaped word one edit from C or of which C
+   is a truncation; no ruling when it holds neither.
+7. `scp`: C is in MASTER.SCP and has at least SCP_MIN_CHARS characters: real. The evidence is one-sided (owner, 2026-11-19): a call
+   not in it is undecided.
 8. `other_program`: the other program reported C on the same recording, at any frequency: real. A second decoder, as DeepCW is, but
    one whose reports are compared, not its text. No frequency is required, since a call is judged as a callsign on a recording (the
    test's unit), and the two programs often place one station differently (a runner's call is also read at its callers' places).
@@ -346,7 +356,7 @@ def _bisect(a: list[float], x: float) -> int:
     return lo
 
 
-def evidence(row: dict, program: str, index: RecordingIndex, rbn_window_calls: set[str], other: dict | None,
+def evidence(row: dict, program: str, index: RecordingIndex, rbn_window_calls: set[str],
              cws_spots: list[CwsSpot]) -> Evidence:
     """The evidence of `program`'s call in population row `row` (see the module's docstring)."""
     c = row["call"]
@@ -393,15 +403,21 @@ def judge_all(ev: Evidence) -> dict[str, str]:
     )
 
 
+# The judges whose `real` counts in the combination. `repeats` is computed and calibrated but rules nothing in it: on the development
+# half of the labels 8 of the 42 calls it ruled real were false (19%), the busts a station's fist or a decoder's habit repeats in every
+# transmission (WB3F, W0H), so alone it is little better than no ruling (decision log, judges-1).
+REAL_JUDGES = ("deepcw", "other_program", "others", "scp")
+
+
 def combine(rulings: dict[str, str]) -> str:
     """The combination rule (fixed before it was applied to the population; docs/decision-log.md, judges-1): the RBN first; then strong
-    evidence of a bust (a better-supported neighbor, a never-issued US call); then any evidence that the call is real; then DeepCW's
-    contrary reading; else no ruling."""
+    evidence of a bust (a better-supported neighbor, a never-issued US call); then any evidence that the call is real (REAL_JUDGES);
+    then DeepCW's contrary reading; else no ruling."""
     if rulings["rbn"] == REAL:
         return REAL
     if rulings["neighbor"] == FALSE or rulings["fcc"] == FALSE:
         return FALSE
-    if any(rulings[j] == REAL for j in ("deepcw", "other_program", "others", "repeats", "scp")):
+    if any(rulings[j] == REAL for j in REAL_JUDGES):
         return REAL
     if rulings["deepcw"] == FALSE:
         return FALSE
@@ -411,10 +427,15 @@ def combine(rulings: dict[str, str]) -> str:
 # ----------------------------------------------------------------------------------------------------------------------------------
 # DeepCW's clips: where to listen for each call.
 
-CLIP_BAND_HZ = 150.0          # Hz: the clip's band, centered on the station (the brief's 100-150 Hz)
-CLIP_BEFORE_S = 10.0          # s of lead-in before a reading's start
+# The band and lead-in were chosen on 120 RBN-confirmed calls none of which is labeled (build/judges-1, dcw_variants.py), never on the
+# owner's labels: DeepCW read the call (its word, `deepcw_ruling` real) in 18 of 120 clips with a 150 Hz band and 10 s of lead-in, 17
+# with 150 Hz and 30 s, 59 with 250 Hz and 10 s, 73 with 2000 Hz and 30 s (D3's setting; and a wrong word, `false`, in 9), and in 1 of
+# 240 control clips 600 Hz away. Its input is a 22-bin strip of +/-129 Hz trained on white noise across it: a band narrower than the
+# strip blinds it. (A decision log entry, judges-1, records the departure from the 100-150 Hz clip first planned.)
+CLIP_BAND_HZ = 2000.0         # Hz: the clip's band, centered on the station
+CLIP_BEFORE_S = 30.0          # s of lead-in before a reading's start
 CLIP_AFTER_S = 4.0            # s after a reading's end (DeepCW emits a character after it ends)
-CLIP_SPOT_BEFORE_S = 14.0     # s before a CW Skimmer spot (it spots after it has read the call)
+CLIP_SPOT_BEFORE_S = 34.0     # s before a CW Skimmer spot (it spots after it has read the call): the call's last seconds and lead-in
 CLIP_SPOT_AFTER_S = 2.0
 CLIPS_PER_CALL = 3            # transmissions listened to: the first, the middle one and the last
 SPOT_OFFSETS_HZ = (-40.0, 0.0, 40.0)  # a spot's place known to +/-50 Hz: three clips side by side
@@ -601,7 +622,7 @@ class Context:
     def evidence(self, subject: dict) -> Evidence:
         row = {k: str(v) for k, v in subject["row"].items()}
         n = row["recording"]
-        return evidence(row, subject["program"], self.index[n], self.rbn_window[n], None, self.spots[n])
+        return evidence(row, subject["program"], self.index[n], self.rbn_window[n], self.spots[n])
 
 
 def job_id(recording: str, program: str, call: str, i: int) -> str:
@@ -879,11 +900,15 @@ def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, s
             sims_out, sims_in, sims_none = [], [], []
             for _ in range(draws):
                 f_unconf = f_none = 0.0
+                drawn = {}   # one draw per set of labels in a replicate, however many cells fall back on it
                 for kk, m in n_cell.items():
                     if kk[2] == "rbn":
                         continue
-                    a, b, _ = rate_counts(k, kk)
-                    q = rng.betavariate(a + 0.5, b - a + 0.5)
+                    a, b, src = rate_counts(k, kk)
+                    sk = (src, kk[0] if src == "own" else "", kk[1] if src != "all strata" else "", kk[2])
+                    if sk not in drawn:
+                        drawn[sk] = rng.betavariate(a + 0.5, b - a + 0.5)
+                    q = drawn[sk]
                     if kk[2] == "none":
                         f_none += m * q
                     else:
@@ -945,8 +970,11 @@ def shares_main(args) -> int:
     rows = joined(judged, labels)
     k = label_counts(rows)
     hits = total = 0
+    cache = {}
     for rec in read_recordings(args.recordings):
-        h, t = coincidence(rbn_classes(RJ.read_rbn(rec.rbn_csv), rec.window)[0])
+        if rec.rbn_csv not in cache:
+            cache[rec.rbn_csv] = RJ.read_rbn(rec.rbn_csv)
+        h, t = coincidence(set(rbn_classes(cache[rec.rbn_csv], rec.window)[0]))
         hits, total = hits + h, total + t
     p = hits / total
     print(f"RBN coincidence: {hits} of {total} misreadings of window calls are window calls themselves ({100 * p:.3f}%)")
