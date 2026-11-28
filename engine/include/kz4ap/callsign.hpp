@@ -698,7 +698,7 @@ struct CallSearchConfig {
     // majority, ties to L: derived there for equal chances of elements lost and added (q = s), a cautious choice; the evidence that losses
     // are the likelier is indirect (A.12). A pair that is also a variant is held only at its own need too (held_at). The
     // relation: the element kind of highest likelihood ratio against chance (A.12). On by
-    // measurement: over the 25 D1a recordings no confirmed call lost, 17 likely-false calls fewer (A.12).
+    // measurement: over the 25 D1a recordings no confirmed call lost, 16 likely-false calls fewer (A.12).
     double element_ratio = 1.0;
     // When not 0, element_cut also takes S with one element added (taken out, or turned back into the letter gap it filled: B5A in
     // NE5A). A variant, off: measured weaker than a cut before D1a was read; beside the rule, 2 confirmed calls lost for 4
@@ -710,7 +710,8 @@ struct CallSearchConfig {
     double pool_min_place = 0.0;
     // Bounds on the element rule (variants, review of calls-elem-1), each 0 off: when above 0, a cut that loses more than this many
     // elements (dots and dashes, L's less S's) holds nothing (element_max_lost; 5, a digit's code, measured); and a call S of 3
-    // characters or fewer is held only at this ratio or more (element_short_ratio; 2, short_variant_ratio's value, measured).
+    // characters or fewer is held only at this ratio or more (element_short_ratio; 2, short_variant_ratio's value, measured). Both
+    // off by measurement: at 5, 7 likely-false calls back and no confirmed one; at 2, no list of the 25 D1a recordings changed (A.12).
     double element_max_lost = 0.0;
     double element_short_ratio = 0.0;
 };
