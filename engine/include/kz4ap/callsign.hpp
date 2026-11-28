@@ -687,6 +687,33 @@ struct CallSearchConfig {
     // them) and, while it is reported, those a reading goes to where no variant holds it. Across reports the earliest time and any
     // flag stay. At 0, from every reading of the call, at any place and time (the rule before).
     double row_flags_supported = 0.0;
+    // ---- Busts at the level of Morse elements (calls-elem-1; the owner's ear on clip set A: elements lost in a fade at one letter).
+    // Each a setting; at 0 the rule before.
+    //
+    // When above 0, a call L whose elements hold an unlisted call S's as a run (element_cut: each letter's dots and dashes with its
+    // letter gaps; S's run may start and end inside one of L's letters, W5E in W5WMQ, B0T in E70T), S not a run of L's characters,
+    // holds S at a place when L's points there (within truncation_hz and window_s) reach covers_own_points and at least
+    // element_ratio times S's points within window_s over the band outside the transmissions those readings of L also read (time
+    // overlap within truncation_hz), as extension_ratio weighs a tail; then S does not hold L there. At 1, the extension rule's
+    // majority, ties to L: derived there for equal chances of elements lost and added (q = s), a cautious choice; the evidence that losses
+    // are the likelier is indirect (A.12). A pair that is also a variant is held only at its own need too (held_at). The
+    // relation: the element kind of highest likelihood ratio against chance (A.12). On by
+    // measurement: over the 25 D1a recordings no confirmed call lost, 16 likely-false calls fewer (A.12).
+    double element_ratio = 1.0;
+    // When not 0, element_cut also takes S with one element added (taken out, or turned back into the letter gap it filled: B5A in
+    // NE5A). A variant, off: measured weaker than a cut before D1a was read; beside the rule, 2 confirmed calls lost for 4
+    // likely-false ones (A.12).
+    double element_added = 0.0;
+    // When 2 or more, an unlisted call's occurrence pools over the band (pool_places) only when the call has at least this many
+    // transmissions within same_place_hz of it: single readings scattered over the band do not add (0: every occurrence pools). A
+    // variant, off: at 2, 76 confirmed calls lost for 129 likely-false ones over the 25 D1a recordings (A.12).
+    double pool_min_place = 0.0;
+    // Bounds on the element rule (variants, review of calls-elem-1), each 0 off: when above 0, a cut that loses more than this many
+    // elements (dots and dashes, L's less S's) holds nothing (element_max_lost; 5, a digit's code, measured); and a call S of 3
+    // characters or fewer is held only at this ratio or more (element_short_ratio; 2, short_variant_ratio's value, measured). Both
+    // off by measurement: at 5, 7 likely-false calls back and no confirmed one; at 2, no list of the 25 D1a recordings changed (A.12).
+    double element_max_lost = 0.0;
+    double element_short_ratio = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -697,6 +724,13 @@ double noise_text_nats(std::string_view base);
 // (an edge), or one letter for another whose code differs by one element at its start or end (E for I, W for M, V for U) or by one
 // element flipped (A for N), or a letter added or dropped at either end.
 bool morse_near(std::string_view a, std::string_view b);
+// A call's Morse elements, each letter's dots and dashes, letters separated by '|' (a letter gap): W5E ".--|.....|."; empty when a
+// character has no code.
+std::string element_string(std::string_view base);
+// Whether `shorter`'s elements are a run of `longer`'s, shorter and not a run of its characters (the run starts or ends inside a
+// letter: W5E in W5WMQ, N7V in KC7V, B0T in E70T); with added, also with one of shorter's elements taken out or turned back into a
+// letter gap (B5A in NE5A). CallSearchConfig::element_ratio.
+bool element_cut(std::string_view shorter, std::string_view longer, bool added = false);
 
 // One line of the list.
 struct CallRow {
@@ -814,6 +848,9 @@ private:
         bool unusual = false;
         bool prefix_digit = false;
         bool cw_word = false;
+        // Its Morse elements (element_string) and the carrier buckets it has occurrences in (CallSearchConfig::element_ratio).
+        std::string elements;
+        std::vector<std::int64_t> carriers;
     };
     struct TrackText {
         std::vector<DecodedSymbol> symbols;  // kept: from the context before what has been read
@@ -855,6 +892,14 @@ private:
     void evaluate(Candidate& candidate, double freq_hz, double now_s, const Occurrence* touched = nullptr);
     // Whether `longer`, extending `fragment`, holds it at this place (CallSearchConfig::extension_ratio).
     bool extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const;
+    // Whether `longer`, holding `fragment`'s elements, holds it at this place (CallSearchConfig::element_ratio).
+    // ratio: element_ratio, or for a pair that is also a variant the larger of it and the variant's need.
+    bool element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const;
+    // The two sides of those rules at this place: the longer call's points within truncation_hz and window_s (with covers, leaving
+    // out its joins that cover the fragment as a whole word), and the fragment's points within window_s over the band outside the
+    // transmissions those readings also read.
+    std::pair<double, double> carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
+                                             bool covers) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
     // With forms, an occurrence a reported longer call contains is weighed down in Support::truncation_points; without, none is (cheaper).
@@ -925,8 +970,15 @@ private:
     std::set<std::string> bases_;
     void index_add(const std::string& base);
     void index_remove(const std::string& base);
-    // Every other candidate within two edits of this one, or starting it, or starting with it, in the order of their first readings.
-    std::vector<Candidate*> near_candidates(const Candidate& candidate);
+    // The candidates with an occurrence in each carrier bucket, truncation_hz wide (CallSearchConfig::element_ratio): those on a
+    // call's carrier, whatever their characters.
+    std::unordered_map<std::int64_t, std::vector<std::string>> carrier_index_;
+    std::int64_t carrier_bucket(double freq_hz) const;
+    void carrier_add(Candidate& candidate, double freq_hz);
+    void carrier_remove(const Candidate& candidate);
+    // Every other candidate within two edits of this one, or starting it, or starting with it, and with element_ratio those with an
+    // occurrence within truncation_hz of freq_hz, in the order of their first readings.
+    std::vector<Candidate*> near_candidates(const Candidate& candidate, double freq_hz);
     std::vector<CallRow> rows_;
     std::uint64_t version_ = 0;
     std::uint64_t withdrawn_ = 0;

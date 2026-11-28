@@ -326,6 +326,41 @@ bool morse_near(std::string_view a, std::string_view b) {
     return l.size() == s.size() + 1 && (l.starts_with(s) || l.ends_with(s));
 }
 
+std::string element_string(std::string_view base) {
+    std::string out;
+    for (std::size_t i = 0; i < base.size(); ++i) {
+        const std::string_view code = morse::encode(base.substr(i, 1));
+        if (code.empty()) return {};
+        if (i > 0) out += '|';
+        out += code;
+    }
+    return out;
+}
+
+namespace {
+// element_cut on element strings already made.
+bool element_run(std::string_view shorter, std::string_view longer, const std::string& es, const std::string& el, bool added) {
+    if (es.empty() || el.empty() || longer.find(shorter) != std::string_view::npos) return false;  // a run of its characters: not here
+    if (es.size() < el.size() && el.find(es) != std::string::npos) return true;
+    if (!added) return false;
+    // One element added: taken out (the letters around it rejoin as one), or turned back into the letter gap it filled.
+    for (std::size_t i = 0; i < es.size(); ++i) {
+        if (es[i] == '|') continue;
+        std::string out = es;
+        out.erase(i, 1);
+        if (!out.empty() && out.size() < el.size() && el.find(out) != std::string::npos) return true;
+        std::string gap = es;
+        gap[i] = '|';
+        if (el.find(gap) != std::string::npos) return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool element_cut(std::string_view shorter, std::string_view longer, bool added) {
+    return element_run(shorter, longer, element_string(shorter), element_string(longer), added);
+}
+
 namespace {
 // A word that may stand for a keyword a decoder garbled: not the keyword itself, nor any other, nor a tiny word.
 bool may_garble(std::string_view w) { return !w.empty() && !is_keyword(w) && !tiny_word(w) && !is_prosign(w); }
@@ -1578,6 +1613,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
         index_add(r.base);
         c.base = r.base;
         c.made = ++made_;
+        if (config_.element_ratio > 0.0) c.elements = element_string(r.base);
         c.known = known_ && known_->contains(r.base);
         c.first_s = r.start_s;
     }
@@ -1653,6 +1689,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     c.covers = c.covers || !r.covers.empty();
     c.recent.push_back(o);
     while (!c.recent.empty() && r.end_s - c.recent.front().end_s > config_.window_s) c.recent.pop_front();
+    if (config_.element_ratio > 0.0) carrier_add(c, freq_hz);
     ++c.count;
     ++c.forms[r.full];
     c.last_s = std::max(c.last_s, r.end_s);
@@ -1886,6 +1923,22 @@ CallSearch::Support CallSearch::pooled_support(const Candidate& c, double now_s,
         if (span && (o.start_s < span->first || o.start_s > span->second)) continue;
         if (held ? (*held)[k] != 0 : held_at(c, o.freq_hz, now_s, nullptr, nullptr)) continue;
         counted.push_back(&o);
+    }
+    // Pooled over the band, an unlisted call's single readings at a place do not add (CallSearchConfig::pool_min_place): an occurrence
+    // counts when the call has pool_min_place transmissions (no overlap in time) among those counted within same_place_hz of it.
+    if (config_.pool_min_place >= 2.0 && !c.known && !place_hz) {
+        std::vector<const Occurrence*> placed;
+        for (const Occurrence* o : counted) {
+            double transmissions = 1.0;
+            for (const Occurrence* p : counted)
+                if (p != o && std::abs(p->freq_hz - o->freq_hz) <= config_.same_place_hz && !(p->start_s < o->end_s && o->start_s < p->end_s))
+                    transmissions += 1.0;
+            if (transmissions >= config_.pool_min_place) placed.push_back(o);
+        }
+        counted.swap(placed);
+    }
+    for (const Occurrence* op : counted) {
+        const Occurrence& o = *op;
         s.first_s = std::min(s.first_s, o.start_s);
         s.cq = s.cq || o.cq;
         s.de = s.de || o.de;
@@ -1980,7 +2033,7 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
     bool held = false;
     const Support mine_s = support(c, freq_hz, now_s, config_.variant_hz);
     const double mine = mine_s.points;
-    for (Candidate* rival : near_candidates(c)) {
+    for (Candidate* rival : near_candidates(c, freq_hz)) {
         Candidate& other = *rival;
         if (&other == &c || other.recent.empty()) continue;
         // An unlisted call of a form with its own bar, not yet reported, holds nothing back (CallSearchConfig::form_rival_reported);
@@ -1992,7 +2045,12 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         const int limit = short_pair ? 2 : limit_for(std::min(c.base.size(), other.base.size()));
         const bool prefix = config_.prefix_held != 0.0 && (c.base.starts_with(other.base) || other.base.starts_with(c.base));
         const int distance = edit_distance(c.base, other.base, limit);  // cheap when the lengths differ by more than limit
-        if (distance > limit && !prefix) continue;
+        // One call's elements a run of the other's (CallSearchConfig::element_ratio): judged by that rule alone when not a variant.
+        const bool added = config_.element_added != 0.0;
+        const bool elements = config_.element_ratio > 0.0 && (element_run(c.base, other.base, c.elements, other.elements, added) ||
+                                                              element_run(other.base, c.base, other.elements, c.elements, added));
+        const bool variant = distance <= limit || prefix;
+        if (!variant && !elements) continue;
         // Its occurrences' span must come within variant_s of now, on either side (now is a loser's last reading when a withdrawal is
         // judged). Tested after the distance, which rules out nearly every candidate at less cost than this scan.
         const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
@@ -2032,11 +2090,18 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         };
         // A longer call extending a shorter one on its carrier (CallSearchConfig::extension_ratio).
         const auto extends = [&](const Candidate& a, const Candidate& b) { return prefix && extension_holds(a, b, freq_hz, now_s); };
+        // A call whose elements hold the other's on its carrier (CallSearchConfig::element_ratio).
+        // For a pair that is also a variant, at no less than the variant's own need (a short pair's or a far variant's ratio).
+        const double cut_ratio = variant ? std::max(need, config_.element_ratio) : config_.element_ratio;
+        const auto cuts = [&](const Candidate& a, const Candidate& b) { return elements && element_holds(a, b, freq_hz, now_s, cut_ratio); };
         const auto beats = [&](const Candidate& a, double pa, double fa, const Candidate& b, double pb, double fb) {
-            if (established(a, b)) return true;
-            if (established(b, a)) return false;
+            if (variant && established(a, b)) return true;
+            if (variant && established(b, a)) return false;
             if (extends(a, b)) return true;
             if (extends(b, a)) return false;
+            if (cuts(a, b)) return true;
+            if (cuts(b, a)) return false;
+            if (!variant) return false;
             if (a.known && !b.known) return listed(pa, fa) >= pb;
             if (b.known && !a.known) return pa >= listed(pb, fb);
             if (pa > need * pb) return true;
@@ -2061,17 +2126,40 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
 bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
     if (config_.extension_ratio <= 0.0 || fragment.known) return false;
     if (!adds_tail(longer.base, fragment.base)) return false;
+    const auto [longer_points, fragment_own] = carrier_points(longer, fragment, freq_hz, now_s, true);
+    if (longer_points < config_.covers_own_points) return false;
+    return longer_points >= config_.extension_ratio * fragment_own;
+}
+
+bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const {
+    if (config_.element_ratio <= 0.0 || fragment.known) return false;
+    if (!element_run(fragment.base, longer.base, fragment.elements, longer.elements, config_.element_added != 0.0)) return false;
+    // Bounds on the cut, variants: at most so many elements lost (element_max_lost), a short call's ratio (element_short_ratio).
+    if (config_.element_max_lost > 0.0) {
+        const auto marks = [](const std::string& e) { return static_cast<double>(e.size() - std::count(e.begin(), e.end(), '|')); };
+        if (marks(longer.elements) - marks(fragment.elements) > config_.element_max_lost) return false;
+    }
+    if (config_.element_short_ratio > 0.0 && fragment.base.size() <= 3) ratio = std::max(ratio, config_.element_short_ratio);
+    // A run of elements inside a letter cannot come from a join of whole words (element_run refuses a run of characters), so no
+    // reading of the longer call is left out as a cover.
+    const auto [longer_points, fragment_own] = carrier_points(longer, fragment, freq_hz, now_s, false);
+    if (longer_points < config_.covers_own_points) return false;
+    return longer_points >= ratio * fragment_own;
+}
+
+std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
+                                                     bool covers) const {
     // The longer call's readings on the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its
-    // longer call) in the window, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the fragment's
-    // word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
+    // longer call) in the window; with covers, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the
+    // fragment's word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
     const auto in_window = [&](const Occurrence& o) { return std::abs(now_s - o.end_s) <= config_.window_s; };
     const auto counted = [&](const Occurrence& l) {
-        return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && l.covers != fragment.base;
+        return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && (!covers || l.covers != fragment.base);
     };
     double longer_points = 0.0;
     for (const Occurrence& l : longer.recent)
         if (counted(l)) longer_points += l.points;
-    if (longer_points < config_.covers_own_points) return false;
+    if (longer_points < config_.covers_own_points) return {longer_points, 0.0};
     // The fragment's points in the window over the band, outside the transmissions those readings of the longer call also read
     // (overlapping in time): so a call reported on its own carrier is not held where another station names it with a longer
     // reading (a runner's N6RF D E: N6RFD).
@@ -2083,7 +2171,7 @@ bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragm
         });
         if (!shared) fragment_own += f.points;
     }
-    return longer_points >= config_.extension_ratio * fragment_own;
+    return {longer_points, fragment_own};
 }
 
 std::pair<double, double> CallSearch::covered_points(const Candidate& fragment, const Candidate& longer, double freq_hz, double now_s) const {
@@ -2238,6 +2326,7 @@ void CallSearch::prune(double now_s) {
         Candidate& c = it->second;
         if (!c.reported && now_s - c.last_s > keep) {
             index_remove(c.base);
+            carrier_remove(c);
             it = candidates_.erase(it);
         } else {
             ++it;
@@ -2260,13 +2349,42 @@ void CallSearch::index_remove(const std::string& base) {
     bases_.erase(base);
 }
 
-std::vector<CallSearch::Candidate*> CallSearch::near_candidates(const Candidate& c) {
+std::int64_t CallSearch::carrier_bucket(double freq_hz) const {
+    return static_cast<std::int64_t>(std::floor(freq_hz / std::max(config_.truncation_hz, 1e-3)));
+}
+
+void CallSearch::carrier_add(Candidate& c, double freq_hz) {
+    const std::int64_t b = carrier_bucket(freq_hz);
+    if (std::find(c.carriers.begin(), c.carriers.end(), b) != c.carriers.end()) return;
+    c.carriers.push_back(b);
+    carrier_index_[b].push_back(c.base);
+}
+
+void CallSearch::carrier_remove(const Candidate& c) {
+    for (const std::int64_t b : c.carriers) {
+        const auto it = carrier_index_.find(b);
+        if (it == carrier_index_.end()) continue;
+        std::erase(it->second, c.base);
+        if (it->second.empty()) carrier_index_.erase(it);
+    }
+}
+
+std::vector<CallSearch::Candidate*> CallSearch::near_candidates(const Candidate& c, double freq_hz) {
     std::vector<Candidate*> out;
     const auto take = [&](const std::string& base) {
         if (base == c.base) return;
         const auto it = candidates_.find(base);
         if (it != candidates_.end()) out.push_back(&it->second);
     };
+    // On its carrier (CallSearchConfig::element_ratio): the buckets within truncation_hz of the place, whose calls the rule tests.
+    if (config_.element_ratio > 0.0) {
+        const std::int64_t b = carrier_bucket(freq_hz);
+        for (std::int64_t k = b - 1; k <= b + 1; ++k) {
+            const auto it = carrier_index_.find(k);
+            if (it == carrier_index_.end()) continue;
+            for (const std::string& base : it->second) take(base);
+        }
+    }
     for (const std::string& key : deletion_keys(c.base)) {
         const auto it = near_index_.find(key);
         if (it == near_index_.end()) continue;
