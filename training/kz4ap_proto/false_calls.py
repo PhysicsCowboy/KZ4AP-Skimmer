@@ -677,7 +677,7 @@ def main(argv: list[str] | None = None) -> int:
             a.add_argument("--wavs", required=True, help="recording,wav,mirror: each recording's I/Q file where DeepCW runs")
         else:
             a.add_argument("--clips", help="the clip jobs (clips' --out)")
-            a.add_argument("--deepcw", help="DeepCW's texts of the clips (job,text,...)")
+            a.add_argument("--deepcw", nargs="+", default=[], help="DeepCW's texts of the clips (job,text,...), one or more files")
     a = sub.add_parser("calibrate")
     a.add_argument("--judged", required=True)
     a.add_argument("--labels", required=True)
@@ -719,8 +719,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(subs)} calls, {len(jobs)} clips, {sum(float(j['t1_s']) - float(j['t0_s']) for j in jobs):.0f} s of audio")
             return 0
         texts = defaultdict(list)
-        if args.deepcw:
-            for r in read_csv(args.deepcw):
+        for path in args.deepcw:
+            for r in read_csv(path):
                 rec, prog, call, _ = r["job"].split("|")
                 texts[(rec, prog, call)].append(r["text"])
         out = []
