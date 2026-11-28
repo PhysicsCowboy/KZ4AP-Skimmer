@@ -1,6 +1,5 @@
-"""D1a's false-call judges: their parts, the combination rule, the labels' split, the calibration's intervals and the shares."""
-
-import csv
+"""D1a's false-call judges: their parts, the combination rule, the labels' split and places, the calibration's intervals and the
+shares. Every call and text here is made up (W1ABC-like forms); no decoded on-air text."""
 
 import pytest
 
@@ -16,12 +15,12 @@ def test_transmissions_split_on_gaps():
 
 
 def test_truncation_and_related():
-    assert F.truncation_of("KB8BG", "KB8BGU")
+    assert F.truncation_of("KX9XJ", "KX9XJQ")
     assert F.truncation_of("N0Z", "N0ZTA")                        # two characters
     assert not F.truncation_of("N0Z", "N0ZTAB")                   # three: too far
-    assert F.truncation_of("B8BGU", "KB8BGU")                     # cut at the front
-    assert not F.truncation_of("KB8BGU", "KB8BG")
-    assert F.related("W1ABD", "W1ABC") and F.related("KB8BG", "KB8BGU") and not F.related("W1ABC", "K2XYZ")
+    assert F.truncation_of("X9XJQ", "KX9XJQ")                     # cut at the front
+    assert not F.truncation_of("KX9XJQ", "KX9XJ")
+    assert F.related("W1ABD", "W1ABC") and F.related("KX9XJ", "KX9XJQ") and not F.related("W1ABC", "K2XYZ")
 
 
 def test_word_forms_strip_cw_words():
@@ -32,15 +31,15 @@ def test_word_forms_strip_cw_words():
 
 
 def test_deepcw_ruling():
-    assert F.deepcw_ruling("N1LN", ["CQ CQ DE N1 LN N1LN C"]) == (F.REAL, "N1LN")
-    assert F.deepcw_ruling("N1LN", ["VV DEN1LN V"]) == (F.REAL, "DEN1LN")
-    assert F.deepcw_ruling("KB8BG", ["CQ KB8BGU KB8BGU"]) == (F.FALSE, "KB8BGU")   # a truncation of what DeepCW read
+    assert F.deepcw_ruling("W9XQZ", ["CQ CQ DE W9 XQZ W9XQZ K"]) == (F.REAL, "W9XQZ")
+    assert F.deepcw_ruling("W9XQZ", ["EE DEW9XQZ E"]) == (F.REAL, "DEW9XQZ")
+    assert F.deepcw_ruling("KX9XJ", ["CQ KX9XJQ KX9XJQ"]) == (F.FALSE, "KX9XJQ")   # a truncation of what DeepCW read
     assert F.deepcw_ruling("W1ABD", ["DE W1ABC K"]) == (F.FALSE, "W1ABC")
-    assert F.deepcw_ruling("W1ABC", ["4?5CQ.P/8P."]) == ("", "")
+    assert F.deepcw_ruling("W1ABC", ["5?TT.E/9Q."]) == ("", "")
     assert F.deepcw_ruling("W1ABC", ["W1ABD", "W1ABC"]) == (F.REAL, "W1ABC")       # real anywhere wins
-    assert F.deepcw_ruling("K4MW", ["K 4 M W K 4 M"]) == (F.REAL, "K 4 M W")       # spaced apart, joined
-    assert F.deepcw_ruling("K4MIL", ["KIMA DE K4 MIL GU"]) == (F.REAL, "K4 MIL")
-    assert F.deepcw_ruling("K4MW", ["K 4 M"]) == ("", "")                           # joins never make a false ruling
+    assert F.deepcw_ruling("K7QXW", ["K7 Q X W K 7 Q"]) == (F.REAL, "K7 Q X W")      # spaced apart, joined
+    assert F.deepcw_ruling("K7QXL", ["TTE DE K7 QXL EE"]) == (F.REAL, "K7 QXL")
+    assert F.deepcw_ruling("K7QXW", ["K 7 Q"]) == ("", "")                           # joins never make a false ruling
 
 
 def _rulings(**kw):
@@ -57,6 +56,14 @@ def test_combine_order():
     assert F.combine(_rulings(deepcw=F.FALSE, others=F.REAL)) == F.REAL         # real evidence over DeepCW's contrary word
     assert F.combine(_rulings(deepcw=F.FALSE)) == F.FALSE
     assert F.combine(_rulings(repeats=F.REAL)) == ""                            # repeats alone rule nothing
+
+
+def test_combine_fcc_guard(monkeypatch):
+    # an active license with other real evidence is not overruled by a neighbor; without that evidence it is
+    assert F.combine(_rulings(neighbor=F.FALSE, others=F.REAL, fcc_active="1")) == F.REAL
+    assert F.combine(_rulings(neighbor=F.FALSE, fcc_active="1")) == F.FALSE
+    monkeypatch.setattr(F, "NEIGHBOR_FCC_GUARD", False)
+    assert F.combine(_rulings(neighbor=F.FALSE, others=F.REAL, fcc_active="1")) == F.FALSE
 
 
 def test_busts_and_coincidence():
@@ -78,18 +85,18 @@ def test_clopper_pearson():
 def test_cws_spots_and_readings(tmp_path):
     spots = tmp_path / "spots.txt"
     spots.write_text("11:18:10.1 Welcome\n"
-                     "11:18:23.6 DX de -#:            5.5  N1LN           49 dB  29 WPM  DE            0000Z\n"
-                     "11:18:34.5 DX de -#:           -2.2  KO4VW/P        26 dB  39 WPM  CQ            0000Z\n"
-                     "11:18:40.0 DX de -#:           -2.2  KO4VW          26 dB  39 WPM                0000Z\n", encoding="latin-1")
+                     "11:18:23.6 DX de -#:            5.5  W9XQZ          49 dB  29 WPM  DE            0000Z\n"
+                     "11:18:34.5 DX de -#:           -2.2  K8QQJ/P        26 dB  39 WPM  CQ            0000Z\n"
+                     "11:18:40.0 DX de -#:           -2.2  K8QQJ          26 dB  39 WPM                0000Z\n", encoding="latin-1")
     s = F.read_cws_spots(spots, open_local_s=11 * 3600 + 18 * 60 + 10.0, from_s=100.0)
     assert [(x.base, round(x.t_s, 1), x.freq_hz, x.tag) for x in s] == [
-        ("N1LN", 113.6, 5500.0, "DE"), ("KO4VW", 124.5, -2200.0, "CQ"), ("KO4VW", 130.0, -2200.0, "")]
+        ("W9XQZ", 113.6, 5500.0, "DE"), ("K8QQJ", 124.5, -2200.0, "CQ"), ("K8QQJ", 130.0, -2200.0, "")]
     rd = tmp_path / "r.csv"
     rd.write_text("call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,loose_frame,cq,de\n"
-                  "N1LN,whole,sender,1,9.5,11,5507,-1,1,0,1,1\nT5IE,whole,unknown,0,1,2,6600,-1,0,0,0,0\n"
+                  "W9XQZ,whole,sender,1,9.5,11,5507,-1,1,0,1,1\nT5QQ,whole,unknown,0,1,2,6600,-1,0,0,0,0\n"
                   "5NN,whole,unknown,0,3,4,1,-1,0,0,0,0\n", encoding="utf-8")
     r = F.read_readings(rd, from_s=10.0)
-    assert [(x.base, x.start_s, x.role) for x in r] == [("T5IE", 11.0, "unknown"), ("N1LN", 19.5, "sender")]
+    assert [(x.base, x.start_s, x.role) for x in r] == [("T5QQ", 11.0, "unknown"), ("W9XQZ", 19.5, "sender")]
 
 
 def _ev(**kw):
@@ -101,9 +108,11 @@ def _ev(**kw):
 
 def test_judge_all():
     j = F.judge_all(_ev(rbn_class="rbn_window", us_license="never", in_scp=True, tx_at_place=2, named_near=1, other_program=True))
-    assert j == dict(rbn=F.REAL, others=F.REAL, repeats=F.REAL, fcc=F.FALSE, neighbor="", deepcw="", scp=F.REAL, other_program=F.REAL)
-    assert F.judge_all(_ev(call="HA8A", in_scp=True))["scp"] == ""          # under SCP_MIN_CHARS: no ruling
+    assert j == dict(rbn=F.REAL, others=F.REAL, repeats=F.REAL, fcc=F.FALSE, neighbor="", deepcw="", scp=F.REAL, other_program=F.REAL,
+                     fcc_active="")
+    assert F.judge_all(_ev(call="HQ9X", in_scp=True))["scp"] == ""          # under SCP_MIN_CHARS: no ruling
     assert F.judge_all(_ev(neighbor="W1ABD (RBN-confirmed)"))["neighbor"] == F.FALSE
+    assert F.judge_all(_ev())["fcc_active"] == "1"
 
 
 def _reading(base, t, f, role="unknown"):
@@ -111,16 +120,46 @@ def _reading(base, t, f, role="unknown"):
 
 
 def test_evidence_neighbor_and_places():
-    rs = [_reading("KB8BG", 10, 100), _reading("KB8BGU", 30, 102), _reading("KB8BGU", 60, 101), _reading("KB8BGU", 90, 100),
-          _reading("KB8BGU", 300, 400, "named")]
+    rs = [_reading("KX9XJ", 10, 100), _reading("KX9XJQ", 30, 102), _reading("KX9XJQ", 60, 101), _reading("KX9XJQ", 90, 100),
+          _reading("KX9XJQ", 300, 400, "named")]
     idx = F.RecordingIndex(rs)
-    row = dict(recording="R", call="KB8BG", ours_freq_hz="100", rbn_class="unspotted", us_license="never", in_scp="0", ours="1")
-    ev = F.evidence(row, "ours", idx, set(), [])
-    assert ev.tx_at_place == 1 and ev.neighbor.startswith("KB8BGU")
-    # the longer call is not ruled a bust of its own truncation
-    row2 = dict(row, call="KB8BGU", us_license="")
-    ev2 = F.evidence(row2, "ours", idx, {"KB8BG"}, [])
+    row = dict(recording="R", call="KX9XJ", ours_freq_hz="100", rbn_class="unspotted", us_license="never", in_scp="0", ours="1")
+    ev = F.evidence(row, "ours", idx, set(), [], reported={"KX9XJ", "KX9XJQ"})
+    assert ev.tx_at_place == 1 and ev.neighbor.startswith("KX9XJQ")
+    # a neighbor must be a reported call (or the RBN's): read but never reported, it rules nothing
+    assert F.evidence(row, "ours", idx, set(), [], reported={"KX9XJ"}).neighbor == ""
+    assert F.evidence(row, "ours", idx, {"KX9XJQ"}, [], reported={"KX9XJ"}).neighbor == "KX9XJQ (RBN-confirmed)"
+    # the longer call is not ruled a bust of its own truncation; the named reading 300 Hz away is another station sending it
+    row2 = dict(row, call="KX9XJQ", us_license="")
+    ev2 = F.evidence(row2, "ours", idx, {"KX9XJ"}, [], reported={"KX9XJ", "KX9XJQ"})
     assert ev2.neighbor == "" and ev2.tx_at_place == 3 and ev2.named_near == 1
+    # judged at a labeled clip's place instead of the list's
+    ev3 = F.evidence(row2, "ours", idx, set(), [], place_hz=400.0)
+    assert ev3.place_hz == 400.0 and ev3.tx_at_place == 0 and len(ev3.at_place) == 1
+
+
+def test_support_leaves_named_out(monkeypatch):
+    idx = F.RecordingIndex([_reading("W1ABC", 0, 100, "named"), _reading("W1ABC", 30, 100), _reading("W1ABC", 60, 100, "named")])
+    assert idx.support("W1ABC", 100.0) == 1
+    monkeypatch.setattr(F, "NEIGHBOR_SUPPORT_NAMED", True)
+    assert idx.support("W1ABC", 100.0) == 3
+
+
+def test_others_modes(monkeypatch):
+    rs = [_reading("W1ABC", 10, 100), _reading("W1ABC", 50, 200), _reading("W1ABC", 90, 250, "sender")]
+    idx = F.RecordingIndex(rs)
+    row = dict(recording="R", call="W1ABC", ours_freq_hz="100", rbn_class="unspotted", us_license="", in_scp="0", ours="1")
+    counts = {}
+    for mode in ("any", "framed", "not_own", "named"):
+        monkeypatch.setattr(F, "OTHERS_MODE", mode)
+        counts[mode] = F.evidence(row, "ours", idx, set(), []).other_track
+    assert counts == dict(any=2, framed=1, not_own=0, named=0)
+
+
+def test_cws_place():
+    rs = [_reading("W1ABC", 0, 5530.0), _reading("W1ABC", 9, 5534.0), _reading("W1ABC", 20, 7000.0)]
+    assert F.cws_place([5500.0, 5600.0], rs) == 5532.0               # spots' median 5550 Hz, snapped to our two readings near it
+    assert F.cws_place([9000.0], rs) == 9000.0                       # none within CWS_SNAP_HZ: as spotted
 
 
 def test_pick_and_clip_jobs():
@@ -136,12 +175,12 @@ def test_pick_and_clip_jobs():
     assert F.clip_jobs(_ev()) == [] and F.clip_jobs(_ev(), fallback_s=40.0)[0]["basis"] == "list"
 
 
-def test_population_and_shares(tmp_path):
+def test_population(tmp_path):
     rbn = tmp_path / "day.csv"
     rbn.write_text("callsign,de_pfx,de_cont,freq,band,dx,dx_pfx,dx_cont,mode,db,date,speed,tx_mode\n"
-                   "W3LPL,K,NA,7030.0,40m,K1AB,K,NA,CQ,10,2026-11-17 12:31:00,25,CW\n"
-                   "N2GZ,K,NA,7031.0,40m,K1AB,K,NA,CQ,10,2026-11-17 12:32:00,25,CW\n"
-                   "N2GZ,K,NA,7031.0,40m,W2XY,K,NA,CQ,10,2026-11-17 18:00:00,25,CW\n", encoding="utf-8")
+                   "W3XX,K,NA,7030.0,40m,K1AB,K,NA,CQ,10,2026-11-17 12:31:00,25,CW\n"
+                   "N2XX,K,NA,7031.0,40m,K1AB,K,NA,CQ,10,2026-11-17 12:32:00,25,CW\n"
+                   "N2XX,K,NA,7031.0,40m,W2XY,K,NA,CQ,10,2026-11-17 18:00:00,25,CW\n", encoding="utf-8")
     ours = tmp_path / "ours.csv"
     ours.write_text("call,base,freq_hz,freq_khz,first_s,reported_s,last_s,count,points,known,heard,framed,first_utc,last_utc,cq,de\n"
                     "K1AB,K1AB,0.0,,5.0,6,7,3,3,0,1,1,,,1,0\nW2XY,W2XY,500.0,,8.0,9,9,2,2,0,1,1,,,0,0\n"
@@ -159,15 +198,61 @@ def test_population_and_shares(tmp_path):
     assert by["K3ZZ"]["us_license"] == "never" and by["K3ZZ"]["cws_freq_hz"] == "9900.0" and by["K3ZZ"]["cws_first_s"] == "20.0"
 
 
-def _judged(program, cq, combined, rbn="", n=1, in_pop="1"):
-    return [dict(recording="R", program=program, call=f"{program}{cq}{combined}{rbn}{i}", in_population=in_pop, cq=str(cq),
-                 combined=combined, j_rbn=rbn, rbn_class="rbn_window" if rbn else "unspotted") for i in range(n)]
+def _label(clip, program, call, truth, clip_hz="100.0", half="75", set_="B", source="ear", split="dev"):
+    return dict(clip=clip, set=set_, program=program, recording="R", call=call, verdict="x", truth=truth, source=source, answering="",
+                split=split, key_s="10", key_freq_hz=clip_hz, b_source="set B", clip_t0_s="8.0", clip_t1_s="26.0", clip_hz=clip_hz,
+                clip_half_hz=half, restored="")
+
+
+def test_subjects_and_joined():
+    pop = [dict(recording="R", call="W1ABC", ours=1, cwskimmer=0, ours_cq=0, cwskimmer_cq=0, rbn_class="unspotted", us_license="active",
+                in_scp=0, ours_freq_hz="100.0")]
+    labels = [_label("B001", "ours", "W1ABC", F.REAL, clip_hz="900.0"), _label("B002", "cwskimmer", "K2XYZ", F.FALSE)]
+    subs = F.subjects(pop, labels, {"W1ABC": "active"}, set())
+    assert [(s["program"], s["subject"], s["listed"], s["place_hz"]) for s in subs] == [
+        ("ours", "pop", True, None), ("ours", "B001", True, 900.0), ("cwskimmer", "B002", False, 100.0)]
+    assert subs[2]["row"]["us_license"] == "never" and subs[1]["row"]["ours_first_s"] == "17.0"   # the clip's middle
+    judged = [dict(recording="R", program="ours", call="W1ABC", subject="pop", combined=F.REAL),
+              dict(recording="R", program="ours", call="W1ABC", subject="B001", combined=""),
+              dict(recording="R", program="cwskimmer", call="K2XYZ", subject="pop", combined=F.FALSE)]
+    rows = F.joined(judged, labels + [_label("B003", "ours", "W1ABC", "")])
+    assert [(r["label_clip"], r["subject"], r["combined"]) for r in rows] == [("B001", "B001", ""), ("B002", "pop", F.FALSE)]
+    assert F.subject_key("R", "ours", "W1ABC", "B001") == "R|ours|W1ABC@B001" and F.job_id("R", "ours", "W1ABC", 2) == "R|ours|W1ABC|2"
+
+
+def test_carries_and_known_truths():
+    real_far = _label("B001", "ours", "W1ABC", F.REAL, clip_hz="5000.0")
+    false_far = _label("B002", "ours", "W1ABC", F.FALSE, clip_hz="5000.0")
+    false_near = _label("B003", "ours", "W1ABC", F.FALSE, clip_hz="140.0")
+    assert F.carries(real_far, 100.0)                     # a real verdict carries whatever the place
+    assert not F.carries(false_far, 100.0)                # a false one only within half the clip's band (75 Hz)
+    assert F.carries(false_near, 100.0) and not F.carries(false_near, None)
+    rows = [dict(recording="R", program="ours", call="W1ABC", listed="1", pop_place_hz="100.0",
+                 **{"label_" + k: v for k, v in lab.items()}) for lab in (false_near, real_far)]
+    assert F.known_truths(rows) == {("R", "ours", "W1ABC"): F.REAL}     # real wins
+
+
+def test_place_labels_restores_in_place_text():
+    labels = [dict(_label("B013", "ours", "K2XYZ", F.FALSE, source="text"), verdict="bust"),
+              dict(_label("B014", "ours", "K3XYZ", F.REAL, source="text"), verdict="real_text")]
+    kb = {c: dict(start_s="100.0", freq_offset_hz="500.0", seconds="12") for c in ("B013", "B014")}
+    out = F.place_labels(labels, {}, kb, {}, {"B013": dict(refined_offset_hz="497.0")}, {}, {"B013": dict(verdict="none_text")},
+                         {"B013": dict(placement="in place"), "B014": dict(placement="ii: frequency from a later reading elsewhere")})
+    assert (out[0]["verdict"], out[0]["truth"], out[0]["source"], out[0]["clip_hz"]) == ("none_text", F.FALSE, "ear", "497.0")
+    assert (out[0]["clip_t0_s"], out[0]["clip_t1_s"], out[0]["clip_half_hz"]) == ("98.0", "116.0", "75")
+    assert out[1]["source"] == "text" and out[1]["verdict"] == "real_text"
+
+
+def _judged(program, cq, combined, rbn="", n=1, deepcw="", others=""):
+    return [dict(recording="R", program=program, call=f"{program}{cq}{combined}{rbn}{deepcw}{i}", in_population="1", cq=str(cq),
+                 combined=combined, combined_noop=combined, j_rbn=rbn, j_deepcw=deepcw, j_others=others, j_scp="", j_other_program="",
+                 rbn_class="rbn_window" if rbn else "unspotted") for i in range(n)]
 
 
 def test_shares_counts_and_band():
     judged = (_judged("ours", 1, F.REAL, F.REAL, 90) + _judged("ours", 1, F.FALSE, n=5) + _judged("ours", 1, "", n=5)
-              + _judged("cwskimmer", 0, F.REAL, n=10))
-    # labels: ours's judged-false cell 4 false of 4, judged-real-by-other cell empty, unjudged 1 of 2
+              + _judged("cwskimmer", 0, F.REAL, n=10, others=F.REAL))
+    # labels: ours's judged-false cell 4 false of 4, unjudged 1 of 2; CW Skimmer's real cell 0 of 10
     k = {("ours", "cq", F.FALSE): [4, 4], ("ours", "cq", "none"): [1, 2], ("cwskimmer", "not_cq", F.REAL): [0, 10]}
     out = {(r["program"], r["part"]): r for r in F.shares(judged, k, p_coincide=0.0, draws=2000)}
     o = out[("ours", "rbn")]
@@ -178,6 +263,29 @@ def test_shares_counts_and_band():
     c = out[("cwskimmer", "user")]
     assert (c["calls"], c["judged_real"], c["judged_false"], c["unjudged"]) == (10, 10, 0, 0)
     assert float(c["share_out_95"].split("-")[1]) > 0.0                     # 0 of 10 still leaves an upper band
+    d = out[("ours-cwskimmer", "user")]
+    assert d["share_out"] == f"{float(out[('ours', 'user')]['share_out']) - float(c['share_out']):.4f}"
+    # a known false call counts at its truth, whatever its cell's rate
+    known = {(r["recording"], r["program"], r["call"]): F.FALSE for r in judged if r["program"] == "cwskimmer"}
+    kc = {(r["program"], r["part"]): r for r in F.shares(judged, k, 0.0, draws=200, known=known)}[("cwskimmer", "user")]
+    assert kc["share_out_corrected"] == "1.0000" and kc["known_truths"] == 10
+
+
+def test_fallback_draws_are_shared():
+    # both programs alike, with labels only for a third cell: every draw falls back on the same labels, so the difference is 0 exactly
+    judged = _judged("ours", 0, F.REAL, n=20, others=F.REAL) + _judged("cwskimmer", 0, F.REAL, n=20, others=F.REAL)
+    k = {("ours", "cq", F.REAL): [3, 10]}
+    out = {(r["program"], r["part"]): r for r in F.shares(judged, k, 0.0, draws=500)}
+    assert F.rate_counts(k, ("ours", "not_cq", F.REAL)) == (3, 10, "all strata")
+    assert out[("ours-cwskimmer", "user")]["share_out_95"] == "0.0000-0.0000"
+    assert out[("ours", "user")]["share_out_95"] != "0.0000-0.0000"
+
+
+def test_dcw_only_cell(monkeypatch):
+    r = dict(combined=F.REAL, combined_noop=F.REAL, j_rbn="", j_deepcw=F.REAL, j_others="", j_scp="", j_other_program=F.REAL)
+    assert F.cell(r) == F.REAL and F.cell(r, "combined_noop") == "real_dcw"   # without the other program, DeepCW alone
+    monkeypatch.setattr(F, "DCW_ONLY_CELL", False)
+    assert F.cell(r, "combined_noop") == F.REAL
 
 
 def test_rate_counts_fallbacks():
@@ -196,12 +304,12 @@ def test_labels_split_and_truth(tmp_path):
     ka.write_text("clip,recording,program,stratum,kind,call,class,time_basis,report_s,start_s,seconds,freq_offset_hz,rf_khz,seed\n"
                   + "".join(f"A{i:03d},R,ours,cq,test,K{i}AB,unknown,x,10.0,7.0,12,-100.0,7000,s\n" for i in range(1, 14)), encoding="utf-8")
     b = tmp_path / "B.csv"
-    b.write_text("clip,program,stratum,call,verdict,source\nB001,cwskimmer,neither,M5A,none_fsk,set B\n"
-                 "B002,ours,neither,N1KW,real_text,our text\n", encoding="utf-8")
+    b.write_text("clip,program,stratum,call,verdict,source\nB001,cwskimmer,neither,M9Q,none_fsk,set B\n"
+                 "B002,ours,neither,W9QKX,real_text,our text\n", encoding="utf-8")
     kb = tmp_path / "kb.csv"
     kb.write_text("clip,recording,program,stratum,kind,call,class,time_basis,report_s,start_s,seconds,freq_offset_hz,rf_khz,seed\n"
-                  "B001,R,cwskimmer,neither,test,M5A,unknown,x,5.0,2.0,12,300.0,7000,s\n"
-                  "B002,R,ours,neither,test,N1KW,unknown,x,6.0,3.0,12,400.0,7000,s\n", encoding="utf-8")
+                  "B001,R,cwskimmer,neither,test,M9Q,unknown,x,5.0,2.0,12,300.0,7000,s\n"
+                  "B002,R,ours,neither,test,W9QKX,unknown,x,6.0,3.0,12,400.0,7000,s\n", encoding="utf-8")
     labels = F.read_labels(a, b, ka, kb)
     by = {r["clip"]: r for r in labels}
     assert by["A003"]["truth"] == F.FALSE and by["A001"]["truth"] == F.REAL and by["A013"]["truth"] == ""
@@ -209,6 +317,8 @@ def test_labels_split_and_truth(tmp_path):
     reals = [r for r in labels if r["set"] == "A" and r["truth"] == F.REAL]
     assert sum(r["split"] == "held" for r in reals) == len(reals) // 2          # half of each group held out
     assert [r["split"] for r in F.read_labels(a, b, ka, kb)] == [r["split"] for r in labels]   # the same split every time
+    w = F.clip_window(by["A013"], dict(start_s="7.0", seconds="12", freq_offset_hz="-100.0"), 150.0, None, None)
+    assert w == (5.0, 23.0, -100.0, 75.0)                                       # the narrow recut, 2 s earlier, 18 s
 
 
 def test_confusion():

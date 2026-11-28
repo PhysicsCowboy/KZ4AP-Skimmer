@@ -88,6 +88,16 @@ NEIGHBOR_RATIO = 2.0       # transmissions of B per transmission of C
 # MASTER.SCP of 2026-11-18, busts_of of 5 000 listed calls; decision log, judges-1), against 30-50% of real stations listed: the list
 # separates from 5 characters on.
 SCP_MIN_CHARS = 5
+# The review of judges-1 (2026-11-28), each switch's old setting in brackets; every one decided after the population had been seen.
+NEIGHBOR_REPORTED_ONLY = True   # [False] the better-supported call must be one either program reported, or the RBN confirmed
+NEIGHBOR_SUPPORT_NAMED = False  # [True] a neighbor's support counted its named readings, the call's own did not
+NEIGHBOR_FCC_GUARD = True       # [False] no neighbor ruling against an active US license with other evidence that the call is real
+OTHERS_MODE = "named"           # ["any"] which readings on another track count as another station sending the call: any, framed,
+                                # not_own (none on our own tracks for our own calls), named (only readings with the role named)
+DCW_ONLY_CELL = True            # [False] calls real by DeepCW alone get their own correction cell
+WEIGHTING = "census"            # ["pooled"] labeled calls at their known truth, set B's rate for the rest of each cell
+_BOOL = lambda v: v.strip().lower() in ("1", "true", "yes")
+SWITCHES = dict(NEIGHBOR_REPORTED_ONLY=_BOOL, NEIGHBOR_SUPPORT_NAMED=_BOOL, NEIGHBOR_FCC_GUARD=_BOOL, OTHERS_MODE=str, DCW_ONLY_CELL=_BOOL, WEIGHTING=str)
 REAL, FALSE = "real", "false"
 PROGRAMS = ("ours", "cwskimmer")
 JUDGES = ("rbn", "others", "repeats", "fcc", "neighbor", "deepcw", "scp", "other_program")
@@ -325,11 +335,10 @@ class RecordingIndex:
         for r in readings:
             self.by_base[r.base].append(r)
 
-    def support(self, base: str, place_hz: float, near_s: tuple[float, float] | None = None) -> int:
-        """Transmissions of `base` within SAME_HZ of place_hz (any role)."""
-        rs = [r for r in self.by_base.get(base, ()) if abs(r.freq_hz - place_hz) <= SAME_HZ]
+    def support(self, base: str, place_hz: float) -> int:
+        """Transmissions of `base` within SAME_HZ of place_hz, its `named` readings left out (as for the call it is weighed against)."""
+        rs = [r for r in self.by_base.get(base, ()) if abs(r.freq_hz - place_hz) <= SAME_HZ and (NEIGHBOR_SUPPORT_NAMED or r.role != "named")]
         return transmissions([r.start_s for r in rs])
-
     def near(self, place_hz: float, times: list[float]) -> set[str]:
         """Base calls read within NEIGHBOR_HZ of place_hz and within NEIGHBOR_S of any of `times`."""
         if not times:
@@ -356,28 +365,34 @@ def _bisect(a: list[float], x: float) -> int:
     return lo
 
 
-def evidence(row: dict, program: str, index: RecordingIndex, rbn_window_calls: set[str],
-             cws_spots: list[CwsSpot]) -> Evidence:
-    """The evidence of `program`'s call in population row `row` (see the module's docstring)."""
+def evidence(row: dict, program: str, index: RecordingIndex, rbn_window_calls: set[str], cws_spots: list[CwsSpot],
+             reported: set[str] | None = None, place_hz: float | None = None) -> Evidence:
+    """The evidence of `program`'s call in row `row` (see the module's docstring), at its place, or at place_hz (a labeled clip's
+    center; for CW Skimmer snapped to our readings within CWS_SNAP_HZ). `reported`: the calls either program reported on the recording,
+    the only ones (besides the RBN's window calls) a neighbor may be."""
     c = row["call"]
     rs = index.by_base.get(c, [])
     mine = [s for s in cws_spots if s.base == c]
-    if program == "ours":
+    if place_hz is not None:
+        place = place_hz if program == "ours" else cws_place([place_hz], rs)
+    elif program == "ours":
         place = float(row["ours_freq_hz"])
     else:
         place = cws_place([s.freq_hz for s in mine], rs) if mine else float(row["cws_freq_hz"])
     at = [r for r in rs if abs(r.freq_hz - place) <= SAME_HZ]
     named = sum(1 for r in rs if r.role == "named" and abs(r.freq_hz - place) <= OTHERS_HZ)
-    other_track = sum(1 for r in rs if SAME_HZ < abs(r.freq_hz - place) <= OTHERS_HZ)
+    other_track = sum(1 for r in rs if SAME_HZ < abs(r.freq_hz - place) <= OTHERS_HZ and others_counts(r, program))
     tx = transmissions([r.start_s for r in at if r.role != "named"])
-    op = bool(mine) if program == "ours" else row.get("ours") == "1"
-    ev = Evidence(row["recording"], program, c, place, row["rbn_class"], row["us_license"], row["in_scp"] == "1", op, rs, at, named,
+    op = bool(mine) if program == "ours" else str(row.get("ours")) == "1"
+    ev = Evidence(row["recording"], program, c, place, row["rbn_class"], row["us_license"], str(row["in_scp"]) == "1", op, rs, at, named,
                   other_track, tx, cws_times=[s.t_s for s in mine])
     times = [r.start_s for r in at] or ev.cws_times
     my_tx = max(tx, 1)
     best = ""
     for b in sorted(index.near(place, times) - {c}):
         if not related(c, b) or truncation_of(b, c):
+            continue
+        if NEIGHBOR_REPORTED_ONLY and reported is not None and b not in reported and b not in rbn_window_calls:
             continue
         sup = index.support(b, place)
         if b in rbn_window_calls:
@@ -388,6 +403,16 @@ def evidence(row: dict, program: str, index: RecordingIndex, rbn_window_calls: s
     ev.neighbor = best
     return ev
 
+
+def others_counts(r: Reading, program: str) -> bool:
+    """Whether a reading of the call on another track (SAME_HZ to OTHERS_HZ away) counts as another station sending it (OTHERS_MODE)."""
+    if OTHERS_MODE == "any":
+        return True
+    if OTHERS_MODE == "framed":
+        return r.role != "unknown"
+    if OTHERS_MODE == "not_own":
+        return program != "ours"
+    return False   # "named": only `named` readings count (named_near)
 
 def judge_all(ev: Evidence) -> dict[str, str]:
     """Each judge's ruling: `real`, `false` or "" (no ruling)."""
@@ -400,6 +425,7 @@ def judge_all(ev: Evidence) -> dict[str, str]:
         deepcw=ev.deepcw,
         scp=REAL if ev.in_scp and len(ev.call) >= SCP_MIN_CHARS else "",
         other_program=REAL if ev.other_program else "",
+        fcc_active="1" if ev.us_license == "active" else "",
     )
 
 
@@ -418,9 +444,12 @@ def combine(rulings: dict[str, str]) -> str:
     then DeepCW's contrary reading; else no ruling."""
     if rulings["rbn"] == REAL:
         return REAL
-    if rulings["neighbor"] == FALSE or rulings["fcc"] == FALSE:
+    real_evidence = any(rulings[j] == REAL for j in REAL_JUDGES)
+    if rulings["fcc"] == FALSE:
         return FALSE
-    if any(rulings[j] == REAL for j in REAL_JUDGES):
+    if rulings["neighbor"] == FALSE and not (NEIGHBOR_FCC_GUARD and rulings.get("fcc_active") and real_evidence):
+        return FALSE
+    if real_evidence:
         return REAL
     if rulings["deepcw"] == FALSE:
         return FALSE
@@ -534,7 +563,7 @@ TRUTH = {  # verdict -> truth; None: no truth (not copyable, unclear)
     "elsewhere": FALSE, "unclear": None,
 }
 LABEL_COLUMNS = ("clip", "set", "program", "recording", "call", "verdict", "truth", "source", "answering", "split", "key_s",
-                 "key_freq_hz")
+                 "key_freq_hz", "b_source", "clip_t0_s", "clip_t1_s", "clip_hz", "clip_half_hz", "restored")
 
 
 def read_labels(scored_a: str | Path, final_b: str | Path, key_a: str | Path, key_b: str | Path, seed: int = 20261201) -> list[dict]:
@@ -551,12 +580,12 @@ def read_labels(scored_a: str | Path, final_b: str | Path, key_a: str | Path, ke
         v, k = r["ear_verdict"], ka[r["clip"]]
         out.append(dict(clip=r["clip"], set="A", program=r["program"], recording=k["recording"], call=r["call"],
                         verdict=v, truth=TRUTH[v] or "", source="ear", answering=r["answering_station"], split="",
-                        key_s=k["report_s"], key_freq_hz=k["freq_offset_hz"]))
+                        key_s=k["report_s"], key_freq_hz=k["freq_offset_hz"], b_source="", restored=""))
     for r in rows(final_b):
         v, k = r["verdict"], kb[r["clip"]]
         out.append(dict(clip=r["clip"], set="B", program=r["program"], recording=k["recording"], call=r["call"],
                         verdict=v, truth=TRUTH[v] or "", source="text" if r["source"] == "our text" else "ear", answering="",
-                        split="", key_s=k["report_s"], key_freq_hz=k["freq_offset_hz"]))
+                        split="", key_s=k["report_s"], key_freq_hz=k["freq_offset_hz"], b_source=r["source"], restored=""))
     groups = defaultdict(list)
     for r in out:
         groups[(r["set"], r["program"], r["truth"], r["source"])].append(r)
@@ -567,6 +596,59 @@ def read_labels(scored_a: str | Path, final_b: str | Path, key_a: str | Path, ke
         for i, r in enumerate(g):
             r["split"] = "held" if i % 2 else "dev"
     return out
+
+
+# Where each clip the owner heard lay (earcalls-1's cutting scripts): set A as cut, 12 s from its key's start through a 500 Hz filter,
+# or, for the clips he copied narrower (copy_filter 150 or 250 Hz), the narrow recut, 2 s earlier and 18 s long; set B's narrow cut,
+# 2 s before its key's start, 18 s, 150 Hz, at its refined frequency (key/refine-B.csv); set C's re-cut of a set B clip, its own start,
+# 18 s, 100 Hz (key/key-C.csv). A label is a verdict on that clip: its call is judged for calibration at the clip's place (its center
+# frequency), and it carries over to the program's reported call (the population) as follows. A real verdict says the callsign is a
+# station on the recording, so it carries whatever the place. A false verdict says the call read there was not a station there, so it
+# carries only when the program's place for the call (our list's freq_hz, CW Skimmer's spot median snapped to our readings) lies inside
+# the clip's band, within half its filter's width of its center (the tolerance): W6SN's clip lay 590 Hz from the W6SN we list.
+
+
+def clip_window(lab: dict, ka: dict, filt_hz: float | None, refine: dict | None, kc: dict | None) -> tuple[float, float, float, float]:
+    """(start s, end s, center Hz, half-width Hz) of the clip the label's verdict was given on."""
+    if lab["set"] == "A":
+        t0, f = float(ka["start_s"]), float(ka["freq_offset_hz"])
+        if filt_hz and filt_hz != 500.0:
+            return max(0.0, t0 - 2.0), t0 + 16.0, f, filt_hz / 2
+        return t0, t0 + float(ka["seconds"]), f, 250.0
+    if kc is not None:
+        t0 = float(kc["start_s"])
+        return t0, t0 + 18.0, float(kc["offset_hz"]), 50.0
+    t0 = float(ka["start_s"])
+    f = float(refine["refined_offset_hz"]) if refine else float(ka["freq_offset_hz"])
+    return max(0.0, t0 - 2.0), t0 + 16.0, f, 75.0
+
+
+def place_labels(labels: list[dict], ka: dict, kb: dict, filters: dict, refine: dict, kc: dict, scored_b: dict,
+                 classify_b: dict) -> list[dict]:
+    """Each label with its clip's span and place (clip_t0_s, clip_t1_s, clip_hz, clip_half_hz). A set B clip settled from our text
+    (source `text`) that diag-B found in place gets back the owner's own verdict on it (scored-B), source `ear` (B013: none_text, in
+    place of our text's truncation). The split is left as read_labels drew it."""
+    by_b = {r["set_b_clip"]: r for r in kc.values()}
+    out = []
+    for lab in labels:
+        lab = dict(lab)
+        if lab["set"] == "A":
+            w = clip_window(lab, ka[lab["clip"]], filters.get(lab["clip"]), None, None)
+        else:
+            w = clip_window(lab, kb[lab["clip"]], None, refine.get(lab["clip"]), by_b.get(lab["clip"]) if lab["b_source"] == "set C" else None)
+        lab.update(clip_t0_s=f"{w[0]:.1f}", clip_t1_s=f"{w[1]:.1f}", clip_hz=f"{w[2]:.1f}", clip_half_hz=f"{w[3]:.0f}")
+        if lab["set"] == "B" and lab["source"] == "text" and classify_b.get(lab["clip"], {}).get("placement") == "in place":
+            v = scored_b[lab["clip"]]["verdict"]
+            lab.update(verdict=v, truth=TRUTH.get(v) or "", source="ear", restored=1)
+        out.append(lab)
+    return out
+
+
+def carries(lab: dict, place_hz: float | None) -> bool:
+    """Whether a label carries to the program's reported call at place_hz (None: not reported): see the note above clip_window."""
+    if place_hz is None or not lab["truth"]:
+        return False
+    return lab["truth"] == REAL or abs(place_hz - float(lab["clip_hz"])) <= float(lab["clip_half_hz"])
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -586,36 +668,36 @@ def write_csv(path: str | Path, rows: list[dict], columns: list[str] | tuple[str
 
 
 def subjects(pop: list[dict], labels: list[dict], us: dict[str, str], known: set[str], rbn_class: dict | None = None) -> list[dict]:
-    """(row, program, in_population) for each program's reported calls, then each labeled call not among them. A labeled call that is
-    not reported is given its population row if the other program reported it, its key's place, and the FCC's and MASTER.SCP's word."""
+    """The calls to judge: each program's reported calls (`subject` "pop"), then each labeled clip's call judged at the clip's place
+    (`subject` the clip's name; place_labels), given its population row when there is one (the other program's report, the RBN's
+    class), the FCC's and MASTER.SCP's word, and `listed` (the program reports the call) and `pop_place_hz` (its place there)."""
     pk = {(r["recording"], r["call"]): r for r in pop}
-    out, seen = [], set()
+    out = []
     for r in pop:
         for p in PROGRAMS:
             if str(r[p]) == "1":
-                out.append(dict(row=r, program=p, in_population=True))
-                seen.add((r["recording"], p, r["call"]))
+                out.append(dict(row=r, program=p, in_population=True, subject="pop", listed=True, place_hz=None))
     for lab in labels:
-        k = (lab["recording"], lab["program"], lab["call"])
-        if k in seen:
+        if not lab.get("clip_hz"):
             continue
-        seen.add(k)
         base = dict(pk.get((lab["recording"], lab["call"]), {}))
+        p = lab["program"]
+        listed = str(base.get(p, 0)) == "1"
         row = dict(base, recording=lab["recording"], call=lab["call"],
                    rbn_class=base.get("rbn_class") or (rbn_class or {}).get((lab["recording"], lab["call"]), "unspotted"),
                    us_license=RJ.us_license(lab["call"], us), in_scp=int(lab["call"] in known))
         row.setdefault("ours", 0)
         row.setdefault("cwskimmer", 0)
-        row["ours_freq_hz" if lab["program"] == "ours" else "cws_freq_hz"] = lab["key_freq_hz"]
-        row["ours_first_s" if lab["program"] == "ours" else "cws_first_s"] = lab["key_s"]
-        out.append(dict(row=row, program=lab["program"], in_population=False))
+        mid = (float(lab["clip_t0_s"]) + float(lab["clip_t1_s"])) / 2
+        row["ours_first_s" if p == "ours" else "cws_first_s"] = f"{mid:.1f}"
+        out.append(dict(row=row, program=p, in_population=False, subject=lab["clip"], listed=listed, place_hz=float(lab["clip_hz"])))
     return out
 
 
 class Context:
-    """Every recording's readings, CW Skimmer's spots and the RBN's window calls."""
+    """Every recording's readings, CW Skimmer's spots, the RBN's window calls and the calls either program reported."""
 
-    def __init__(self, recs: list[Recording], readings_dir: str | Path):
+    def __init__(self, recs: list[Recording], readings_dir: str | Path, pop: list[dict] | None = None):
         self.recs = {r.name: r for r in recs}
         self.index, self.spots, self.rbn_window = {}, {}, {}
         cache = {}
@@ -626,32 +708,47 @@ class Context:
                 cache[r.rbn_csv] = RJ.read_rbn(r.rbn_csv)
             self.rbn_window[r.name] = set(rbn_classes(cache[r.rbn_csv], r.window)[0])
         self.day = {r.name: {s.base for s in cache[r.rbn_csv]} for r in recs}
+        self.reported = defaultdict(set)
+        for row in pop or []:
+            self.reported[row["recording"]].add(row["call"])
 
     def evidence(self, subject: dict) -> Evidence:
         row = {k: str(v) for k, v in subject["row"].items()}
         n = row["recording"]
-        return evidence(row, subject["program"], self.index[n], self.rbn_window[n], self.spots[n])
+        return evidence(row, subject["program"], self.index[n], self.rbn_window[n], self.spots[n], self.reported[n],
+                        subject.get("place_hz"))
 
 
-def job_id(recording: str, program: str, call: str, i: int) -> str:
-    return f"{recording}|{program}|{call}|{i}"
+def subject_key(recording: str, program: str, call: str, subject: str = "pop") -> str:
+    """A judged call's key: recording|program|call, and @clip for a labeled clip's call."""
+    return f"{recording}|{program}|{call}" + ("" if subject == "pop" else f"@{subject}")
 
 
-JUDGED_COLUMNS = ("recording", "set", "program", "call", "in_population", "cq", "rbn_class", "us_license", "in_scp", "place_hz",
-                  "readings", "at_place", "tx_at_place", "named_near", "other_track", "other_program", "neighbor", "deepcw_clips",
-                  "deepcw_word") + tuple("j_" + j for j in JUDGES) + COMBINED
+def job_id(recording: str, program: str, call: str, i: int, subject: str = "pop") -> str:
+    return f"{subject_key(recording, program, call, subject)}|{i}"
 
 
-def judged_row(subject: dict, ev: Evidence) -> dict:
+JUDGED_COLUMNS = ("recording", "set", "program", "call", "subject", "in_population", "listed", "pop_place_hz", "cq", "rbn_class",
+                  "us_license", "in_scp", "place_hz", "readings", "at_place", "tx_at_place", "named_near", "other_track",
+                  "other_program", "neighbor", "deepcw_clips", "deepcw_word") + tuple("j_" + j for j in JUDGES) + COMBINED
+
+
+def rulings_of(r: dict) -> dict:
+    """A judged row's rulings, as combine takes them."""
+    return dict({j: r["j_" + j] for j in JUDGES}, fcc_active="1" if r["us_license"] == "active" else "")
+
+
+def judged_row(subject: dict, ev: Evidence, pop_place: float | None = None) -> dict:
     row, p = subject["row"], subject["program"]
     rulings = judge_all(ev)
-    return dict(recording=ev.recording, set=row.get("set", ""), program=p, call=ev.call, in_population=int(subject["in_population"]),
+    return dict(recording=ev.recording, set=row.get("set", ""), program=p, call=ev.call, subject=subject["subject"],
+                in_population=int(subject["in_population"]), listed=int(subject["listed"]),
+                pop_place_hz=f"{pop_place:.1f}" if pop_place is not None else "",
                 cq=int(str(row.get(p + "_cq", 0)) == "1"), rbn_class=ev.rbn_class, us_license=ev.us_license, in_scp=int(ev.in_scp),
                 place_hz=f"{ev.place_hz:.1f}", readings=len(ev.readings), at_place=len(ev.at_place), tx_at_place=ev.tx_at_place,
                 named_near=ev.named_near, other_track=ev.other_track, other_program=int(ev.other_program), neighbor=ev.neighbor,
                 deepcw_clips=ev.deepcw_clips, deepcw_word=ev.deepcw_word, **{"j_" + j: rulings[j] for j in JUDGES},
                 combined=combine(rulings), combined_noop=combine(dict(rulings, other_program="")))
-
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m kz4ap_proto.false_calls", description=__doc__.split("\n\n")[0])
@@ -664,6 +761,8 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("labels")
     for k in ("--scored-a", "--final-b", "--key-a", "--key-b", "--out"):
         a.add_argument(k, required=True)
+    for k in ("--key-c", "--refine-b", "--scored-b", "--classify-b"):
+        a.add_argument(k, help="earcalls-1's key-C, refine-B, scored-B and diag-B/classify.csv: each clip's place (place_labels)")
     for name in ("clips", "judge"):
         a = sub.add_parser(name)
         a.add_argument("--calls", required=True)
@@ -673,7 +772,9 @@ def main(argv: list[str] | None = None) -> int:
         a.add_argument("--us-licenses", required=True)
         a.add_argument("--known")
         a.add_argument("--out", required=True)
+        a.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a switch of the review (SWITCHES)")
         if name == "clips":
+            a.add_argument("--labels-only", action="store_true", help="only the labeled clips' calls")
             a.add_argument("--wavs", required=True, help="recording,wav,mirror: each recording's I/Q file where DeepCW runs")
         else:
             a.add_argument("--clips", help="the clip jobs (clips' --out)")
@@ -688,7 +789,14 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--recordings", required=True)
     a.add_argument("--out-dir", required=True)
     a.add_argument("--draws", type=int, default=20000)
+    a.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
+    a.add_argument("--flip", action="append", default=[], metavar="CLIP=TRUTH", help="a sensitivity: a label's truth replaced")
     args = p.parse_args(argv)
+    for item in getattr(args, "set", []):
+        name, _, value = item.partition("=")
+        if name not in SWITCHES:
+            p.error(f"--set {item}: not one of {sorted(SWITCHES)}")
+        globals()[name] = SWITCHES[name](value)
     if args.cmd == "population":
         recs = read_recordings(args.recordings)
         pop = population(recs, RJ.read_us_licenses(args.us_licenses), read_known(args.known))
@@ -696,15 +804,31 @@ def main(argv: list[str] | None = None) -> int:
         print_population(pop)
         return 0
     if args.cmd == "labels":
-        write_csv(args.out, read_labels(args.scored_a, args.final_b, args.key_a, args.key_b), LABEL_COLUMNS)
+        labels = read_labels(args.scored_a, args.final_b, args.key_a, args.key_b)
+        if args.key_c:
+            ka = {r["clip"]: r for r in read_csv(args.key_a)}
+            kb = {r["clip"]: r for r in read_csv(args.key_b)}
+            filters = {r["clip"]: float(r["copy_filter"].split()[0]) for r in read_csv(args.scored_a) if r["copy_filter"]}
+            refine = {r["clip"]: r for r in read_csv(args.refine_b)}
+            kc = {r["clip"]: r for r in read_csv(args.key_c)}
+            sb = {r["clip"]: r for r in read_csv(args.scored_b)}
+            cl = {r["clip"]: r for r in read_csv(args.classify_b)}
+            labels = place_labels(labels, ka, kb, filters, refine, kc, sb, cl)
+            for lab in labels:
+                if lab["restored"]:
+                    print(f"{lab['clip']} {lab['call']}: the owner's own verdict restored ({lab['verdict']})")
+        write_csv(args.out, labels, LABEL_COLUMNS)
         return 0
     if args.cmd in ("clips", "judge"):
         recs = read_recordings(args.recordings)
-        ctx = Context(recs, args.readings)
+        pop = read_csv(args.calls)
+        ctx = Context(recs, args.readings, pop)
         labels = read_csv(args.labels)
         rc = {(l["recording"], l["call"]): ("rbn_window" if l["call"] in ctx.rbn_window[l["recording"]]
                                             else "rbn_day" if l["call"] in ctx.day[l["recording"]] else "unspotted") for l in labels}
-        subs = subjects(read_csv(args.calls), labels, RJ.read_us_licenses(args.us_licenses), read_known(args.known), rc)
+        subs = subjects(pop, labels, RJ.read_us_licenses(args.us_licenses), read_known(args.known), rc)
+        if getattr(args, "labels_only", False):
+            subs = [s for s in subs if s["subject"] != "pop"]
         if args.cmd == "clips":
             wavs = {r["recording"]: r for r in read_csv(args.wavs)}
             jobs = []
@@ -712,7 +836,7 @@ def main(argv: list[str] | None = None) -> int:
                 ev = ctx.evidence(s)
                 first = s["row"].get("ours_first_s" if s["program"] == "ours" else "cws_first_s")
                 for i, j in enumerate(clip_jobs(ev, float(first) if first not in (None, "") else None)):
-                    jobs.append(dict(job=job_id(ev.recording, ev.program, ev.call, i), wav=wavs[ev.recording]["wav"],
+                    jobs.append(dict(job=job_id(ev.recording, ev.program, ev.call, i, s["subject"]), wav=wavs[ev.recording]["wav"],
                                      mirror=wavs[ev.recording]["mirror"], t0_s=f"{j['t0_s']:.2f}", t1_s=f"{j['t1_s']:.2f}",
                                      freq_hz=f"{j['freq_hz']:.1f}", band_hz=f"{CLIP_BAND_HZ:.0f}", basis=j["basis"]))
             write_csv(args.out, jobs)
@@ -721,15 +845,16 @@ def main(argv: list[str] | None = None) -> int:
         texts = defaultdict(list)
         for path in args.deepcw:
             for r in read_csv(path):
-                rec, prog, call, _ = r["job"].split("|")
-                texts[(rec, prog, call)].append(r["text"])
-        out = []
+                texts[r["job"].rsplit("|", 1)[0]].append(r["text"])
+        out, places = [], {}
         for s in subs:
             ev = ctx.evidence(s)
-            t = texts.get((ev.recording, ev.program, ev.call), [])
+            if s["subject"] == "pop":
+                places[(ev.recording, ev.program, ev.call)] = ev.place_hz
+            t = texts.get(subject_key(ev.recording, ev.program, ev.call, s["subject"]), [])
             ev.deepcw_clips = len(t)
             ev.deepcw, ev.deepcw_word = deepcw_ruling(ev.call, t) if t else ("", "")
-            out.append(judged_row(s, ev))
+            out.append(judged_row(s, ev, places.get((ev.recording, ev.program, ev.call))))
         write_csv(args.out, out, JUDGED_COLUMNS)
         return 0
     if args.cmd == "calibrate":
@@ -776,13 +901,15 @@ def clopper_pearson(k: int, n: int, level: float = 0.95) -> tuple[float, float]:
 
 
 def joined(judged: list[dict], labels: list[dict]) -> list[dict]:
-    """Each label with its call's judged row (by recording, program and call); a label with no truth is dropped."""
-    jk = {(r["recording"], r["program"], r["call"]): r for r in judged}
+    """Each label with a truth, with the judged row of its clip's call (its `subject` the clip's name; a table without labeled clips'
+    subjects falls back on the program's reported call)."""
+    by_clip = {(r["recording"], r["program"], r["call"], r.get("subject", "pop")): r for r in judged}
     out = []
     for lab in labels:
         if not lab["truth"]:
             continue
-        r = jk[(lab["recording"], lab["program"], lab["call"])]
+        r = by_clip.get((lab["recording"], lab["program"], lab["call"], lab["clip"])) or by_clip[(lab["recording"], lab["program"],
+                                                                                                    lab["call"], "pop")]
         out.append(dict(r, **{"label_" + k: v for k, v in lab.items()}))
     return out
 
@@ -816,11 +943,14 @@ CONFUSION_COLUMNS = ("subset", "judge", "labels", "real_real", "real_false", "re
 
 def subsets(rows: list[dict]) -> list[tuple[str, list[dict]]]:
     ear = [r for r in rows if r["label_source"] == "ear"]
-    out = [("ear, all", ear), ("ear, in main's lists", [r for r in ear if r["in_population"] == "1"]),
+    out = [("ear, all", ear), ("ear, in main's lists", [r for r in ear if r["listed"] == "1"]),
            ("ear, held out", [r for r in ear if r["label_split"] == "held"]),
            ("ear, development half", [r for r in ear if r["label_split"] == "dev"])]
     for p in PROGRAMS:
         out.append((f"ear, {p}", [r for r in ear if r["program"] == p]))
+    for name in ("deepcw alone", "deepcw with other evidence"):
+        out.append((f"ear, ruled real by {name}", [r for r in ear if r["combined"] == REAL and r["j_rbn"] != REAL and
+                                                   (cell(r) == "real_dcw") == (name == "deepcw alone")]))
     out.append(("ear and our text, all", rows))
     return out
 
@@ -844,11 +974,16 @@ def calibrate_main(args) -> int:
 # The false shares, with the judges' error.
 
 def cell(r: dict, col: str = "combined") -> str:
-    """A judged call's cell for the error estimate, by rule `col`: `rbn` (real by the RBN), `real` (real by any other judge), `false`,
-    `none`."""
+    """A judged call's cell for the error estimate, by rule `col`: `rbn` (real by the RBN), `real_dcw` (real by DeepCW alone, when
+    DCW_ONLY_CELL), `real` (real by any other judge), `false`, `none`."""
     v = r[col]
     if v == REAL:
-        return "rbn" if r["j_rbn"] == REAL else REAL
+        if r["j_rbn"] == REAL:
+            return "rbn"
+        others = [j for j in REAL_JUDGES if j != "deepcw" and not (col == "combined_noop" and j == "other_program")]
+        if DCW_ONLY_CELL and r["j_deepcw"] == REAL and not any(r["j_" + j] == REAL for j in others):
+            return "real_dcw"
+        return REAL
     return v or "none"
 
 
@@ -858,16 +993,37 @@ def stratum(r: dict) -> tuple[str, str]:
     return r["program"], "cq" if r["cq"] == "1" else "not_cq"
 
 
+def rate_labels(rows: list[dict]) -> list[dict]:
+    """The labels a cell's error rate is estimated from: ear verdicts on calls the program lists; with WEIGHTING `census`, set B's
+    only, its random sample (set A was a census of the old unconfirmed CQ calls and enters as known truths instead)."""
+    return [r for r in rows if r["label_source"] == "ear" and r["listed"] == "1" and (WEIGHTING != "census" or r["label_set"] == "B")]
+
+
 def label_counts(rows: list[dict], col: str = "combined") -> dict:
-    """(false labels, labels) per (program, cq stratum, cell), from the ear labels of calls in main's lists."""
+    """(false labels, labels) per (program, cq stratum, cell) of rule `col`, over rate_labels."""
     k = defaultdict(lambda: [0, 0])
-    for r in rows:
-        if r["label_source"] != "ear" or r["in_population"] != "1":
-            continue
+    for r in rate_labels(rows):
         key = stratum(r) + (cell(r, col),)
         k[key][0] += r["label_truth"] == FALSE
         k[key][1] += 1
     return k
+
+
+def known_truths(rows: list[dict]) -> dict[tuple[str, str, str], str]:
+    """With WEIGHTING `census`, each reported call's truth where an ear label carries to it (`carries`: a real verdict always, a false
+    one only at the reported place); real wins when its labels disagree (the callsign is a station there)."""
+    out: dict[tuple[str, str, str], str] = {}
+    if WEIGHTING != "census":
+        return out
+    for r in rows:
+        if r["label_source"] != "ear" or r["listed"] != "1":
+            continue
+        lab = {k[len("label_"):]: v for k, v in r.items() if k.startswith("label_")}
+        place = float(r["pop_place_hz"]) if r.get("pop_place_hz") else None
+        if carries(lab, place):
+            key = (r["recording"], r["program"], r["call"])
+            out[key] = REAL if REAL in (out.get(key), lab["truth"]) else FALSE
+    return out
 
 
 def rate_counts(k: dict, key: tuple[str, str, str]) -> tuple[int, int, str]:
@@ -885,64 +1041,95 @@ def rate_counts(k: dict, key: tuple[str, str, str]) -> tuple[int, int, str]:
     return a, b, "all strata"
 
 
-def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, seed: int = 1, col: str = "combined") -> list[dict]:
-    """For each program and part (rbn: CQ-flagged calls; user: all), the counts of calls judged real, false and not judged, the two false
-    shares as the judges give them, and the same corrected for the judges' error with a 95% band.
+PARTS = (("rbn", lambda r: r["cq"] == "1"), ("user", lambda r: True))
 
-    The correction: each call's chance of being false, given its cell (`cell`) and stratum, is drawn from the Jeffreys posterior
-    Beta(f + 1/2, n - f + 1/2) of that cell's ear labels (f false of n; `rate_counts`' fallbacks when a cell has none), so that the
-    labels' unequal sampling of the strata is undone (each stratum's rate applies to that stratum's calls only). A call the RBN
-    confirmed is false only by coincidence (a misreading equal to another station spotted in the window): its expected number is
-    p_coincide / (1 - p_coincide) times the false calls among the unconfirmed. Corrected false = expected false among the judged
-    calls; the shares are corrected false / judged (unjudged left out) and (corrected false + unjudged) / calls (counted as false)."""
+
+def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, seed: int = 1, col: str = "combined",
+           known: dict | None = None) -> list[dict]:
+    """For each program and part (rbn: CQ-flagged calls; user: all), the counts of calls judged real, false and not judged, the two false
+    shares as the judges give them, and the same corrected for the judges' error with a 95% band; and rows `ours-cwskimmer`, the
+    difference of each share, its band from the same draws.
+
+    The correction: a call whose truth an ear label gives (`known`) counts at that truth. Every other call's chance of being false,
+    given its cell (`cell`) and stratum, is drawn from the Jeffreys posterior Beta(f + 1/2, n - f + 1/2) of that cell's labels (f false
+    of n; rate_labels, `rate_counts`' fallbacks when a cell has none), one draw per set of labels in a replicate, shared by both
+    programs. A call the RBN confirmed is false only by coincidence (a misreading equal to another station spotted in the window): its
+    expected number is p_coincide / (1 - p_coincide) times the false calls among the unconfirmed. Corrected false = expected false among
+    the judged calls; the shares are corrected false / judged (unjudged left out) and (corrected false + unjudged) / calls (counted as
+    false)."""
+    known = known or {}
     pop = [r for r in judged if r["in_population"] == "1"]
     rng = random.Random(seed)
-    out = []
+    groups = {}
     for p in PROGRAMS:
-        for part, keep in (("rbn", lambda r: r["cq"] == "1"), ("user", lambda r: True)):
+        for part, keep in PARTS:
             rs = [r for r in pop if r["program"] == p and keep(r)]
-            n_cell = Counter(stratum(r) + (cell(r, col),) for r in rs)
-            n = len(rs)
-            nr = sum(v for kk, v in n_cell.items() if kk[2] in ("rbn", REAL))
-            nf = sum(v for kk, v in n_cell.items() if kk[2] == FALSE)
-            nu = n - nr - nf
-            sims_out, sims_in, sims_none = [], [], []
-            for _ in range(draws):
-                f_unconf = f_none = 0.0
-                drawn = {}   # one draw per set of labels in a replicate, however many cells fall back on it
-                for kk, m in n_cell.items():
-                    if kk[2] == "rbn":
-                        continue
-                    a, b, src = rate_counts(k, kk)
-                    sk = (src, kk[0] if src == "own" else "", kk[1] if src != "all strata" else "", kk[2])
-                    if sk not in drawn:
-                        drawn[sk] = rng.betavariate(a + 0.5, b - a + 0.5)
-                    q = drawn[sk]
-                    if kk[2] == "none":
-                        f_none += m * q
-                    else:
-                        f_unconf += m * q
-                n_rbn = sum(v for kk, v in n_cell.items() if kk[2] == "rbn")
-                f_rbn = min(n_rbn, p_coincide / (1 - p_coincide) * (f_unconf + f_none))
-                fj = f_unconf + f_rbn
-                sims_out.append(fj / (nr + nf) if nr + nf else 0.0)
-                sims_in.append((fj + nu) / n if n else 0.0)
-                sims_none.append(f_none)
-            q = lambda xs, a: sorted(xs)[min(len(xs) - 1, int(a * len(xs)))]
-            out.append(dict(rule=col, program=p, part=part, calls=n, judged_real=nr, judged_real_rbn=sum(v for kk, v in n_cell.items() if kk[2] == "rbn"),
-                            judged_false=nf, unjudged=nu,
-                            share_out=f"{nf / (nr + nf):.4f}" if nr + nf else "", share_in=f"{(nf + nu) / n:.4f}" if n else "",
-                            share_out_corrected=f"{statistics.median(sims_out):.4f}",
-                            share_out_95=f"{q(sims_out, 0.025):.4f}-{q(sims_out, 0.975):.4f}",
-                            share_in_corrected=f"{statistics.median(sims_in):.4f}",
-                            share_in_95=f"{q(sims_in, 0.025):.4f}-{q(sims_in, 0.975):.4f}",
-                            unjudged_false_est=f"{statistics.median(sims_none):.1f}",
-                            unjudged_false_95=f"{q(sims_none, 0.025):.1f}-{q(sims_none, 0.975):.1f}"))
+            cells = [stratum(r) + (cell(r, col),) for r in rs]
+            truth = [known.get((r["recording"], r["program"], r["call"])) for r in rs]
+            n_cell = Counter(c for c, t in zip(cells, truth) if t is None)
+            kf = Counter(c[2] for c, t in zip(cells, truth) if t == FALSE)
+            groups[(p, part)] = dict(n=len(rs), cells=Counter(cells), n_cell=n_cell, known_false=kf,
+                                     known=sum(t is not None for t in truth))
+    sims = {g: ([], [], []) for g in groups}
+    for _ in range(draws):
+        drawn = {}
+        for g, d in groups.items():
+            f_judged = float(sum(v for c, v in d["known_false"].items() if c not in ("rbn", "none")))
+            f_none = float(d["known_false"].get("none", 0))
+            f_rbn_known = float(d["known_false"].get("rbn", 0))
+            for kk, m in d["n_cell"].items():
+                if kk[2] == "rbn":
+                    continue
+                a, b, src = rate_counts(k, kk)
+                sk = (src, kk[0] if src == "own" else "", kk[1] if src != "all strata" else "", kk[2])
+                if sk not in drawn:
+                    drawn[sk] = rng.betavariate(a + 0.5, b - a + 0.5)
+                if kk[2] == "none":
+                    f_none += m * drawn[sk]
+                else:
+                    f_judged += m * drawn[sk]
+            n_rbn = sum(v for kk, v in d["n_cell"].items() if kk[2] == "rbn")
+            f_rbn = f_rbn_known + min(n_rbn, p_coincide / (1 - p_coincide) * (f_judged + f_none))
+            fj = f_judged + f_rbn
+            nr = sum(v for kk, v in d["cells"].items() if kk[2] in ("rbn", REAL, "real_dcw"))
+            nf = sum(v for kk, v in d["cells"].items() if kk[2] == FALSE)
+            nu = d["n"] - nr - nf
+            sims[g][0].append(fj / (nr + nf) if nr + nf else 0.0)
+            sims[g][1].append((fj + nu) / d["n"] if d["n"] else 0.0)
+            sims[g][2].append(f_none)
+    q = lambda xs, a: sorted(xs)[min(len(xs) - 1, int(a * len(xs)))]
+    out = []
+    for (p, part), d in groups.items():
+        cc = d["cells"]
+        nr = sum(v for kk, v in cc.items() if kk[2] in ("rbn", REAL, "real_dcw"))
+        nf = sum(v for kk, v in cc.items() if kk[2] == FALSE)
+        nu = d["n"] - nr - nf
+        so, si, sn = sims[(p, part)]
+        out.append(dict(rule=col, program=p, part=part, calls=d["n"], judged_real=nr,
+                        judged_real_rbn=sum(v for kk, v in cc.items() if kk[2] == "rbn"),
+                        judged_real_dcw_only=sum(v for kk, v in cc.items() if kk[2] == "real_dcw"), judged_false=nf, unjudged=nu,
+                        known_truths=d["known"],
+                        share_out=f"{nf / (nr + nf):.4f}" if nr + nf else "", share_in=f"{(nf + nu) / d['n']:.4f}" if d["n"] else "",
+                        share_out_corrected=f"{statistics.median(so):.4f}", share_out_95=f"{q(so, 0.025):.4f}-{q(so, 0.975):.4f}",
+                        share_in_corrected=f"{statistics.median(si):.4f}", share_in_95=f"{q(si, 0.025):.4f}-{q(si, 0.975):.4f}",
+                        unjudged_false_est=f"{statistics.median(sn):.1f}", unjudged_false_95=f"{q(sn, 0.025):.1f}-{q(sn, 0.975):.1f}"))
+    for part, _ in PARTS:
+        a, b = out[[(o["program"], o["part"]) for o in out].index(("ours", part))], out[[(o["program"], o["part"]) for o in out].index(("cwskimmer", part))]
+        do = [x - y for x, y in zip(sims[("ours", part)][0], sims[("cwskimmer", part)][0])]
+        di = [x - y for x, y in zip(sims[("ours", part)][1], sims[("cwskimmer", part)][1])]
+        out.append(dict(rule=col, program="ours-cwskimmer", part=part, calls="", judged_real="", judged_real_rbn="",
+                        judged_real_dcw_only="", judged_false="", unjudged="", known_truths="",
+                        share_out=f"{float(a['share_out'] or 0) - float(b['share_out'] or 0):.4f}",
+                        share_in=f"{float(a['share_in'] or 0) - float(b['share_in'] or 0):.4f}",
+                        share_out_corrected=f"{statistics.median(do):.4f}", share_out_95=f"{q(do, 0.025):.4f}-{q(do, 0.975):.4f}",
+                        share_in_corrected=f"{statistics.median(di):.4f}", share_in_95=f"{q(di, 0.025):.4f}-{q(di, 0.975):.4f}",
+                        unjudged_false_est="", unjudged_false_95=""))
     return out
 
 
-SHARE_COLUMNS = ("rule", "program", "part", "calls", "judged_real", "judged_real_rbn", "judged_false", "unjudged", "share_out", "share_in",
-                 "share_out_corrected", "share_out_95", "share_in_corrected", "share_in_95", "unjudged_false_est", "unjudged_false_95")
+SHARE_COLUMNS = ("rule", "program", "part", "calls", "judged_real", "judged_real_rbn", "judged_real_dcw_only", "judged_false", "unjudged",
+                 "known_truths", "share_out", "share_in", "share_out_corrected", "share_out_95", "share_in_corrected", "share_in_95",
+                 "unjudged_false_est", "unjudged_false_95")
 
 
 def confirmed_rule(judged: list[dict]) -> list[dict]:
@@ -962,20 +1149,23 @@ def confirmed_rule(judged: list[dict]) -> list[dict]:
 def tag_errors(judged: list[dict], labels: list[dict]) -> list[dict]:
     """Set A's answering stations (the owner's copy: real, the station answering, not the one calling CQ), and whether each program
     still flags them CQ on its current list."""
-    jk = {(r["recording"], r["program"], r["call"]): r for r in judged}
+    jk = {(r["recording"], r["program"], r["call"]): r for r in judged if r["in_population"] == "1"}
     out = []
     for lab in labels:
         if lab["set"] != "A" or lab["answering"] != "1":
             continue
         r = jk.get((lab["recording"], lab["program"], lab["call"]))
-        listed = bool(r and r["in_population"] == "1")
-        out.append(dict(clip=lab["clip"], program=lab["program"], recording=lab["recording"], call=lab["call"], listed=int(listed),
-                        flagged_cq=int(listed and r["cq"] == "1")))
+        out.append(dict(clip=lab["clip"], program=lab["program"], recording=lab["recording"], call=lab["call"], listed=int(r is not None),
+                        flagged_cq=int(r is not None and r["cq"] == "1")))
     return out
 
 
 def shares_main(args) -> int:
     judged, labels = read_csv(args.judged), read_csv(args.labels)
+    flips = dict(item.split("=", 1) for item in args.flip)
+    for lab in labels:
+        if lab["clip"] in flips:
+            lab["truth"] = flips[lab["clip"]]
     rows = joined(judged, labels)
     hits = total = 0
     cache = {}
@@ -988,13 +1178,14 @@ def shares_main(args) -> int:
     print(f"RBN coincidence: {hits} of {total} misreadings of window calls are window calls themselves ({100 * p:.3f}%)")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    known = known_truths(rows)
     sh, cells = [], []
     for col in COMBINED:
         k = label_counts(rows, col)
-        sh += shares(judged, k, p, args.draws, col=col)
+        sh += shares(judged, k, p, args.draws, col=col, known=known)
         cells += [dict(rule=col, program=kk[0], stratum=kk[1], cell=kk[2], false_labels=v[0], labels=v[1]) for kk, v in sorted(k.items())]
     write_csv(out_dir / "shares.csv", sh, SHARE_COLUMNS)
-    write_csv(out_dir / "cell_labels.csv", cells)
+    write_csv(out_dir / "cell_labels.csv", cells, ("rule", "program", "stratum", "cell", "false_labels", "labels"))
     write_csv(out_dir / "confirmed_rule.csv", confirmed_rule(judged))
     te = tag_errors(judged, labels)
     if te:
