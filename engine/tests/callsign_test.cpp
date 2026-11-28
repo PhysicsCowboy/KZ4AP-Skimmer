@@ -4029,6 +4029,7 @@ TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
     const auto run = [&](double gap) {
         CallSearchConfig config;
         config.cq_max_gap_spaces = gap;
+        config.cq_after_call = 0.0;  // the gap rule alone: K1ABC before TEST would unflag W3ABC by itself (calls-trunc-1)
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->text(1, 1000.0, "TU K1ABC TEST" + pause + "W3ABC 5NN ", 0.0);
@@ -4410,6 +4411,33 @@ TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromItsSupport) {
     ASSERT_NE(s.row("K1ABC"), nullptr);
     EXPECT_FALSE(s.row("K1ABC")->cq);
     EXPECT_FALSE(s.row("K1ABC")->de);
+}
+
+TEST(CallsTrunc1, TheDefaults) {
+    // On by the measurement of calls-trunc-1 (A.12): the longest join, the extension rule at ratio 1, the prefix tie to the longer,
+    // the $ split into V U, no CQ flag after another call's CQ or TEST; variants off: joins read again, a row's flags from its window.
+    const CallSearchConfig c;
+    EXPECT_EQ(c.join_longest, 1.0);
+    EXPECT_EQ(c.extension_ratio, 1.0);
+    EXPECT_EQ(c.prefix_tie_longer, 1.0);
+    EXPECT_EQ(c.merged_split, 1.0);
+    EXPECT_EQ(c.cq_after_call, 1.0);
+    EXPECT_EQ(c.join_reread, 0.0);
+    EXPECT_EQ(c.row_flags_supported, 0.0);
+    const ReadOptions o;  // read_calls's own defaults: the rules before
+    EXPECT_EQ(o.join_longest, 0);
+    EXPECT_EQ(o.cq_after_call, 0);
+    EXPECT_EQ(o.join_reread_from, 0u);
+    // At the stage's defaults an answerer after the runner's call and TEST is listed and not flagged CQ; the runner is.
+    Stage s;
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "TU K0AD TEST W8TDA 5NN TU K0AD TEST ", 30.0 * i);
+    s.text(1, 1000.0, "CQ TEST K0AD K0AD TEST ", 60.0);
+    s.search.advance(200.0);
+    ASSERT_NE(s.row("W8TDA"), nullptr);
+    ASSERT_NE(s.row("K0AD"), nullptr);
+    EXPECT_FALSE(s.row("W8TDA")->cq);
+    EXPECT_TRUE(s.row("K0AD")->cq);
 }
 
 TEST(CallsTrunc1, ARowsFlagsFromItsWindowOrOnlyFromItsCountedSupport) {

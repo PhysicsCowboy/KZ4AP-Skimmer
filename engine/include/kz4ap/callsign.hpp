@@ -678,8 +678,8 @@ struct CallSearchConfig {
     // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
     // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).
     double merged_split = 1.0;
-    // ReadOptions::cq_after_call.
-    double cq_after_call = 0.0;
+    // ReadOptions::cq_after_call; on by measurement (A.12).
+    double cq_after_call = 1.0;
     // When not 0, a row's CQ and DE flags and its first time come only from the call's occurrences in its window: at 1, those within
     // window_s of the reading that reported it, at any place, held by a variant or not, and while it is reported each occurrence a
     // reading goes to; at 2 (a variant), only those the test that reported it counted (within window_s, where no variant holds
