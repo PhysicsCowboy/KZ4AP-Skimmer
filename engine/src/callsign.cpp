@@ -736,12 +736,6 @@ std::vector<Segment> segment_word(std::string_view w, const SegmentationCosts& c
 // ---- Reading a text
 
 namespace {
-// Whether a call is read as the station calling CQ (CallReading::cq), from the words before it past its repeats and stray E, T, I,
-// nearest first (p1, p2, p3; empty for none): CQ or TEST, or DX, POTA, SOTA or an event word after CQ, each perhaps then DE; or CQ,
-// any one word that is no call (CQ EU DE: not CQ W1AW DE, where the call after DE answers W1AW) and DE. With `garbled`, a word one
-// edit from CQ or TEST is either (ReadOptions::cq_garbled). The number of those words the frame takes, 1 to 3; 0 for none. With
-// `after_call` (ReadOptions::cq_after_call), p4 the word before p3 and `call` the call's base: none when the word right before the
-// frame's CQ or TEST is another call (K0AD TEST W8TDA: K0AD's over ends there), not this call, a word containing it or one it contains.
 // Whether a word is another station's call than `call` (a base): a call's form that is no word of CW (R5NN, TU5NN, EE5NN: a report
 // run onto a word), not the call itself, a word containing it or one it contains (a copy with letters added or lost), nor one edit
 // from it (N3SD for N3AD: the arbitration's near variant, a garbled copy). With `call` empty, none is.
@@ -754,6 +748,12 @@ bool another_station(std::string_view word, std::string_view call) {
     return !same;
 }
 
+// Whether a call is read as the station calling CQ (CallReading::cq), from the words before it past its repeats and stray E, T, I,
+// nearest first (p1, p2, p3; empty for none): CQ or TEST, or DX, POTA, SOTA or an event word after CQ, each perhaps then DE; or CQ,
+// any one word that is no call (CQ EU DE: not CQ W1AW DE, where the call after DE answers W1AW) and DE. With `garbled`, a word one
+// edit from CQ or TEST is either (ReadOptions::cq_garbled). The number of those words the frame takes, 1 to 3; 0 for none. With
+// `after_call` (ReadOptions::cq_after_call), p4 the word before p3 and `call` the call's base: none when the word right before the
+// frame's CQ or TEST is another call (another_station: K0AD TEST W8TDA, K0AD's over ends there).
 int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, std::string_view p4, bool garbled, bool after_call,
               std::string_view call) {
     const auto cq = [&](std::string_view w) { return w == "CQ" || w == "CQCQ" || (garbled && near_cq(w)); };
