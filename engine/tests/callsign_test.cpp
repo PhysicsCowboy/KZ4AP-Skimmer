@@ -1001,7 +1001,10 @@ TEST(CallSearch, WithAListAWordNamedOncePassesOnlyListed) {
 TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefixAndDigit) {
     // short_variant_ratio, 2: K1T beside K1BX at one place, read three times against seven. Off, K1T stands (two edits, a call of
     // three characters: no pair under the rule of edit distance 1). Another prefix and digit, or a weaker rival, holds nothing back.
-    const auto run = [](CallSearchConfig config, const std::string& rival, int rival_times) {
+    // The element rule off here (element_ratio): K1T's elements are a run of K1BX's (T, B's first dash), so it holds K1T on its
+    // carrier whenever read there as often (below).
+    const auto run = [](CallSearchConfig config, const std::string& rival, int rival_times, bool elements = false) {
+        if (!elements) config.element_ratio = 0.0;
         Stage s(config);
         s.born(1, 1000.0);
         double t = 0.0;
@@ -1027,6 +1030,11 @@ TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefi
     EXPECT_FALSE(run(two, "K1BX", 7));
     // More than two edits apart (K1T and K1BXY, three) is no pair. (K1BXYZ, four, has no US form since call-form-1.)
     EXPECT_TRUE(run(CallSearchConfig{}, "K1BXY", 7));
+    // With the element rule (the default), a rival whose elements hold K1T's holds it at any distance given as many points on the
+    // carrier: K1BX read 5 times, K1BXY 7; not one read fewer times (2 against 3).
+    EXPECT_FALSE(run(CallSearchConfig{}, "K1BX", 5, true));
+    EXPECT_FALSE(run(CallSearchConfig{}, "K1BXY", 7, true));
+    EXPECT_TRUE(run(CallSearchConfig{}, "K1BX", 2, true));
 }
 
 TEST(Readings, AMaidenheadLocatorGivesNoCall) {
