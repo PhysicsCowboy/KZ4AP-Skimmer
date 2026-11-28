@@ -4519,3 +4519,126 @@ TEST(CallsTrunc1, AStrayLetterAddedIsNoTail) {
     EXPECT_NE(s.row("WB0OD"), nullptr);
     EXPECT_EQ(s.row("WB0ODI"), nullptr);
 }
+
+TEST(CallsElem1, ElementStringsAndRuns) {
+    EXPECT_EQ(element_string("W5E"), ".--|.....|.");
+    EXPECT_EQ(element_string("W5#"), "");  // a character with no code: none
+    // Set A's busts: elements lost at the edges of the transmission, the run starting or ending inside a letter.
+    EXPECT_TRUE(element_cut("W5E", "W5WMQ"));     // A001: the W's dashes lost
+    EXPECT_TRUE(element_cut("N7V", "KC7V"));      // A002: K and the C's first dash and dot lost
+    EXPECT_TRUE(element_cut("B0T", "E70T"));      // A029: the E and the 7's first dash
+    EXPECT_TRUE(element_cut("EA3U", "EA3FZT"));   // A036: U is the start of F
+    EXPECT_TRUE(element_cut("HA8A", "HA8JV"));    // A038
+    EXPECT_TRUE(element_cut("W6SN", "W6SX"));     // A042
+    EXPECT_TRUE(element_cut("OE5T", "OE5CSP"));   // A064
+    EXPECT_TRUE(element_cut("M6PU", "W6PU"));     // A066: the W's first dot
+    // A run of characters belongs to the character rules (extension, truncation), and a join of whole words gives only those.
+    EXPECT_FALSE(element_cut("K1ABC", "EK1ABC"));
+    EXPECT_FALSE(element_cut("WB0OD", "WB0ODW"));
+    EXPECT_FALSE(element_cut("W5E", "W5E"));
+    EXPECT_FALSE(element_cut("W5WMQ", "W5E"));
+    EXPECT_FALSE(element_cut("K1ABC", "W1AW"));
+    // One element added (A046: a dot in NE's letter gap reads B): only with added.
+    EXPECT_FALSE(element_cut("B5A", "NE5A"));
+    EXPECT_TRUE(element_cut("B5A", "NE5A", true));
+    EXPECT_TRUE(element_cut("EA3U", "EA3FZT", true));
+}
+
+namespace {
+// EA3FZT calls CQ `longs` times on one carrier, then EA3U signs `shorts` times (A036's bust in kind: the F's last dot lost), at
+// short_hz; fragment_first puts EA3U's readings first.
+std::unique_ptr<Stage> elem_run(double ratio, int longs, int shorts, double short_hz = 1000.0, bool fragment_first = false) {
+    CallSearchConfig config;
+    config.element_ratio = ratio;
+    auto s = std::make_unique<Stage>(config);
+    s->born(1, 1000.0);
+    if (short_hz != 1000.0) s->born(2, short_hz);
+    const std::uint32_t short_track = short_hz != 1000.0 ? 2 : 1;
+    double t = 0.0;
+    const auto read_longer = [&] {
+        for (int i = 0; i < longs; ++i, t += 20.0) {
+            s->text(1, 1000.0, "CQ EA3FZT ", t);
+            s->search.advance(t + 15.0);
+        }
+    };
+    const auto read_shorter = [&] {
+        for (int i = 0; i < shorts; ++i, t += 20.0) {
+            s->text(short_track, short_hz, "DE EA3U K ", t);
+            s->search.advance(t + 15.0);
+        }
+    };
+    if (fragment_first) {
+        read_shorter();
+        read_longer();
+    } else {
+        read_longer();
+        read_shorter();
+    }
+    s->search.advance(t + 60.0);
+    return s;
+}
+}  // namespace
+
+TEST(CallsElem1, ACallHoldingAnothersElementsOnItsCarrierHoldsIt) {
+    // Three character edits apart (U for F, Z and T dropped), so no variant of EA3FZT by edit distance: by default EA3U's two signed
+    // readings report it. With element_ratio 1, EA3FZT's 4 points on the carrier reach EA3U's 2 of its own: held there, not reported.
+    EXPECT_NE(elem_run(0.0, 4, 2)->row("EA3U"), nullptr);
+    EXPECT_EQ(elem_run(1.0, 4, 2)->row("EA3U"), nullptr);
+    EXPECT_NE(elem_run(1.0, 4, 2)->row("EA3FZT"), nullptr);
+    // The fragment read more often than the longer call on the carrier stays, and holds nothing back: EA3FZT is no run of EA3U's.
+    EXPECT_NE(elem_run(1.0, 2, 3)->row("EA3U"), nullptr);
+    EXPECT_NE(elem_run(1.0, 2, 3)->row("EA3FZT"), nullptr);
+    // Another carrier, 50 Hz away: another station.
+    EXPECT_NE(elem_run(1.0, 4, 2, 1050.0)->row("EA3U"), nullptr);
+    // Reported first, the fragment is withdrawn once the longer call holds it on the carrier.
+    EXPECT_NE(elem_run(0.0, 4, 2, 1000.0, true)->row("EA3U"), nullptr);
+    EXPECT_EQ(elem_run(1.0, 4, 2, 1000.0, true)->row("EA3U"), nullptr);
+}
+
+TEST(CallsElem1, OneElementAddedOnlyWithTheVariant) {
+    // A046: NE5A read B5A, a dot in NE's letter gap. B5A signed twice passes the 1x1's signed bar; NE5A's elements hold B5A's only
+    // with one element taken out, so only with element_added.
+    const auto run = [](double added) {
+        CallSearchConfig config;
+        config.element_ratio = 1.0;
+        config.element_added = added;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        double t = 0.0;
+        for (int i = 0; i < 4; ++i, t += 20.0) {
+            s->text(1, 1000.0, "CQ NE5A ", t);
+            s->search.advance(t + 15.0);
+        }
+        for (int i = 0; i < 2; ++i, t += 20.0) {
+            s->text(1, 1000.0, "DE B5A K ", t);
+            s->search.advance(t + 15.0);
+        }
+        s->search.advance(t + 60.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0)->row("B5A"), nullptr);
+    EXPECT_EQ(run(1.0)->row("B5A"), nullptr);
+    EXPECT_NE(run(1.0)->row("NE5A"), nullptr);
+}
+
+TEST(CallsElem1, SingleReadingsDoNotPoolWithTheOption) {
+    // K1XYZ read bare once at each of three places, kHz apart: pooled over the band, 3 points pass the bare bar of 2. With
+    // pool_min_place 2 a place needs two transmissions of it before its readings pool: none here.
+    const auto run = [](double min_place, bool twice_at_one) {
+        CallSearchConfig config;
+        config.pool_min_place = min_place;
+        auto s = std::make_unique<Stage>(config);
+        const double places[] = {1000.0, 3000.0, 5000.0};
+        for (std::uint32_t k = 0; k < 3; ++k) {
+            s->born(k + 1, places[k]);
+            s->text(k + 1, places[k], "K1XYZ ", 30.0 * k);
+        }
+        if (twice_at_one) s->text(1, 1000.0, "K1XYZ ", 100.0);
+        s->search.advance(200.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0, false)->row("K1XYZ"), nullptr);
+    EXPECT_EQ(run(2.0, false)->row("K1XYZ"), nullptr);
+    // Two transmissions at 1 000 Hz: those two pool (2 points), the single readings elsewhere do not.
+    EXPECT_NE(run(2.0, true)->row("K1XYZ"), nullptr);
+}
