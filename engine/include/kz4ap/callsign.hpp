@@ -14,6 +14,7 @@
 #include <deque>
 #include <functional>
 #include <istream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -289,6 +290,16 @@ struct ReadOptions {
     // (7 dits each, the dit the call's word's length over its length in dits). Heuristics.
     int cq_exchange_rule = 0;
     double cq_max_gap_spaces = 0.0;
+    // When not 0, a CQ or TEST right after another call (K0AD TEST W8TDA, W8CAR CQ K1RIF) ends that call's over: the call after it
+    // answers and is not the CQ's sender (calls-trunc-1). The call itself before the keyword (W1AW TEST W1AW), or a word containing it
+    // or contained in it (a copy with a stray letter), is its own CQ. A heuristic.
+    int cq_after_call = 0;
+    // When not 0, among the joined readings from one first word only the longest is read, but for one that the longer adds only K
+    // and R words to (sign-offs and rogers: W4PM K): K B 8 B G U gives KB8BGU, not KB8BG (calls-trunc-1). A heuristic.
+    int join_longest = 0;
+    // Words before this index (and from `from`) give only their joined readings that reach a word at or after it: the joins of words
+    // already read, read again when later words arrive (CallSearchConfig::join_reread). 0: every word gives every reading.
+    std::size_t join_reread_from = 0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -639,6 +650,38 @@ struct CallSearchConfig {
     // the 25 D1a recordings among 3, 5 and 10, the calls it unflags the most often unconfirmed (12 of 22; A.12). read_calls's own default 0.
     double cq_exchange_rule = 0.0;
     double cq_max_gap_spaces = 10.0;
+    // ---- Prefix busts, merged symbols, answerers' CQ flags (calls-trunc-1; the owner's blind ear copy of clip set A). Each a setting;
+    // at 0 the rule before.
+    //
+    // When not 0, the joined readings of a word already read are read again when the words after it arrive: from up to five words
+    // before the words now read, each join that reaches into them (K B 8 B G read before its U was decoded; then KB8BGU). Text read
+    // twice adds nothing (one occurrence per transmission). Derived from the read-once rule's gap: a join looks ahead over the
+    // words that exist when its first word settles, and a letter-spaced call of six letters at 10 to 13 WPM outlasts settle_s.
+    double join_reread = 0.0;
+    // ReadOptions::join_longest: only the longest of the joined readings from one first word (a variant).
+    double join_longest = 0.0;
+    // When above 0, a call L that extends a call F (L starts with F, and adds characters other than only K and R, and other than a
+    // tiny word: E, T, I, EE, TT, IE, EI, ET, TE, the strays a decoder scatters) on F's carrier
+    // holds F there when L's points within truncation_hz of the place and window_s of now reach covers_own_points and at least
+    // extension_ratio times F's points there outside the transmissions L also read (time overlap): one transmission read as both
+    // counts for L, and F keeps only the readings where L's tail was absent. Then F does not hold L there. At 1, a majority over the
+    // transmissions where the two readings differ, ties to L: derived for equal chances of a tail lost (a fade, a reading before the
+    // last letter, a word space inside the call) and of letters added that make a longer call; the chances are not measured.
+    double extension_ratio = 0.0;
+    // When not 0, a tie of points between a call and one it starts (d = 1 as a prefix; what the longer adds neither only K and R nor a
+    // tiny word, as for extension_ratio) goes to the longer, not to the earlier: the shorter's readings are the longer's with its tail
+    // lost (WB3F and WB3FNJ, 2 points each). A heuristic.
+    double prefix_tie_longer = 0.0;
+    // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X is T and U (x_as_tu): when not 0, a word with a `$` in
+    // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
+    // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).
+    double merged_split = 0.0;
+    // ReadOptions::cq_after_call.
+    double cq_after_call = 0.0;
+    // When not 0, a row's CQ and DE flags and its first time come only from the occurrences that support the reported call: those
+    // counted by the test that reported it (within window_s, where no variant holds it), and while it is reported its readings
+    // where no variant holds it. Else from every reading of the call, at any place and time (the rule before).
+    double row_flags_supported = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -731,6 +774,8 @@ private:
         bool loose = false;  // some reading of it had a frame tolerant of one garbled word (CallReading::loose_frame)
         std::uint32_t track = 0;  // the track of its first reading (CallSearchConfig::unproven_takes_back)
         bool shared = false;      // another track read it too
+        bool cq = false;  // some reading of it was CallReading::cq (CallSearchConfig::row_flags_supported)
+        bool de = false;  // and CallReading::de
     };
     struct Candidate {
         std::string base;
@@ -754,6 +799,10 @@ private:
         bool framed = false;
         bool cq = false;  // CallRow::cq
         bool de = false;  // CallRow::de
+        // With row_flags_supported: the row's first time and flags, from the occurrences that supported its reports (+inf: none yet).
+        double row_first_s = std::numeric_limits<double>::infinity();
+        bool row_cq = false;
+        bool row_de = false;
         bool covers = false;  // some occurrence covers a fragment (Occurrence::covers)
         // Its form's marks (ParsedCall): the forms with their own bar when unlisted (CallSearchConfig::unusual_form and the like).
         bool special = false;
@@ -784,13 +833,23 @@ private:
         double truncation_points = 0;
         bool clean_sender = false;
         double frame_overs = 0;
+        // Of the occurrences counted: the earliest start, s, and whether one is Occurrence::cq, Occurrence::de (row_flags_supported).
+        double first_s = std::numeric_limits<double>::infinity();
+        bool cq = false;
+        bool de = false;
     };
 
     void read_track(TrackText& track, bool all);
+    // The words [from, to) just read again with each `$` among them split into two letters (CallSearchConfig::merged_split).
+    void read_merged(TrackText& track, const std::vector<Word>& words, std::size_t from, std::size_t to, const std::vector<char>& skip,
+                     const ReadOptions& options);
     void add(const CallReading& reading, TrackText& track);
     // A track died unproven: its own occurrences leave (CallSearchConfig::unproven_takes_back).
     void take_back(const TrackText& track);
-    void evaluate(Candidate& candidate, double freq_hz, double now_s);
+    // touched: the occurrence the reading went to, when there is one (CallSearchConfig::row_flags_supported).
+    void evaluate(Candidate& candidate, double freq_hz, double now_s, const Occurrence* touched = nullptr);
+    // Whether `longer`, extending `fragment`, holds it at this place (CallSearchConfig::extension_ratio).
+    bool extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
     // With forms, an occurrence a reported longer call contains is weighed down in Support::truncation_points; without, none is (cheaper).
