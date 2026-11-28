@@ -132,10 +132,12 @@ checkpoint records.
     the call, the station's own repeats, the FCC license file) calibrated
     against the owner's existing ear copy of sampled clips, their error
     stated with every count; his ear only on clips he offers to copy.
-  - A program's **false share** is its false calls divided by its calls
-    judged, pooled over the D1a recordings: 1 − precision. A call is one
-    callsign reported on one recording; calls no judge can rule on are left
-    out of both counts, and their number is stated.
+  - A program's **false share** is its false calls divided by its calls,
+    pooled over the D1a recordings: 1 − precision. A call is one callsign
+    reported on one recording. Calls no judge can rule on are taken both
+    ways, and both shares are reported for both programs (owner,
+    2026-11-28): counted as false, and left out of both counts; their
+    number is stated.
   - **RBN part:** on calls tagged as calling CQ, by the keywords the RBN
     spots on (the set to be documented from the RBN's published rules), our
     false share is at most CW Skimmer's.
