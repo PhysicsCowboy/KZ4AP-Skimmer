@@ -82,6 +82,15 @@ level:
 `--snr-min`/`--snr-max` (S₅₀₀: key-down carrier power over noise power in
 500 Hz, dB; defaults 10 and 30). `--help` lists the rest.
 
+The stations' calls are drawn at random (`random_callsign` in
+`generate.py`, `callsign` in `messages.py` for QSOs). A US call is always of a
+form the FCC issues, as the engine's call grammar reads 47 CFR 97.3(a)(11):
+after AA to AL or NA to NZ at most two letters, and a 1x1 (K1A) never ending
+in X. Where the draw gives another form, the call is changed without drawing
+again (AA3IQY becomes AA3IQ, K1X becomes K1Y), so a seed's other draws stay
+the same. The milestone-1 suite (`full`) keeps its old draws (`issued_only`
+off), since its recordings are frozen evidence.
+
 ## kz4ap-bench
 
 `kz4ap-bench` runs the engine over an I/Q recording and, given the generator's
