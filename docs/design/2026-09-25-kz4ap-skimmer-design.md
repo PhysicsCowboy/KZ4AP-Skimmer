@@ -37,7 +37,7 @@ The project serves four goals, all of which matter:
 | Topic | Decision | Why |
 |---|---|---|
 | First release | A native desktop app with a live, single-band, waterfall-style operator view (like CW Skimmer), delivered as a sequence of milestones (§3.1). Multi-band RBN spotting is not a current goal. | The operator-facing skimmer is what the author wants to use first. |
-| Development order after milestone 1 | (1) decoder robustness; (2) GUI and live display; (3) receiver-audio input; (4) callsign matching; (5) telnet spot server for local logging programs. RBN upload: maybe later (§3.1) | The owner wants decoded text displayed well before busted-callsign handling. |
+| Development order after milestone 1 | (1) decoder robustness; (2) GUI and live display, with listening to the selected signal (owner, 2026-11-28); (3) receiver-audio input; (4) callsign matching; (5) telnet spot server for local logging programs. RBN upload: maybe later (§3.1) | The owner wants decoded text displayed well before busted-callsign handling. |
 | Platforms | Windows and Linux (macOS likely follows cheaply) | Cross-platform from day one is far cheaper than porting later. |
 | Language and GUI | C++20 with Qt 6 | The most proven cross-platform path for radio desktop apps (e.g. gqrx). |
 | Engine / GUI split | The engine is a C++ library with **no Qt dependency** | Makes the later headless server a small step instead of a rewrite. |
@@ -66,6 +66,11 @@ in that order; the letters below name features, not their order.
 - **A. Core skimming.** Waterfall over the full SDR span (default 192 kHz,
   configurable); many decoders running at once; decoded text for the
   selected signal.
+- **C1. Listening.** Audio of the selected signal, live, through the local
+  sound card, the signal picked by a click (owner, 2026-11-28: "put the
+  playing selected station into this release"; moved from the next release).
+  A clip saved to a file for the user to open does not meet it (owner,
+  2026-11-18). Built in the live-display milestone (§3.1, item 2).
 - **G. Receiver-audio input** (§3.3). Comes directly after the live display,
   which provides the live-input plumbing it needs, and before callsign
   matching.
@@ -79,9 +84,9 @@ in that order; the letters below name features, not their order.
 
 ### Next release
 
-- **C. Listening and tuning.** Audio of the selected signal through the local
-  sound card, and click-to-tune via radio control (OmniRig on Windows,
-  Hamlib on Linux).
+- **C2. Tuning.** Click-to-tune via radio control (OmniRig on Windows,
+  Hamlib on Linux). (Listening, C1, moved into the first release on
+  2026-11-28.)
 
 ### Later, optional
 
@@ -108,8 +113,8 @@ in this order (owner's decision, 2026-09-27):
 
 1. **Decoder robustness**, measured on the benchmark (`docs/backlog.md`):
    the decoder plan and its internal order are in §5.
-2. **GUI and live display** (A): live input, waterfall, and decoded text for
-   the selected signal.
+2. **GUI and live display** (A and C1): live input, waterfall, decoded text
+   for the selected signal, and its audio through the sound card.
 3. **Receiver-audio input** (G, §3.3), directly after the live display.
 4. **Callsign matching** (B, §6). Decoded text is to be displayed well
    before busted-callsign handling is designed.
