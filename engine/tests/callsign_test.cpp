@@ -4361,6 +4361,9 @@ TEST(CallsTrunc1, ACqAfterAnotherCallFlagsNoAnswer) {
     for (const char* text : {"W1AW TEST W1AW ", "EW1AW TEST W1AW ", "CQ TEST W1AW ", "CQ CQ DE W1AW ", "TU TEST W1AW ", "CQ CWT W1AW ",
                              "QRZ TEST W1AW "})
         EXPECT_EQ(flag(text, "W1AW", 1), 1) << text;
+    // A copy of it one edit off, as the decoder garbles a runner's call (the 2026-11-19 80 m CWT's N3AD, VE3KIU).
+    EXPECT_EQ(flag("R N3SD TEST N3AD ", "N3AD", 1), 1);
+    EXPECT_EQ(flag("TU UE3KIU CQ CWT VE3KIU ", "VE3KIU", 1), 1);
     // Glued to the keyword: the pieces before it in its word, then the words before.
     EXPECT_EQ(flag("K0AD TESTW8TDA ", "W8TDA", 0), 1);
     EXPECT_EQ(flag("K0AD TESTW8TDA ", "W8TDA", 1), 0);
@@ -4402,4 +4405,31 @@ TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromItsSupport) {
     ASSERT_NE(s.row("K1ABC"), nullptr);
     EXPECT_FALSE(s.row("K1ABC")->cq);
     EXPECT_FALSE(s.row("K1ABC")->de);
+}
+
+TEST(CallsTrunc1, ARowsFlagsFromItsWindowOrOnlyFromItsCountedSupport) {
+    // K1ABC read once after CQ at 1 000 Hz, where K1ABD, one edit away, is read four times and holds it; then twice bare at 5 000 Hz
+    // within the window, which reports it. At 1 the window's every occurrence gives the row its flags, held or not; at 2 only those
+    // the report counted, so the CQ reading K1ABD held gives none.
+    const auto run = [](double mode) {
+        CallSearchConfig config;
+        config.row_flags_supported = mode;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, 5000.0);
+        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "DE K1ABD K ", 20.0 * i);
+        s->text(1, 1000.0, "CQ K1ABC ", 100.0);
+        s->text(2, 5000.0, "K1ABC ", 300.0);
+        s->text(2, 5000.0, "K1ABC ", 330.0);
+        s->search.advance(400.0);
+        return s;
+    };
+    const auto window = run(1.0), counted = run(2.0), before = run(0.0);
+    ASSERT_NE(window->row("K1ABC"), nullptr);
+    ASSERT_NE(counted->row("K1ABC"), nullptr);
+    EXPECT_TRUE(before->row("K1ABC")->cq);
+    EXPECT_TRUE(window->row("K1ABC")->cq);
+    EXPECT_NEAR(window->row("K1ABC")->first_s, 100.3, 1e-9);
+    EXPECT_FALSE(counted->row("K1ABC")->cq);
+    EXPECT_NEAR(counted->row("K1ABC")->first_s, 300.0, 1e-9);
 }

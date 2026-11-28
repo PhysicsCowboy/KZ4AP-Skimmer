@@ -291,8 +291,8 @@ struct ReadOptions {
     int cq_exchange_rule = 0;
     double cq_max_gap_spaces = 0.0;
     // When not 0, a CQ or TEST right after another call (K0AD TEST W8TDA, W8CAR CQ K1RIF) ends that call's over: the call after it
-    // answers and is not the CQ's sender (calls-trunc-1). The call itself before the keyword (W1AW TEST W1AW), or a word containing it
-    // or contained in it (a copy with a stray letter), is its own CQ. A heuristic.
+    // answers and is not the CQ's sender (calls-trunc-1). The call itself before the keyword (W1AW TEST W1AW), a word containing it
+    // or contained in it (a copy with a stray letter), or one edit from it (N3SD TEST N3AD, a garbled copy) is its own CQ. A heuristic.
     int cq_after_call = 0;
     // When not 0, among the joined readings from one first word only the longest is read, but for one that the longer adds only K
     // and R words to (sign-offs and rogers: W4PM K): K B 8 B G U gives KB8BGU, not KB8BG (calls-trunc-1). A heuristic.
@@ -679,9 +679,11 @@ struct CallSearchConfig {
     double merged_split = 0.0;
     // ReadOptions::cq_after_call.
     double cq_after_call = 0.0;
-    // When not 0, a row's CQ and DE flags and its first time come only from the occurrences that support the reported call: those
-    // counted by the test that reported it (within window_s, where no variant holds it), and while it is reported its readings
-    // where no variant holds it. Else from every reading of the call, at any place and time (the rule before).
+    // When not 0, a row's CQ and DE flags and its first time come only from the call's occurrences in its window: at 1, those within
+    // window_s of the reading that reported it, at any place, held by a variant or not, and while it is reported each occurrence a
+    // reading goes to; at 2 (a variant), only those the test that reported it counted (within window_s, where no variant holds
+    // them) and, while it is reported, those a reading goes to where no variant holds it. Across reports the earliest time and any
+    // flag stay. At 0, from every reading of the call, at any place and time (the rule before).
     double row_flags_supported = 0.0;
 };
 

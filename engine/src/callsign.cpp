@@ -717,7 +717,9 @@ int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, std
         if (!after_call || before.empty()) return k;
         const auto p = parse_call(before);
         if (!p || call.empty()) return k;
-        const bool same = p->base.find(call) != std::string::npos || call.find(p->base) != std::string_view::npos;
+        // The call itself, garbled by one edit (N3SD TEST N3AD: the arbitration's near variant), or with letters added or lost.
+        const bool same = p->base.find(call) != std::string::npos || call.find(p->base) != std::string_view::npos ||
+                          edit_distance(p->base, call, 1) <= 1;
         return same ? k : 0;
     };
     if (cq_or_test(p1)) return closes(p2, 1);
@@ -2125,30 +2127,34 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s, const Occu
         if (pool) return !stands(loser, std::min(now_s, loser.last_s));
         return !own_place || winner_best > loser.best_points || !stands_elsewhere(loser, freq_hz, now_s);
     };
+    // The row's first time and flags (CallSearchConfig::row_flags_supported): from an occurrence of the reported call a reading goes
+    // to, at 1 any, at 2 only where no variant holds it; at its report from its occurrences within window_s (1) or those the test
+    // counted (2).
+    const double flags_mode = config_.row_flags_supported;
+    const auto note = [&](double first_s, bool cq, bool de) {
+        c.row_first_s = std::min(c.row_first_s, first_s);
+        c.row_cq = c.row_cq || cq;
+        c.row_de = c.row_de || de;
+    };
     if (held) {
         if (c.reported) {
+            if (touched && flags_mode == 1.0) note(touched->start_s, touched->cq, touched->de);
             if (leaves(c, rival_best)) withdraw(c);
             else update_row(c);
         }
         return;
     }
-    const bool row_flags = config_.row_flags_supported != 0.0;
     if (c.reported) {
-        // A reading where no variant holds it supports the reported call (CallSearchConfig::row_flags_supported).
-        if (row_flags && touched) {
-            c.row_first_s = std::min(c.row_first_s, touched->start_s);
-            c.row_cq = c.row_cq || touched->cq;
-            c.row_de = c.row_de || touched->de;
-        }
+        if (touched && flags_mode != 0.0) note(touched->start_s, touched->cq, touched->de);
         update_row(c);
     } else {
         Support at_report = s;
         if (pool ? stands(c, now_s, true, &at_report) : passes(c, s)) {
-            // The row's flags and first time from the occurrences the test counted (CallSearchConfig::row_flags_supported).
-            if (row_flags) {
-                c.row_first_s = std::min(c.row_first_s, at_report.first_s);
-                c.row_cq = c.row_cq || at_report.cq;
-                c.row_de = c.row_de || at_report.de;
+            if (flags_mode >= 2.0) {
+                note(at_report.first_s, at_report.cq, at_report.de);
+            } else if (flags_mode != 0.0) {
+                for (const Occurrence& o : c.recent)
+                    if (std::abs(now_s - o.end_s) <= config_.window_s) note(o.start_s, o.cq, o.de);
             }
             // Pooled, the test that reports is the test that withdraws (local points can exceed pooled ones: they keep held occurrences
             // within same_place_hz), so a row does not come and go.
