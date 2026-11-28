@@ -742,6 +742,18 @@ namespace {
 // edit from CQ or TEST is either (ReadOptions::cq_garbled). The number of those words the frame takes, 1 to 3; 0 for none. With
 // `after_call` (ReadOptions::cq_after_call), p4 the word before p3 and `call` the call's base: none when the word right before the
 // frame's CQ or TEST is another call (K0AD TEST W8TDA: K0AD's over ends there), not this call, a word containing it or one it contains.
+// Whether a word is another station's call than `call` (a base): a call's form that is no word of CW (R5NN, TU5NN, EE5NN: a report
+// run onto a word), not the call itself, a word containing it or one it contains (a copy with letters added or lost), nor one edit
+// from it (N3SD for N3AD: the arbitration's near variant, a garbled copy). With `call` empty, none is.
+bool another_station(std::string_view word, std::string_view call) {
+    if (word.empty() || call.empty()) return false;
+    const auto p = parse_call(word);
+    if (!p || p->cw_word || is_keyword_report(p->base)) return false;
+    const bool same = p->base.find(call) != std::string::npos || call.find(p->base) != std::string_view::npos ||
+                      edit_distance(p->base, call, 1) <= 1;
+    return !same;
+}
+
 int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, std::string_view p4, bool garbled, bool after_call,
               std::string_view call) {
     const auto cq = [&](std::string_view w) { return w == "CQ" || w == "CQCQ" || (garbled && near_cq(w)); };
@@ -749,14 +761,8 @@ int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, std
     const auto between = [](std::string_view w) { return w == "DX" || w == "POTA" || w == "SOTA" || is_cq_event_word(w); };
     // The word before the keyword: another station's call, whose over the keyword ends.
     const auto closes = [&](std::string_view before, int k) {
-        if (!after_call || before.empty()) return k;
-        const auto p = parse_call(before);
-        // A word of CW (R5NN, TU5NN, EE5NN: a report run onto a word) is no station's call.
-        if (!p || call.empty() || p->cw_word || is_keyword_report(p->base)) return k;
-        // The call itself, garbled by one edit (N3SD TEST N3AD: the arbitration's near variant), or with letters added or lost.
-        const bool same = p->base.find(call) != std::string::npos || call.find(p->base) != std::string_view::npos ||
-                          edit_distance(p->base, call, 1) <= 1;
-        return same ? k : 0;
+        if (!after_call) return k;
+        return another_station(before, call) ? 0 : k;
     };
     if (cq_or_test(p1)) return closes(p2, 1);
     if (between(p1) && cq(p2)) return closes(p3, 2);
@@ -773,6 +779,41 @@ bool exchange_after(std::string_view n1, std::string_view n2) {
                          std::all_of(n1.begin(), n1.end(), [](char c) { return is_letter(c); });
     return is_name && !n2.empty() && n2.size() <= 5 && is_digit(n2[0]) && !parse_call(n2);
 }
+
+// The RBN's keywords in a CQ role (ReadOptions::cq_lookback_chars; docs/research/2026-11-28-rbn-spot-tagging.md): CQ, TEST and QRZ
+// anywhere in the lookback, and a word made wholly of keywords with at least one of those in it, as the decoder runs them together
+// (CQCQCQ, CQDE, TESTDE, CQCWT, CQPOTADE): the others DE, DX, POTA, SOTA and the event words (is_cq_event_word).
+bool rbn_cq_word(std::string_view w) {
+    const std::size_t n = w.size();
+    if (n < 2 || n > 32) return false;
+    // reach[i]: w[0, i) is keywords; with[i]: and one of them CQ, TEST or QRZ.
+    std::array<char, 33> reach{}, with{};
+    reach[0] = 1;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!reach[i]) continue;
+        for (std::size_t len = 2; len <= 6 && i + len <= n; ++len) {
+            const std::string_view piece = w.substr(i, len);
+            const bool cq = piece == "CQ" || piece == "TEST" || piece == "QRZ";
+            if (!cq && piece != "DE" && piece != "DX" && piece != "POTA" && piece != "SOTA" && !is_cq_event_word(piece)) continue;
+            reach[i + len] = 1;
+            if (cq || with[i]) with[i + len] = 1;
+        }
+    }
+    return with[n] != 0;
+}
+
+// FD, SS and NA: keywords only right before the call ("SS N6TV N6TV", the contest's name for CQ; N6TV 2018, slide 22: VE3NEA's
+// additions); elsewhere they are words of the exchange.
+bool rbn_before_word(std::string_view w) { return w == "FD" || w == "SS" || w == "NA"; }
+
+// UP right after the call ("P5DX P5DX UP": a DX station working split), with the offset run onto it (UP1, UP2; VE3NEA's list).
+bool rbn_up_word(std::string_view w) {
+    if (!w.starts_with("UP") || w.size() > 4) return false;
+    return std::all_of(w.begin() + 2, w.end(), [](char c) { return is_digit(c); });
+}
+
+// A sign-off that ends a contact (SK, CL, QRT): the lookback goes no further across it.
+bool ends_contact(std::string_view w) { return any_of_word(w, {"SK", "<SK>", "CL", "<CL>", "QRT"}); }
 
 // A word's length in dits at standard spacing: a dot 1, a dash 3, 1 between a character's elements, 3 between characters.
 double morse_dits(std::string_view text) {
@@ -881,9 +922,11 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
     struct SenderMarks {
         bool cq = false;
         bool de = false;
+        bool lookback = false;  // ReadOptions::cq_lookback_chars: the RBN's keywords in the track's recent text
     };
+    // The lookback does not flag a call another station names (Role::Named: before DE, 5NN and the like).
     const auto mark = [](CallReading& r, SenderMarks m) {
-        r.cq = m.cq;
+        r.cq = m.cq || (m.lookback && r.role != Role::Named);
         r.de = m.de;
     };
     // A word or a piece of one, with its times, s; a piece takes its word's.
@@ -918,6 +961,83 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         }
         return m;
     };
+    // The lookback (ReadOptions::cq_lookback_chars): whether the RBN's keywords in the track's recent text flag a call `text` whose
+    // copies run over words [a, b), or, with `piece`, which is a piece of word a (b = a + 1) with the pieces before it in its word
+    // `earlier` and after it `later`, nearest first. A word costs its characters and one for its space, a piece its characters.
+    const auto lookback_of = [&](const std::vector<std::string_view>& earlier, const std::vector<std::string_view>& later, bool piece,
+                                 std::size_t a, std::size_t b, std::string_view text) {
+        const std::size_t limit = options.cq_lookback_chars;
+        if (limit == 0) return false;
+        const auto parsed = parse_call(text);
+        const std::string base = parsed ? parsed->base : std::string(text);
+        const auto copy = [&](std::string_view t) {
+            if (t == text) return true;
+            const auto p = parse_call(t);
+            return p && p->base == base;
+        };
+        // The tokens before the call, nearest first, each with its cost, until visit returns false.
+        const auto backward = [&](const auto& visit) {
+            std::size_t chars = 0;
+            for (const std::string_view t : earlier)
+                if (!visit(t, chars += t.size())) return;
+            for (std::size_t k = a; k > 0; --k)
+                if (!visit(std::string_view(words[k - 1].text), chars += words[k - 1].text.size() + 1)) return;
+        };
+        const auto forward = [&](const auto& visit) {
+            std::size_t chars = 0;
+            for (const std::string_view t : later)
+                if (!visit(t, chars += t.size())) return;
+            for (std::size_t k = b; k < words.size(); ++k)
+                if (!visit(std::string_view(words[k].text), chars += words[k].text.size() + 1)) return;
+        };
+        // Before it: the nearest keyword within the limit, no other station's call and no end of a contact between; FD, SS or NA only
+        // as the nearest word. With cq_after_call, the word right before the keyword is no other station's call.
+        bool found = false, first = true, check_before = false;
+        backward([&](std::string_view t, std::size_t chars) {
+            if (check_before) {
+                if (tiny_word(t)) return true;
+                if (options.cq_after_call != 0 && another_station(t, base)) found = false;
+                return false;
+            }
+            if (chars > limit) return false;
+            if (copy(t) || tiny_word(t)) return true;
+            if (rbn_cq_word(t) || (first && rbn_before_word(t))) {
+                found = check_before = true;
+                return true;
+            }
+            first = false;
+            return !ends_contact(t) && !another_station(t, base);
+        });
+        // After it: UP as the nearest word; with cq_lookback_after, CQ, TEST or QRZ before another station's call or an end of contact.
+        if (!found) {
+            first = true;
+            forward([&](std::string_view t, std::size_t chars) {
+                if (chars > limit) return false;
+                if (copy(t) || tiny_word(t)) return true;
+                if (first && rbn_up_word(t)) {
+                    found = true;
+                    return false;
+                }
+                first = false;
+                if (options.cq_lookback_after == 0 || ends_contact(t) || another_station(t, base)) return false;
+                if (rbn_cq_word(t)) {
+                    found = true;
+                    return false;
+                }
+                return true;
+            });
+        }
+        if (!found || options.cq_lookback_repeats <= 1) return found;
+        // Its copies: its own run, those before it within the limit and those after it in its word.
+        int copies = piece ? 1 : static_cast<int>(b - a);
+        backward([&](std::string_view t, std::size_t chars) {
+            if (chars > limit) return false;
+            copies += copy(t) ? 1 : 0;
+            return true;
+        });
+        for (const std::string_view t : later) copies += copy(t) ? 1 : 0;
+        return copies >= options.cq_lookback_repeats;
+    };
     // A call in words [first, last), past its repeats.
     const auto cq_of = [&](const std::string& text, std::size_t first, std::size_t last) {
         std::size_t a = first;
@@ -926,8 +1046,10 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         while (b < words.size() && words[b].text == text) ++b;
         const std::size_t p1 = prev_index(a), p2 = prev_index(p1), n1 = next_index(b), n2 = n1 == none ? none : next_index(n1 + 1);
         const std::size_t p3 = prev_index(p2);
-        return marks_of({word_tok(p1), word_tok(p2), word_tok(p3), word_tok(prev_index(p3))}, {word_tok(n1), word_tok(n2)}, first,
-                        words[a].start_s, text);
+        SenderMarks m = marks_of({word_tok(p1), word_tok(p2), word_tok(p3), word_tok(prev_index(p3))}, {word_tok(n1), word_tok(n2)}, first,
+                                 words[a].start_s, text);
+        m.lookback = !m.cq && lookback_of({}, {}, false, a, b, text);
+        return m;
     };
     // The same for a piece of word i, given the tokens before it in the word, nearest first, and after it: those that are no copy of it
     // and no stray E, T, I, then the words before word i (after it).
@@ -949,7 +1071,9 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             q[m++] = Tok{t, words[i].start_s, words[i].end_s};
         }
         for (std::size_t j = next_index(i + 1); m < q.size() && j != none; j = next_index(j + 1)) q[m++] = word_tok(j);
-        return marks_of(p, q, i, words[i].start_s, call);
+        SenderMarks marks = marks_of(p, q, i, words[i].start_s, call);
+        marks.lookback = !marks.cq && lookback_of(earlier, later_pieces, true, i, i + 1, call);
+        return marks;
     };
     // The frames tolerant of one garbled word a call has in words [first, last) (CallReading::loose_frame), past its repeats.
     const auto loose_of = [&](const std::string& text, const std::string& base, std::size_t first, std::size_t last) {
@@ -1477,6 +1601,9 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_exchange_rule = static_cast<int>(config_.cq_exchange_rule);
     options.cq_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
     options.cq_after_call = static_cast<int>(config_.cq_after_call);
+    options.cq_lookback_chars = static_cast<std::size_t>(std::max(0.0, config_.cq_lookback_chars));
+    options.cq_lookback_after = static_cast<int>(config_.cq_lookback_after);
+    options.cq_lookback_repeats = static_cast<int>(std::max(0.0, config_.cq_lookback_repeats));
     options.join_longest = static_cast<int>(config_.join_longest);
     // The joins of the five words before, which may reach into the words now read (CallSearchConfig::join_reread): a join takes at
     // most five words after its first.

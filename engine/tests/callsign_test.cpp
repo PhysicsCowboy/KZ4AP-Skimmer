@@ -4746,3 +4746,123 @@ TEST(CallsElem1, SingleReadingsDoNotPoolWithTheOption) {
     // Two transmissions at 1 000 Hz: those two pool (2 points), the single readings elsewhere do not.
     EXPECT_NE(run(2.0, true)->row("K1XYZ"), nullptr);
 }
+
+namespace {
+// The CQ flag of a call's readings in a constructed text (the most of them: a row's flag is any reading's), with the lookback
+// (ReadOptions::cq_lookback_chars) at `chars`; -1 when the call is not read. The frame's rules as at the stage's defaults.
+int lookback_flag(const std::string& text, const std::string& base, std::size_t chars, int after = 0, int repeats = 0) {
+    const std::vector<DecodedSymbol> s = symbols(text);
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.segment_joined = 1;
+    options.cq_after_call = 1;
+    options.cq_max_gap_spaces = 10.0;
+    options.cq_lookback_chars = chars;
+    options.cq_lookback_after = after;
+    options.cq_lookback_repeats = repeats;
+    int found = -1;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
+    return found;
+}
+}  // namespace
+
+TEST(CqRbn1, TheRbnKeywordsAnywhereInTheLookback) {
+    // CQ, TEST and QRZ (the RBN's first keywords) and words made of keywords run together, where the frame takes none: QRZ, TEST
+    // before an event word, CQDE, CQCWT, a keyword further back than the frame reads (the texts of CW Skimmer's CQ-tagged calls the
+    // frame missed on the D1a recordings, in kind).
+    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
+             {"QRZ W1AW ", "W1AW"}, {"TEST CWT N2YO ", "N2YO"}, {"CQ CQ CQDE NR1R NR1R K ", "NR1R"}, {"QRL? CQCWT K3QP ", "K3QP"},
+             {"CQCQCQ BE T WZ6T WZ6TK ", "WZ6T"}, {"CQ SEQP CQ S KP VE3KP ", "VE3KP"}, {"CQPOTADE KL7NL ", "KL7NL"},
+             {"TESTDE AD5A VV ", "AD5A"}, {"CQ AB CD EF GH W1AW ", "W1AW"}}) {
+        EXPECT_EQ(lookback_flag(text, call, 0), 0) << text;
+        EXPECT_EQ(lookback_flag(text, call, 256), 1) << text;
+    }
+    // The limit: CQ 12 characters back (EF_ CD_ AB_ CQ_) is within 12, not 11.
+    EXPECT_EQ(lookback_flag("CQ AB CD EF W1AW ", "W1AW", 12), 1);
+    EXPECT_EQ(lookback_flag("CQ AB CD EF W1AW ", "W1AW", 11), 0);
+    // DE, TU, K and the event words alone are no CQ keywords; nor is a word of keywords without CQ, TEST or QRZ (DECWT).
+    for (const char* text : {"DE AB W1AW ", "TU W1AW ", "K W1AW OK ", "CWT AB W1AW ", "DECWT W1AW "})
+        EXPECT_EQ(lookback_flag(text, "W1AW", 256), 0) << text;
+}
+
+TEST(CqRbn1, FdSsNaOnlyRightBeforeTheCallUpOnlyRightAfterIt) {
+    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
+             {"SS N6TV N6TV ", "N6TV"}, {"FD W1AW ", "W1AW"}, {"NA K5AB K5AB ", "K5AB"}}) {
+        EXPECT_EQ(lookback_flag(text, call, 0), 0) << text;
+        EXPECT_EQ(lookback_flag(text, call, 256), 1) << text;
+    }
+    EXPECT_EQ(lookback_flag("SS OK N6TV ", "N6TV", 256), 0);  // a word of the exchange there, not the keyword
+    for (const char* text : {"P5DX P5DX UP ", "P5DX UP5 ", "TU P5DX UP2 "}) {
+        EXPECT_EQ(lookback_flag(text, "P5DX", 0), 0) << text;
+        EXPECT_EQ(lookback_flag(text, "P5DX", 256), 1) << text;
+    }
+    EXPECT_EQ(lookback_flag("P5DX OK UP ", "P5DX", 256), 0);
+    EXPECT_EQ(lookback_flag("P5DX UPX ", "P5DX", 256), 0);
+}
+
+TEST(CqRbn1, TheLookbackKeepsTheAnswerersOut) {
+    // Another station's call between the keyword and the call: the keyword is that station's (the runner names his caller).
+    EXPECT_EQ(lookback_flag("TEST W1AW AB W3ABC ", "W3ABC", 256), 0);
+    EXPECT_EQ(lookback_flag("CQ CWT N5RZ K4IU K4IU GATOR 1221 ", "K4IU", 256), 0);
+    // With cq_after_call, another station's call right before the keyword: its over ends there.
+    EXPECT_EQ(lookback_flag("TU K0AD TEST OK W8TDA ", "W8TDA", 256), 0);
+    EXPECT_EQ(lookback_flag("TU AB TEST OK W8TDA ", "W8TDA", 256), 1);
+    // The call itself, a copy with a letter lost or one edit off, is no other station: the runner's own garbled calls between.
+    EXPECT_EQ(lookback_flag("QRZ OK N3SD AB N3AD ", "N3AD", 256), 1);
+    EXPECT_EQ(lookback_flag("QRZ N3A AB N3AD ", "N3AD", 256), 1);
+    EXPECT_EQ(lookback_flag("W1AW TEST OK W1AW ", "W1AW", 256), 1);
+    // A sign-off that ends a contact ends the lookback (a QSO turnover on the track).
+    for (const char* end : {"SK", "<SK>", "CL", "QRT"})
+        EXPECT_EQ(lookback_flag(std::string("QRZ OK ") + end + " W3ABC W3ABC ", "W3ABC", 256), 0) << end;
+    EXPECT_EQ(lookback_flag("QRZ OK OK W3ABC W3ABC ", "W3ABC", 256), 1);
+    // A call another station names (before 5NN or DE) is not flagged by the lookback.
+    EXPECT_EQ(lookback_flag("QRZ OK W3ABC 5NN ", "W3ABC", 256), 0);
+    EXPECT_EQ(lookback_flag("QRZ OK W3ABC DE W1AW ", "W3ABC", 256), 0);
+}
+
+TEST(CqRbn1, AKeywordAfterTheCallAndTheRepeats) {
+    // cq_lookback_after: CQ, TEST or QRZ after the call (a runner's TU W1AW TEST), up to another station's call or an end of contact.
+    EXPECT_EQ(lookback_flag("TU W1AW TEST ", "W1AW", 256, 0), 0);
+    EXPECT_EQ(lookback_flag("TU W1AW TEST ", "W1AW", 256, 1), 1);
+    EXPECT_EQ(lookback_flag("TU W1AW OK CQ ", "W1AW", 256, 1), 1);
+    EXPECT_EQ(lookback_flag("W3ABC AB W1AW TEST ", "W3ABC", 256, 1), 0);
+    EXPECT_EQ(lookback_flag("W1AW DE K1ABC SK CQ CQ ", "K1ABC", 256, 1), 0);
+    EXPECT_EQ(lookback_flag("TU W1AW AB TEST ", "W1AW", 7, 1), 0);  // AB_ TEST_: 8 characters
+    EXPECT_EQ(lookback_flag("TU W1AW AB TEST ", "W1AW", 8, 1), 1);
+    // cq_lookback_repeats: sent so many times within the characters looked back over, its own run included.
+    EXPECT_EQ(lookback_flag("QRZ OK W1AW ", "W1AW", 256, 0, 2), 0);
+    EXPECT_EQ(lookback_flag("QRZ OK W1AW ", "W1AW", 256, 0, 0), 1);
+    EXPECT_EQ(lookback_flag("QRZ W1AW OK W1AW ", "W1AW", 256, 0, 2), 1);
+    EXPECT_EQ(lookback_flag("QRZ OK W1AW W1AW ", "W1AW", 256, 0, 2), 1);
+    EXPECT_EQ(lookback_flag("QRZ OK W1AW W1AW ", "W1AW", 256, 0, 3), 0);
+}
+
+TEST(CqRbn1, TheStageLooksBackOverTextReadBeforeAndChangesNoCall) {
+    // QRZ read at 0 s, the call sent twice 30 s later: read once the first text has settled, the lookback reaches the earlier text
+    // the stage keeps (history_s). The row's every field but `cq` is the same with the lookback off.
+    const auto run = [](double chars) {
+        CallSearchConfig config;
+        config.cq_lookback_chars = chars;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "QRZ OK ", 0.0);
+        s->search.advance(20.0);
+        s->text(1, 1000.0, "W1AW W1AW ", 30.0);
+        s->search.advance(60.0);
+        return s;
+    };
+    const auto off = run(0.0), on = run(256.0);
+    ASSERT_NE(off->row("W1AW"), nullptr);
+    ASSERT_NE(on->row("W1AW"), nullptr);
+    EXPECT_FALSE(off->row("W1AW")->cq);
+    EXPECT_TRUE(on->row("W1AW")->cq);
+    const CallRow &a = *off->row("W1AW"), &b = *on->row("W1AW");
+    EXPECT_EQ(a.count, b.count);
+    EXPECT_EQ(a.points, b.points);
+    EXPECT_EQ(a.first_s, b.first_s);
+    EXPECT_EQ(a.freq_hz, b.freq_hz);
+    EXPECT_EQ(a.framed, b.framed);
+    EXPECT_EQ(a.de, b.de);
+    EXPECT_EQ(off->search.calls().size(), on->search.calls().size());
+}
