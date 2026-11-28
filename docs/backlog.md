@@ -1779,7 +1779,8 @@ its own plan. Related item above: "Spectrum frames in linear power".
 - **From the CW Skimmer survey and the owner (2026-11-18):** the owner's GUI changes, which he will list. A
   decoder-only mode (section 4, the owner's rulings): done in `app-modes-1`, with the signed-only list and the known-call
   list's file and download button (`docs/signal-processing.md`, A.12, "The app's modes and list"). Listening to the
-  selected station live through the sound card, picked by a click; the owner: a clip saved to a WAV file the user then
+  selected station live through the sound card, picked by a click (in the first release since 2026-11-28, owner: "put
+  the playing selected station into this release"; design §3, C1); the owner: a clip saved to a WAV file the user then
   opens is not useful in a release. The survey's other display gaps: calls drawn on the waterfall, done in
   `app-settings-1` (README, "Calls on the waterfall"), without CW Skimmer's CQ or DE before a label, bold for a call
   seen twice, QRL? and 599 labels or its label filter; a one-signal text
