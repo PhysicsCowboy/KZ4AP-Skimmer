@@ -962,9 +962,10 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         return m;
     };
     // The lookback (ReadOptions::cq_lookback_chars): whether the RBN's keywords in the track's recent text flag a call `text` whose
-    // copies run over words [a, b), or, with `piece`, which is a piece of word a (b = a + 1) with the pieces before it in its word
-    // `earlier` and after it `later`, nearest first. A word costs its characters and one for its space, a piece its characters.
-    const auto lookback_of = [&](const std::vector<std::string_view>& earlier, const std::vector<std::string_view>& later, bool piece,
+    // run of `run` copies (the reading, once, however many words a joined one takes, and the exact copies beside it) spans words
+    // [a, b), or that is a piece of word a (b = a + 1, run 1) with the pieces before it in its word `earlier` and after it `later`,
+    // nearest first. A word costs its characters and one for its space, a piece its characters.
+    const auto lookback_of = [&](const std::vector<std::string_view>& earlier, const std::vector<std::string_view>& later, int run,
                                  std::size_t a, std::size_t b, std::string_view text) {
         const std::size_t limit = options.cq_lookback_chars;
         if (limit == 0) return false;
@@ -1043,13 +1044,17 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             });
         }
         if (!found || options.cq_lookback_repeats <= 1) return found;
-        // Its copies: its own run, those before it within the limit and those after it in its word.
-        int copies = piece ? 1 : static_cast<int>(b - a);
+        // Its copies: its own run, those before it within the limit and those after it in its word; the scan stops where the keyword's
+        // does (another station's call, an end of contact, and with cq_lookback_gap_spaces a pause).
+        int copies = run;
         backward([&](std::string_view t, std::size_t chars) {
             if (chars > limit) return false;
-            copies += copy(t) ? 1 : 0;
-            return true;
-        }, [] { return false; });
+            if (copy(t)) {
+                ++copies;
+                return true;
+            }
+            return tiny_word(t) || (!ends_contact(t) && !another_station(t, base));
+        }, [] { return true; });
         for (const std::string_view t : later) copies += copy(t) ? 1 : 0;
         return copies >= options.cq_lookback_repeats;
     };
@@ -1063,7 +1068,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         const std::size_t p3 = prev_index(p2);
         SenderMarks m = marks_of({word_tok(p1), word_tok(p2), word_tok(p3), word_tok(prev_index(p3))}, {word_tok(n1), word_tok(n2)}, first,
                                  words[a].start_s, text);
-        m.lookback = !m.cq && lookback_of({}, {}, false, a, b, text);
+        m.lookback = !m.cq && lookback_of({}, {}, static_cast<int>((first - a) + (b - last)) + 1, a, b, text);
         return m;
     };
     // The same for a piece of word i, given the tokens before it in the word, nearest first, and after it: those that are no copy of it
@@ -1087,7 +1092,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         }
         for (std::size_t j = next_index(i + 1); m < q.size() && j != none; j = next_index(j + 1)) q[m++] = word_tok(j);
         SenderMarks marks = marks_of(p, q, i, words[i].start_s, call);
-        marks.lookback = !marks.cq && lookback_of(earlier, later_pieces, true, i, i + 1, call);
+        marks.lookback = !marks.cq && lookback_of(earlier, later_pieces, 1, i, i + 1, call);
         return marks;
     };
     // The frames tolerant of one garbled word a call has in words [first, last) (CallReading::loose_frame), past its repeats.

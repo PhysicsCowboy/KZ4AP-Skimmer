@@ -4838,6 +4838,36 @@ TEST(CqRbn1, AKeywordAfterTheCallAndTheRepeats) {
     EXPECT_EQ(lookback_flag("QRZ OK W1AW W1AW ", "W1AW", 256, 0, 3), 0);
 }
 
+TEST(CqRbn1, TheRepeatCountTakesAJoinedReadingOnceAndStopsWhereTheScanDoes) {
+    // A joined reading is one copy, however many words it takes (review of cq-rbn-1): W1 AW and W 1 AW are W1AW sent once.
+    EXPECT_EQ(lookback_flag("QRZ OK W1 AW ", "W1AW", 256, 0, 0), 1);
+    EXPECT_EQ(lookback_flag("QRZ OK W1 AW ", "W1AW", 256, 0, 2), 0);
+    EXPECT_EQ(lookback_flag("QRZ OK W 1 AW ", "W1AW", 256, 0, 3), 0);
+    // The count stops at an end of contact, as the keyword's scan does: the copy before SK is another QSO's.
+    EXPECT_EQ(lookback_flag("W1AW SK QRZ OK W1AW ", "W1AW", 256, 0, 2), 0);
+    EXPECT_EQ(lookback_flag("W1AW OK QRZ OK W1AW ", "W1AW", 256, 0, 2), 1);
+    // And, with the gap on, at a pause: W1AW, 20 s, then QRZ OK W1AW in one transmission.
+    const auto paused = [](double gap) {
+        std::vector<DecodedSymbol> s = symbols("W1AW ", 0.0);
+        const std::vector<DecodedSymbol> rest = symbols("QRZ OK W1AW ", 20.0);
+        s.insert(s.end(), rest.begin(), rest.end());
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.cq_after_call = 1;
+        options.cq_lookback_chars = 256;
+        options.cq_lookback_repeats = 2;
+        options.cq_lookback_gap_spaces = gap;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == "W1AW") found = std::max(found, r.cq ? 1 : 0);
+        return found;
+    };
+    EXPECT_EQ(paused(0.0), 1);
+    EXPECT_EQ(paused(10.0), 0);
+    // UP counts only as the nearest word after the call, with cq_lookback_after on as well.
+    EXPECT_EQ(lookback_flag("P5DX OK UP ", "P5DX", 256, 1), 0);
+}
+
 TEST(CqRbn1, APauseLongerThanTheGapEndsTheLookback) {
     // The runner's QRZ, then 20 s later a caller sending his call twice (the runner's call between unread): one transmission each.
     // With cq_lookback_gap_spaces 10 the pause (20 s, against a word space of 7 x 0.5 s / 59 dits = 0.059 s for W3ABC) ends the
