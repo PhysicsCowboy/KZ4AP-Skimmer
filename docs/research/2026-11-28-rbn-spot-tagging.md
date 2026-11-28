@@ -10,7 +10,8 @@ Terms: **RBN**, the Reverse Beacon Network. A **node** is one skimmer station fe
 **CW Skimmer** are VE3NEA's (Afreet's) skimmer programs; the **Aggregator** is the RBN's program on each node that takes
 the skimmer's spots and forwards some to the RBN server. A **runner** is a station calling CQ on its own frequency; an
 **S&P** (search-and-pounce) station answers runners. **VE3NEA** is Alex Shovkoplyas, author of CW Skimmer (Afreet
-Software); N4ZR, N6TV, CT1BOH and K1MK are RBN team members and skimmer authors or analysts. **NCDXF** is the Northern
+Software); N4ZR (of the RBN team), N6TV, CT1BOH and K1MK are hams who
+have written about the RBN and its skimmers. **NCDXF** is the Northern
 California DX Foundation's beacon network. **MASTER.DTA** and **MASTER.SCP** are lists of calls active in contests;
 **patt3ch.lst** is CW Skimmer's file of common call patterns and the **watch list** its user's list of calls taken as
 valid; the **validation level** sets how many repeats a call needs. **Retail cluster nodes** are the DX-cluster servers
