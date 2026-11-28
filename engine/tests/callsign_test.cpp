@@ -4520,6 +4520,15 @@ TEST(CallsTrunc1, AStrayLetterAddedIsNoTail) {
     EXPECT_EQ(s.row("WB0ODI"), nullptr);
 }
 
+TEST(CallsElem1, TheDefaults) {
+    // On by the measurement of calls-elem-1 (A.12): the element rule at ratio 1; variants off: one element added, single readings
+    // not pooled.
+    const CallSearchConfig c;
+    EXPECT_EQ(c.element_ratio, 1.0);
+    EXPECT_EQ(c.element_added, 0.0);
+    EXPECT_EQ(c.pool_min_place, 0.0);
+}
+
 TEST(CallsElem1, ElementStringsAndRuns) {
     EXPECT_EQ(element_string("W5E"), ".--|.....|.");
     EXPECT_EQ(element_string("W5#"), "");  // a character with no code: none

@@ -696,13 +696,16 @@ struct CallSearchConfig {
     // element_ratio times S's points within window_s over the band outside the transmissions those readings of L also read (time
     // overlap within truncation_hz), as extension_ratio weighs a tail; then S does not hold L there. At 1, the extension rule's
     // majority, ties to L: derived there for equal chances of elements lost and added; losses are the likelier (measured, A.12), so 1
-    // is the bound on the cautious side. The relation: the element kind of highest likelihood ratio against chance (A.12).
-    double element_ratio = 0.0;
+    // is the bound on the cautious side. The relation: the element kind of highest likelihood ratio against chance (A.12). On by
+    // measurement: over the 25 D1a recordings no confirmed call lost, 17 likely-false calls fewer (A.12).
+    double element_ratio = 1.0;
     // When not 0, element_cut also takes S with one element added (taken out, or turned back into the letter gap it filled: B5A in
-    // NE5A). A variant, off: measured weaker than a cut (A.12).
+    // NE5A). A variant, off: measured weaker than a cut before D1a was read; beside the rule, 2 confirmed calls lost for 4
+    // likely-false ones (A.12).
     double element_added = 0.0;
     // When 2 or more, an unlisted call's occurrence pools over the band (pool_places) only when the call has at least this many
-    // transmissions within same_place_hz of it: single readings scattered over the band do not add (0: every occurrence pools).
+    // transmissions within same_place_hz of it: single readings scattered over the band do not add (0: every occurrence pools). A
+    // variant, off: at 2, 76 confirmed calls lost for 129 likely-false ones over the 25 D1a recordings (A.12).
     double pool_min_place = 0.0;
 };
 
