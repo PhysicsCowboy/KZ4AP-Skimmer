@@ -294,6 +294,25 @@ struct ReadOptions {
     // answers and is not the CQ's sender (calls-trunc-1). The call itself before the keyword (W1AW TEST W1AW), a word containing it
     // or contained in it (a copy with a stray letter), or one edit from it (N3SD TEST N3AD, a garbled copy) is its own CQ. A heuristic.
     int cq_after_call = 0;
+    // When above 0, a call is also read as the station calling CQ by the RBN's keywords in its track's recent text (cq-rbn-1; A.12),
+    // CW Skimmer's 256-character buffer in kind: CQ, TEST or QRZ (or a word made wholly of keywords with one of them in it: CQCQCQ,
+    // CQDE, CQCWT, TESTDE) within this many characters before the call, a word space counting one; FD, SS or NA right before it; UP
+    // (UP1, UP2) right after it. Not for a reading in the role Named (before DE, 5NN and the like). Another station's call between
+    // the keyword and the call (another_station: not the call, a copy with letters added or lost, or one edit from it) ends the
+    // lookback with no flag, and so does a sign-off ending a contact (SK, CL, QRT); with cq_after_call, so does another station's call
+    // right before the keyword, as in the frame. 0: the frame alone (cq_sender).
+    std::size_t cq_lookback_chars = 0;
+    // With cq_lookback_chars, when not 0, CQ, TEST or QRZ after the call within as many characters counts too (TU W1AW TEST: a runner
+    // ends each QSO so), as far as the text already decoded reaches when the call is read; the same stops apply.
+    int cq_lookback_after = 0;
+    // With cq_lookback_chars, when above 1, the lookback flags a call only when it is sent at least this many times within the
+    // characters it looks back over, its own run of copies included (CW Skimmer's repeats in its buffer, 2 to 5 by pattern at its
+    // Normal level).
+    int cq_lookback_repeats = 0;
+    // With cq_lookback_chars, when above 0, the lookback stops at a pause between two words longer than this many word spaces (7
+    // dits each, the dit the call's word's duration over its length in dits, as cq_max_gap_spaces): the keyword and the call in one
+    // transmission, a turn (the runner's CQ, then a caller's call) between them none.
+    double cq_lookback_gap_spaces = 0.0;
     // When not 0, among the joined readings from one first word only the longest is read, but for one that the longer adds only K
     // and R words to (sign-offs and rogers: W4PM K): K B 8 B G U gives KB8BGU, not KB8BG (calls-trunc-1). A heuristic.
     int join_longest = 0;
@@ -681,6 +700,14 @@ struct CallSearchConfig {
     double merged_split = 1.0;
     // ReadOptions::cq_after_call; on by measurement (A.12).
     double cq_after_call = 1.0;
+    // ---- The RBN's keywords (cq-rbn-1; the owner, 2026-11-28: "We care about what *RBN* tags as calls"). ReadOptions::
+    // cq_lookback_chars (characters; 256, CW Skimmer's buffer, documented), cq_lookback_after, cq_lookback_repeats (a count) and
+    // cq_lookback_gap_spaces. Read into the list's column `cq` only: they change no call. All off, variants, by measurement on the 25
+    // D1a recordings: at every setting measured the lookback flagged more calls CW Skimmer lists untagged than calls it tags CQ (A.12).
+    double cq_lookback_chars = 0.0;
+    double cq_lookback_after = 0.0;
+    double cq_lookback_repeats = 0.0;
+    double cq_lookback_gap_spaces = 0.0;  // word spaces (ReadOptions::cq_lookback_gap_spaces)
     // When not 0, a row's CQ and DE flags and its first time come only from the call's occurrences in its window: at 1, those within
     // window_s of the reading that reported it, at any place, held by a variant or not, and while it is reported each occurrence a
     // reading goes to; at 2 (a variant), only those the test that reported it counted (within window_s, where no variant holds
