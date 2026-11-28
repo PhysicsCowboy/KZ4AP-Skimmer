@@ -37,7 +37,7 @@ The project serves four goals, all of which matter:
 | Topic | Decision | Why |
 |---|---|---|
 | First release | A native desktop app with a live, single-band, waterfall-style operator view (like CW Skimmer), delivered as a sequence of milestones (§3.1). Multi-band RBN spotting is not a current goal. | The operator-facing skimmer is what the author wants to use first. |
-| Development order after milestone 1 | (1) decoder robustness; (2) GUI and live display; (3) receiver-audio input; (4) callsign matching; (5) telnet spot server for local logging programs. RBN upload: maybe later (§3.1) | The owner wants decoded text displayed well before busted-callsign handling. |
+| Development order after milestone 1 | (1) decoder robustness; (2) GUI and live display, with listening to the selected signal (owner, 2026-11-28); (3) receiver-audio input; (4) callsign matching; (5) telnet spot server for local logging programs. RBN upload: maybe later (§3.1) | The owner wants decoded text displayed well before busted-callsign handling. |
 | Platforms | Windows and Linux (macOS likely follows cheaply) | Cross-platform from day one is far cheaper than porting later. |
 | Language and GUI | C++20 with Qt 6 | The most proven cross-platform path for radio desktop apps (e.g. gqrx). |
 | Engine / GUI split | The engine is a C++ library with **no Qt dependency** | Makes the later headless server a small step instead of a rewrite. |
