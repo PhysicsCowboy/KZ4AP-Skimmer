@@ -898,12 +898,16 @@ def tuning2(seed: int, per_cell: int | None = None) -> list[Recording]:
             + _pack(drifts, prefix="F2-drift", group="F2 tuning", seed=seed, code=7, bin_slots=True))
 
 
-def _qso2(rng, caller_cell: int, offsets: Cells, group: str, tag: str) -> SignalSpec:
+def _qso2(rng, caller_cell: int, offsets: Cells, group: str, tag: str, issued_only: bool = False,
+          edges: dict | None = None) -> SignalSpec:
     """A whole ragchew (messages.ragchew, as groups G and H) by two operators: the caller's speed drawn within
     caller_cell; the answering station's speed cell drawn uniformly from the 10 and its speed within it; each side's
     keying style from VE3NEA's mix and its imbalance from his distribution; the answering station offsets (cell 1)
-    above the caller, at -6 to +6 dB relative to the caller's key-down power; the caller at S500 10-20 dB."""
-    a, b = random_operator(rng), random_operator(rng)
+    above the caller, at -6 to +6 dB relative to the caller's key-down power; the caller at S500 10-20 dB.
+    issued_only: random_operator's; False for DEV2, frozen as generated (the coordinator's ruling, 2026-11-28), True for
+    D1b's copies (d1b_qso_suite). edges: the keying edges' SignalSpec fields, D17_EDGES (DEV2e) when None."""
+    edges = D17_EDGES if edges is None else edges
+    a, b = random_operator(rng, issued_only), random_operator(rng, issued_only)
     wpm_a, d_a = pick(SPEED_CELLS, caller_cell, rng)
     cell_b = int(rng.integers(1, len(SPEED_CELLS) + 1))
     wpm_b, d_b = pick(SPEED_CELLS, cell_b, rng)
@@ -921,13 +925,14 @@ def _qso2(rng, caller_cell: int, offsets: Cells, group: str, tag: str) -> Signal
               "imbalance_dits": _distribution(imbalances[0], IMBALANCE_TEXT),
               "answer_imbalance_dits": _distribution(imbalances[1], IMBALANCE_TEXT),
               "answer_offset_hz": d_off, "answer_relative_db": d_rel, "s500_db": d_snr}
-    return qso_spec(ragchew_overs(rng, a, b), senders, 0.0, snr, _start(rng), tag=tag, **D17_EDGES, design=design)
+    return qso_spec(ragchew_overs(rng, a, b), senders, 0.0, snr, _start(rng), tag=tag, **edges, design=design)
 
 
 def _qsos2(seed: int, per_cell: int | None, group: str, code: int, offsets: Cells, prefix: str, name: str,
-           tag: str, per_station: bool) -> list[Recording]:
+           tag: str, per_station: bool, issued_only: bool = False, edges: dict | None = None) -> list[Recording]:
     n = _per_cell(group, per_cell)
-    batches = [(f"c{v:02d}", [[_qso2(_signal_rng(seed, code, v, rep), v, offsets, group, tag)] for rep in range(n)])
+    batches = [(f"c{v:02d}", [[_qso2(_signal_rng(seed, code, v, rep), v, offsets, group, tag, issued_only, edges)]
+                              for rep in range(n)])
                for v in SPEED_CELLS.numbers]
     recs = _pack(batches, prefix=prefix, group=name, seed=seed, code=code)
     return [replace(r, per_station_only=per_station) for r in recs]
@@ -951,6 +956,21 @@ def qso2_separate_tracks(seed: int, per_cell: int | None = None) -> list[Recordi
     caller speed cell."""
     return _qsos2(seed, per_cell, "H2", 9, QSO2_SEPARATE_OFFSET, "H2-qso", "H2 QSO, separate tracks",
                   "separate tracks", True)
+
+
+def d1b_qso_suite(seeds: int = 2) -> list[Recording]:
+    """D1b's G2 and H2 files (milestone D's generated call sets, design §3.1): DEV2's G2 and H2 QSOs of seeds 1 ... seeds
+    as first generated on 2026-10-06 (the files D1b was first scored on: SignalSpec's default edges, 5 ms inside the
+    marks, before DEV2e's D17 edges), but with the issued-only call draw, so that a QSO without a call the FCC never
+    issues is byte for byte that file and the four of seeds 1 and 2 that had one (G2-qso-c01-0-s2, G2-qso-c08-0-s2,
+    H2-qso-c02-0-s1, H2-qso-c04-0-s2) carry it in its issued form. Names as DEV2's."""
+    recs = []
+    for seed in range(1, seeds + 1):
+        recs += _qsos2(seed, None, "G2", 8, QSO2_SAME_OFFSET, "G2-qso", "G2 QSO, same track", "same track", False,
+                       issued_only=True, edges={})
+        recs += _qsos2(seed, None, "H2", 9, QSO2_SEPARATE_OFFSET, "H2-qso", "H2 QSO, separate tracks",
+                       "separate tracks", True, issued_only=True, edges={})
+    return recs
 
 
 def farnsworth2(seed: int, per_cell: int | None = None) -> list[Recording]:
@@ -1060,7 +1080,7 @@ def full_suite(seeds: int = 1) -> list[Recording]:
     return recs
 
 
-SUITES = {"smoke": smoke_suite, "full": full_suite, "dev2": dev2_suite, "n2": n2_suite}
+SUITES = {"smoke": smoke_suite, "full": full_suite, "dev2": dev2_suite, "n2": n2_suite, "d1b-qso": d1b_qso_suite}
 
 
 def check_recording(rec: Recording) -> None:

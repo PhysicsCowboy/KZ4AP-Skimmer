@@ -115,7 +115,7 @@ def us_form_issued(prefix: str, suffix: str) -> bool:
     """Whether the FCC issues a US call of this prefix and suffix (one digit between them), as the engine's us_form
     reads 47 CFR 97.3(a)(11): 1 to 3 letters after the digit; after a two-letter prefix starting with A or N (AA-AL,
     NA-NZ: Groups A and B) 1 or 2 letters only, FEMA's ?F#EMA aside; a 1x1 (K, N or W, one letter) only in the special
-    event system, whose letter is never X. Checked against the FCC's HD.dat of 2026-11-15 (1 607 238 calls ever
+    event system, whose letter is never X. Checked against the FCC's HD.dat of 2026-11-15 (1 607 237 calls ever
     issued): no call of A or N with two prefix letters and three after the digit but AF0EMA-AF9EMA and NF0EMA-NF9EMA;
     every other two-letter form the generator draws is present. 1x1 calls are not in that file (their coordinators
     keep them). A prefix outside the US series is not judged here (True)."""
@@ -145,9 +145,10 @@ def issued_suffix(prefix: str, suffix: str) -> str:
 
 def callsign(rng, issued_only: bool = True) -> str:
     """A plausible amateur callsign: a US 1x2, 1x3, 2x1, 2x2 or 2x3 call, or a DX prefix,
-    digit and 1-3 letters; one call in 20 is portable (/P). issued_only (the default): US calls only of forms the FCC
-    issues (issued_suffix: AA-AL and NA-NC take at most 2 letters), from the same draws; False: the draws before
-    2026-11-28, which could give AB7YDF or NA1ABC, for the frozen milestone-1 suite."""
+    digit and 1-3 letters; one call in 20 is portable (/P). issued_only (the default): US calls only of the forms
+    issued_suffix mends (AA-AL and NA-NZ take at most 2 letters; of the prefixes drawn, AA-AK and NA-NC), from the same
+    draws; False: the draws before 2026-11-28, which could give AB7YDF or NA1ABC, for the frozen suites (milestone 1's
+    and DEV2)."""
     kind = int(rng.integers(6))
     digit = str(int(rng.integers(10)))
     if kind == 0:
@@ -172,7 +173,7 @@ def prefix(call: str) -> str:
 
 
 def random_operator(rng, issued_only: bool = True) -> Operator:
-    """issued_only: callsign's (False only for the frozen milestone-1 suite)."""
+    """issued_only: callsign's (False for the frozen suites, milestone 1's and DEV2)."""
     call = callsign(rng, issued_only)
     qth = DX_QTHS.get(prefix(call)) or _pick(rng, US_QTHS)
     antenna = _pick(rng, ANTENNAS)

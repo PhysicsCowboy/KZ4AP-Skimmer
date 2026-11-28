@@ -83,13 +83,41 @@ level:
 500 Hz, dB; defaults 10 and 30). `--help` lists the rest.
 
 The stations' calls are drawn at random (`random_callsign` in
-`generate.py`, `callsign` in `messages.py` for QSOs). A US call is always of a
-form the FCC issues, as the engine's call grammar reads 47 CFR 97.3(a)(11):
-after AA to AL or NA to NZ at most two letters, and a 1x1 (K1A) never ending
-in X. Where the draw gives another form, the call is changed without drawing
-again (AA3IQY becomes AA3IQ, K1X becomes K1Y), so a seed's other draws stay
-the same. The milestone-1 suite (`full`) keeps its old draws (`issued_only`
-off), since its recordings are frozen evidence.
+`generate.py`, `callsign` in `messages.py` for QSOs). By default
+(`issued_only`) a US call keeps to the forms the engine's call grammar reads
+from 47 CFR 97.3(a)(11): after AA to AL or NA to NZ at most two letters, and a
+1x1 (K1A) never ending in X. Where the draw gives another form, the call is
+changed without drawing again (AA3IQY becomes AA3IQ, K1X becomes K1Y), so a
+seed's other draws stay the same. That is not every rule: the FCC also skips
+three-letter suffixes that read as Q signals (QRA to QTZ are absent from its
+file; a few old W calls end in QU), SOS and PIS, and the draw can still give
+those (about 0.15% to 0.17% of draws).
+
+Two suites are frozen and keep the old draws (`issued_only` off), so that
+their recordings and every result recorded on them stay reproducible from the
+seeds: the milestone-1 suite (`full`) and DEV2 (`dev2`, the tuning and held-out
+set). DEV2 as built today has D17's keying edges (DEV2e); the copy on the Linux
+machine that milestone D's D1b was first scored on is the first generation
+(2026-10-06, 5 ms edges inside the marks).
+
+D1b's generated call sets are rebuilt with the issued-only draw from committed
+code, the files without such a call byte for byte as before:
+
+- G2 and H2: `kz4ap_synth.suites generate --suite d1b-qso --seeds 2 --out DIR`,
+  DEV2's QSOs of seeds 1 and 2 with the first generation's edges.
+- The 100 stations: `kz4ap_synth.generate --scenario band --signals 100
+  --duration 60 --sample-rate 192000 --seed 7 --min-spacing 500 --wpm-min 14
+  --wpm-max 45 --snr-min 4 --snr-max 40`.
+- The two contests, the two strong-pairs sets and the crowded band were made by
+  review scripts over `kz4ap_synth` (`gen_attacks.py` and `gen_fresh.py`, kept
+  in `build/review7/` on the Linux machine, not in the repository); rerun with
+  today's generator they reproduce the files, the first strong-pairs set's audio
+  aside (its labels match; it has none of the calls, so its file is kept).
+
+`training/tests/test_messages.py` checks the rule against the FCC's list of
+calls ever issued, `build/uls/ever.txt` of the main checkout (one call a line,
+from HD.dat); elsewhere, set `KZ4AP_ULS_EVER` to that file's path, or the test
+is skipped.
 
 ## kz4ap-bench
 
