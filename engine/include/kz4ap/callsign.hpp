@@ -659,7 +659,7 @@ struct CallSearchConfig {
     // words that exist when its first word settles, and a letter-spaced call of six letters at 10 to 13 WPM outlasts settle_s.
     double join_reread = 0.0;
     // ReadOptions::join_longest: only the longest of the joined readings from one first word (a variant).
-    double join_longest = 0.0;
+    double join_longest = 1.0;
     // When above 0, a call L that extends a call F (L starts with F, and adds characters other than only K and R, and other than a
     // tiny word: E, T, I, EE, TT, IE, EI, ET, TE, the strays a decoder scatters) holds F at a place where L was read within
     // truncation_hz on F's carrier, when L's points within window_s of now (over the band) reach covers_own_points and at least
@@ -668,15 +668,15 @@ struct CallSearchConfig {
     // (a call reported on its own carrier is not held where a runner names it). Then F does not hold L there. At 1, a majority over the
     // transmissions where the two readings differ, ties to L: derived for equal chances of a tail lost (a fade, a reading before the
     // last letter, a word space inside the call) and of letters added that make a longer call; the chances are not measured.
-    double extension_ratio = 0.0;
+    double extension_ratio = 1.0;
     // When not 0, a tie of points between a call and one it starts (d = 1 as a prefix; what the longer adds neither only K and R nor a
     // tiny word, as for extension_ratio) goes to the longer, not to the earlier: the shorter's readings are the longer's with its tail
     // lost (WB3F and WB3FNJ, 2 points each). A heuristic.
-    double prefix_tie_longer = 0.0;
+    double prefix_tie_longer = 1.0;
     // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X is T and U (x_as_tu): when not 0, a word with a `$` in
     // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
     // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).
-    double merged_split = 0.0;
+    double merged_split = 1.0;
     // ReadOptions::cq_after_call.
     double cq_after_call = 0.0;
     // When not 0, a row's CQ and DE flags and its first time come only from the call's occurrences in its window: at 1, those within

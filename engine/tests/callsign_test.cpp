@@ -4208,6 +4208,7 @@ TEST(CallsTrunc1, ACallExtendingItsPrefixOnItsCarrierHoldsIt) {
     const auto run = [](double ratio, int joined_sendings, int whole_sendings) {
         CallSearchConfig config;
         config.extension_ratio = ratio;
+        config.join_longest = 0.0;  // every join read, the shorter ones too
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         double t = 0.0;
@@ -4246,6 +4247,7 @@ TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
     // The longer call on a carrier 50 Hz away is another station: each is reported at its own place.
     CallSearchConfig config;
     config.extension_ratio = 1.0;
+    config.join_longest = 0.0;
     Stage s(config);
     s.born(1, 1000.0);
     s.born(2, 1050.0);
@@ -4263,6 +4265,7 @@ TEST(CallsTrunc1, APrefixTieGoesToTheLongerCall) {
     const auto run = [](double longer) {
         CallSearchConfig config;
         config.prefix_tie_longer = longer;
+        config.extension_ratio = 0.0;  // the tie alone: the extension rule would give WB3FNJ the place too
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->text(1, 1000.0, "DE WB3F K ", 0.0);
