@@ -695,8 +695,9 @@ struct CallSearchConfig {
     // holds S at a place when L's points there (within truncation_hz and window_s) reach covers_own_points and at least
     // element_ratio times S's points within window_s over the band outside the transmissions those readings of L also read (time
     // overlap within truncation_hz), as extension_ratio weighs a tail; then S does not hold L there. At 1, the extension rule's
-    // majority, ties to L: derived there for equal chances of elements lost and added; losses are the likelier (measured, A.12), so 1
-    // is the bound on the cautious side. The relation: the element kind of highest likelihood ratio against chance (A.12). On by
+    // majority, ties to L: derived there for equal chances of elements lost and added (q = s), a cautious choice; the evidence that losses
+    // are the likelier is indirect (A.12). A pair that is also a variant is held only at its own need too (held_at). The
+    // relation: the element kind of highest likelihood ratio against chance (A.12). On by
     // measurement: over the 25 D1a recordings no confirmed call lost, 17 likely-false calls fewer (A.12).
     double element_ratio = 1.0;
     // When not 0, element_cut also takes S with one element added (taken out, or turned back into the letter gap it filled: B5A in
