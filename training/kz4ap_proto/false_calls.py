@@ -407,6 +407,9 @@ def judge_all(ev: Evidence) -> dict[str, str]:
 # half of the labels 8 of the 42 calls it ruled real were false (19%), the busts a station's fist or a decoder's habit repeats in every
 # transmission (WB3F, W0H), so alone it is little better than no ruling (decision log, judges-1).
 REAL_JUDGES = ("deepcw", "other_program", "others", "scp")
+# The two rules every share is reported by: `combined`, and `combined_noop`, the same without the other program's report. That judge
+# is not independent of the comparison (a call both programs report is ruled real for both), so each share is shown both ways.
+COMBINED = ("combined", "combined_noop")
 
 
 def combine(rulings: dict[str, str]) -> str:
@@ -636,7 +639,7 @@ def job_id(recording: str, program: str, call: str, i: int) -> str:
 
 JUDGED_COLUMNS = ("recording", "set", "program", "call", "in_population", "cq", "rbn_class", "us_license", "in_scp", "place_hz",
                   "readings", "at_place", "tx_at_place", "named_near", "other_track", "other_program", "neighbor", "deepcw_clips",
-                  "deepcw_word") + tuple("j_" + j for j in JUDGES) + ("combined",)
+                  "deepcw_word") + tuple("j_" + j for j in JUDGES) + COMBINED
 
 
 def judged_row(subject: dict, ev: Evidence) -> dict:
@@ -647,7 +650,7 @@ def judged_row(subject: dict, ev: Evidence) -> dict:
                 place_hz=f"{ev.place_hz:.1f}", readings=len(ev.readings), at_place=len(ev.at_place), tx_at_place=ev.tx_at_place,
                 named_near=ev.named_near, other_track=ev.other_track, other_program=int(ev.other_program), neighbor=ev.neighbor,
                 deepcw_clips=ev.deepcw_clips, deepcw_word=ev.deepcw_word, **{"j_" + j: rulings[j] for j in JUDGES},
-                combined=combine(rulings))
+                combined=combine(rulings), combined_noop=combine(dict(rulings, other_program="")))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -785,7 +788,7 @@ def joined(judged: list[dict], labels: list[dict]) -> list[dict]:
 
 
 def ruling(r: dict, judge: str) -> str:
-    return r["combined"] if judge == "combined" else r["j_" + judge]
+    return r[judge] if judge in COMBINED else r["j_" + judge]
 
 
 def confusion(rows: list[dict], judge: str) -> dict:
@@ -826,7 +829,7 @@ def calibrate_main(args) -> int:
     rows = joined(read_csv(args.judged), read_csv(args.labels))
     out = []
     for name, rs in subsets(rows):
-        for j in JUDGES + ("combined",):
+        for j in JUDGES + COMBINED:
             out.append(dict(subset=name, **confusion(rs, j)))
     Path(args.out_dir).mkdir(parents=True, exist_ok=True)
     write_csv(Path(args.out_dir) / "calibration.csv", out, CONFUSION_COLUMNS)
@@ -840,9 +843,10 @@ def calibrate_main(args) -> int:
 # ----------------------------------------------------------------------------------------------------------------------------------
 # The false shares, with the judges' error.
 
-def cell(r: dict) -> str:
-    """A judged call's cell for the error estimate: `rbn` (real by the RBN), `real` (real by any other judge), `false`, `none`."""
-    v = r["combined"]
+def cell(r: dict, col: str = "combined") -> str:
+    """A judged call's cell for the error estimate, by rule `col`: `rbn` (real by the RBN), `real` (real by any other judge), `false`,
+    `none`."""
+    v = r[col]
     if v == REAL:
         return "rbn" if r["j_rbn"] == REAL else REAL
     return v or "none"
@@ -854,13 +858,13 @@ def stratum(r: dict) -> tuple[str, str]:
     return r["program"], "cq" if r["cq"] == "1" else "not_cq"
 
 
-def label_counts(rows: list[dict]) -> dict:
+def label_counts(rows: list[dict], col: str = "combined") -> dict:
     """(false labels, labels) per (program, cq stratum, cell), from the ear labels of calls in main's lists."""
     k = defaultdict(lambda: [0, 0])
     for r in rows:
         if r["label_source"] != "ear" or r["in_population"] != "1":
             continue
-        key = stratum(r) + (cell(r),)
+        key = stratum(r) + (cell(r, col),)
         k[key][0] += r["label_truth"] == FALSE
         k[key][1] += 1
     return k
@@ -881,7 +885,7 @@ def rate_counts(k: dict, key: tuple[str, str, str]) -> tuple[int, int, str]:
     return a, b, "all strata"
 
 
-def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, seed: int = 1) -> list[dict]:
+def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, seed: int = 1, col: str = "combined") -> list[dict]:
     """For each program and part (rbn: CQ-flagged calls; user: all), the counts of calls judged real, false and not judged, the two false
     shares as the judges give them, and the same corrected for the judges' error with a 95% band.
 
@@ -897,7 +901,7 @@ def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, s
     for p in PROGRAMS:
         for part, keep in (("rbn", lambda r: r["cq"] == "1"), ("user", lambda r: True)):
             rs = [r for r in pop if r["program"] == p and keep(r)]
-            n_cell = Counter(stratum(r) + (cell(r),) for r in rs)
+            n_cell = Counter(stratum(r) + (cell(r, col),) for r in rs)
             n = len(rs)
             nr = sum(v for kk, v in n_cell.items() if kk[2] in ("rbn", REAL))
             nf = sum(v for kk, v in n_cell.items() if kk[2] == FALSE)
@@ -925,7 +929,7 @@ def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, s
                 sims_in.append((fj + nu) / n if n else 0.0)
                 sims_none.append(f_none)
             q = lambda xs, a: sorted(xs)[min(len(xs) - 1, int(a * len(xs)))]
-            out.append(dict(program=p, part=part, calls=n, judged_real=nr, judged_real_rbn=sum(v for kk, v in n_cell.items() if kk[2] == "rbn"),
+            out.append(dict(rule=col, program=p, part=part, calls=n, judged_real=nr, judged_real_rbn=sum(v for kk, v in n_cell.items() if kk[2] == "rbn"),
                             judged_false=nf, unjudged=nu,
                             share_out=f"{nf / (nr + nf):.4f}" if nr + nf else "", share_in=f"{(nf + nu) / n:.4f}" if n else "",
                             share_out_corrected=f"{statistics.median(sims_out):.4f}",
@@ -937,7 +941,7 @@ def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, s
     return out
 
 
-SHARE_COLUMNS = ("program", "part", "calls", "judged_real", "judged_real_rbn", "judged_false", "unjudged", "share_out", "share_in",
+SHARE_COLUMNS = ("rule", "program", "part", "calls", "judged_real", "judged_real_rbn", "judged_false", "unjudged", "share_out", "share_in",
                  "share_out_corrected", "share_out_95", "share_in_corrected", "share_in_95", "unjudged_false_est", "unjudged_false_95")
 
 
@@ -973,7 +977,6 @@ def tag_errors(judged: list[dict], labels: list[dict]) -> list[dict]:
 def shares_main(args) -> int:
     judged, labels = read_csv(args.judged), read_csv(args.labels)
     rows = joined(judged, labels)
-    k = label_counts(rows)
     hits = total = 0
     cache = {}
     for rec in read_recordings(args.recordings):
@@ -985,9 +988,12 @@ def shares_main(args) -> int:
     print(f"RBN coincidence: {hits} of {total} misreadings of window calls are window calls themselves ({100 * p:.3f}%)")
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    sh = shares(judged, k, p, args.draws)
+    sh, cells = [], []
+    for col in COMBINED:
+        k = label_counts(rows, col)
+        sh += shares(judged, k, p, args.draws, col=col)
+        cells += [dict(rule=col, program=kk[0], stratum=kk[1], cell=kk[2], false_labels=v[0], labels=v[1]) for kk, v in sorted(k.items())]
     write_csv(out_dir / "shares.csv", sh, SHARE_COLUMNS)
-    cells = [dict(program=kk[0], stratum=kk[1], cell=kk[2], false_labels=v[0], labels=v[1]) for kk, v in sorted(k.items())]
     write_csv(out_dir / "cell_labels.csv", cells)
     write_csv(out_dir / "confirmed_rule.csv", confirmed_rule(judged))
     te = tag_errors(judged, labels)
