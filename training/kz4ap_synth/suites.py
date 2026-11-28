@@ -178,7 +178,8 @@ def _answer_offset_hz(label: dict) -> float | None:
 
 
 def _message(rng) -> str:
-    return MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng))
+    # The milestone-1 suite's message, frozen evidence: its calls as drawn before 2026-11-28 (issued_only False).
+    return MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng, issued_only=False))
 
 
 def _text(rng, wpm: float, available_s: float, keying: str = "machine") -> str:
@@ -394,7 +395,7 @@ def pauses(seed: int) -> list[Recording]:
     specs = []
     for f, p in zip(_slots(len(cases), 2400.0, rng, BIN_HZ / 2), cases):
         start = _start(rng)
-        call = random_callsign(rng)
+        call = random_callsign(rng, issued_only=False)  # frozen milestone-1 evidence
         specs.append(SignalSpec(f"CQ TEST {call} {call}", f, 25.0, 15.0, start, repeats=3, pause_s=p,
                                 tag=f"pause {p:g} s"))
     return [Recording(f"pauses-s{seed}", "pauses", 48000, 80.0, 1000 * seed + 80, False, specs)]
@@ -423,7 +424,7 @@ def crowded(seed: int) -> list[Recording]:
     for code, spacing in enumerate(CROWDED_SPACING_HZ):
         rng = np.random.default_rng([seed, 11, code])
         specs = scenario_band(rng, 25, 40.0, 48000, min_spacing_hz=spacing, span_hz=5000.0,
-                              wpm_range=(10.0, 60.0), snr_range=(10.0, 30.0))
+                              wpm_range=(10.0, 60.0), snr_range=(10.0, 30.0), issued_only=False)
         for s in specs:
             s.tag = f"spacing {spacing:g} Hz"
         recs.append(Recording(f"crowded-{spacing:g}Hz-s{seed}", "crowded", 48000, 40.0, 1000 * seed + 110 + code,
@@ -433,7 +434,7 @@ def crowded(seed: int) -> list[Recording]:
 
 def band(seed: int) -> list[Recording]:
     rng = np.random.default_rng([seed, 12])
-    specs = scenario_band(rng, 20, 30.0, 192000, wpm_range=(10.0, 60.0), snr_range=(10.0, 60.0))
+    specs = scenario_band(rng, 20, 30.0, 192000, wpm_range=(10.0, 60.0), snr_range=(10.0, 60.0), issued_only=False)
     for s in specs:
         s.tag = "band"
     return [Recording(f"band-s{seed}", "band", 192000, 30.0, 1000 * seed + 120, False, specs)]
@@ -446,7 +447,7 @@ def ragchew(seed: int) -> list[Recording]:
     points = [snr for snr in RAGCHEW_SNR_DB for _ in range(2)]
     specs = []
     for f, snr in zip(_slots(len(points), 1500.0, rng, BIN_HZ / 2), points):
-        a, b = random_operator(rng), random_operator(rng)
+        a, b = random_operator(rng, issued_only=False), random_operator(rng, issued_only=False)  # frozen evidence
         senders = [Sender(a.call, 25.0, "paddle"), Sender(b.call, 25.0, "paddle")]
         specs.append(qso_spec(ragchew_overs(rng, a, b), senders, f, snr, _start(rng), tag="ragchew 25 wpm"))
     noise_seed = 1000 * seed + 130
@@ -458,7 +459,7 @@ def _qso(rng, f: float, offset_hz: float, tag: str) -> SignalSpec:
     """A whole ragchew by two operators with their own speeds (QSO_WPM_RANGE), styles
     (VE3NEA's mix) and imbalances; the answering one offset_hz away, -6 ... +6 dB re the
     caller's key-down power; the caller at S500 = 15 dB."""
-    a, b = random_operator(rng), random_operator(rng)
+    a, b = random_operator(rng, issued_only=False), random_operator(rng, issued_only=False)  # frozen evidence
     senders = [Sender(op.call, round(float(rng.uniform(*QSO_WPM_RANGE)), 1), draw_style(rng),
                       round(draw_imbalance_dits(rng), 3)) for op in (a, b)]
     senders[1].offset_hz = offset_hz

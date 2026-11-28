@@ -405,15 +405,36 @@ def _milestone1_scenario_band(rng, count, duration_s, sample_rate):
         wpm = round(float(rng.uniform(18, 36)), 1)
         snr = round(float(rng.uniform(10, 30)), 1)
         start = round(float(rng.uniform(0, 2)), 3)
-        message = MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng))
+        message = MESSAGES[rng.integers(len(MESSAGES))].format(c=random_callsign(rng, issued_only=False))
         text = fill_text(message, wpm, duration_s - start - 1.0)
         specs.append(SignalSpec(text, freq, wpm, snr, start))
     return specs
 
 
 def test_band_defaults_match_milestone_1():
+    # The smoke recording's seed draws no call the FCC never issues, so the issued-only default leaves it as it was.
     assert scenario_band(np.random.default_rng(1), 8, 30.0, 192000) == \
         _milestone1_scenario_band(np.random.default_rng(1), 8, 30.0, 192000)
+    assert scenario_band(np.random.default_rng(1), 8, 30.0, 192000, issued_only=False) == \
+        _milestone1_scenario_band(np.random.default_rng(1), 8, 30.0, 192000)
+
+
+def test_band_draws_only_issued_us_calls():
+    # band192k_100 (D1b's 100 stations: seed 7, 100 signals, 60 s, 192 kHz, 500 Hz apart, 14-45 WPM, S500 4-40 dB) drew
+    # AA0YGO and AA1QXO; issued only, they are AA0YG and AA1QX, and every other signal is as before.
+    args = (100, 60.0, 192000)
+    kw = dict(min_spacing_hz=500.0, wpm_range=(14.0, 45.0), snr_range=(4.0, 40.0))
+    old = scenario_band(np.random.default_rng(7), *args, issued_only=False, **kw)
+    new = scenario_band(np.random.default_rng(7), *args, **kw)
+    assert len(old) == len(new) == 100
+    changed = []
+    for a, b in zip(old, new):
+        assert (a.freq_offset_hz, a.wpm, a.snr_db, a.start_s) == (b.freq_offset_hz, b.wpm, b.snr_db, b.start_s)
+        if a.text != b.text:
+            call = next(w for w in a.text.split() if w.startswith("AA"))
+            changed.append(call)
+            assert b.text.startswith(a.text.replace(call, call[:-1])[:len(b.text)])
+    assert sorted(changed) == ["AA0YGO", "AA1QXO"]
 
 
 def test_band_spacing_can_go_down_to_zero():
