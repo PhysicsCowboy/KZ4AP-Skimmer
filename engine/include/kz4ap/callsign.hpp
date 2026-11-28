@@ -672,8 +672,9 @@ struct CallSearchConfig {
     double extension_ratio = 1.0;
     // When not 0, a tie of points between a call and one it starts (d = 1 as a prefix; what the longer adds neither only K and R nor a
     // tiny word, as for extension_ratio) goes to the longer, not to the earlier: the shorter's readings are the longer's with its tail
-    // lost (WB3F and WB3FNJ, 2 points each). A heuristic.
-    double prefix_tie_longer = 1.0;
+    // lost (WB3F and WB3FNJ, 2 points each). A heuristic; a variant, off: with the other defaults on it added 3 unconfirmed calls,
+    // 1 likely false, and no confirmed call on the 25 D1a recordings (A.12).
+    double prefix_tie_longer = 0.0;
     // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X is T and U (x_as_tu): when not 0, a word with a `$` in
     // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
     // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).

@@ -4367,6 +4367,12 @@ TEST(CallsTrunc1, ACqAfterAnotherCallFlagsNoAnswer) {
     for (const char* text : {"W1AW TEST W1AW ", "EW1AW TEST W1AW ", "CQ TEST W1AW ", "CQ CQ DE W1AW ", "TU TEST W1AW ", "CQ CWT W1AW ",
                              "QRZ TEST W1AW "})
         EXPECT_EQ(flag(text, "W1AW", 1), 1) << text;
+    // The fourth word: CQ, a word that is no call, DE, with another call before the CQ (N3QE's CQ EU, K4GM answering).
+    EXPECT_EQ(flag("N3QE CQ EU DE K4GM ", "K4GM", 0), 1);
+    EXPECT_EQ(flag("N3QE CQ EU DE K4GM ", "K4GM", 1), 0);
+    // A report run onto a word before the keyword is no station's call (the review of calls-trunc-1).
+    for (const char* text : {"TU5NN TEST W1AW ", "R5NN TEST W1AW ", "EE5NN TEST W1AW "})
+        EXPECT_EQ(flag(text, "W1AW", 1), 1) << text;
     // A copy of it one edit off, as the decoder garbles a runner's call (the 2026-11-19 80 m CWT's N3AD, VE3KIU).
     EXPECT_EQ(flag("R N3SD TEST N3AD ", "N3AD", 1), 1);
     EXPECT_EQ(flag("TU UE3KIU CQ CWT VE3KIU ", "VE3KIU", 1), 1);
@@ -4414,12 +4420,12 @@ TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromItsSupport) {
 }
 
 TEST(CallsTrunc1, TheDefaults) {
-    // On by the measurement of calls-trunc-1 (A.12): the longest join, the extension rule at ratio 1, the prefix tie to the longer,
-    // the $ split into V U, no CQ flag after another call's CQ or TEST; variants off: joins read again, a row's flags from its window.
+    // On by the measurement of calls-trunc-1 (A.12): the longest join, the extension rule at ratio 1, the $ split into V U, no CQ
+    // flag after another call's CQ or TEST; variants off: the prefix tie to the longer, joins read again, a row's flags from its window.
     const CallSearchConfig c;
     EXPECT_EQ(c.join_longest, 1.0);
     EXPECT_EQ(c.extension_ratio, 1.0);
-    EXPECT_EQ(c.prefix_tie_longer, 1.0);
+    EXPECT_EQ(c.prefix_tie_longer, 0.0);  // a variant since the review of calls-trunc-1
     EXPECT_EQ(c.merged_split, 1.0);
     EXPECT_EQ(c.cq_after_call, 1.0);
     EXPECT_EQ(c.join_reread, 0.0);
@@ -4465,4 +4471,51 @@ TEST(CallsTrunc1, ARowsFlagsFromItsWindowOrOnlyFromItsCountedSupport) {
     EXPECT_NEAR(window->row("K1ABC")->first_s, 100.3, 1e-9);
     EXPECT_FALSE(counted->row("K1ABC")->cq);
     EXPECT_NEAR(counted->row("K1ABC")->first_s, 300.0, 1e-9);
+}
+
+TEST(CallsTrunc1, TheStagePassesJoinLongestToTheReader) {
+    // read_track hands CallSearchConfig::join_longest to read_calls: at the default the shorter joins are not read at all.
+    const auto run = [](double longest) {
+        CallSearchConfig config;
+        config.join_longest = longest;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE K B 8 B G U K ", 0.0);
+        s->search.advance(60.0);
+        return s;
+    };
+    EXPECT_FALSE(has_candidate(*run(1.0), "KB8BG"));
+    EXPECT_TRUE(has_candidate(*run(1.0), "KB8BGU"));
+    EXPECT_TRUE(has_candidate(*run(0.0), "KB8BG"));
+}
+
+TEST(CallsTrunc1, TheFragmentsOwnPointsCountOverTheBand) {
+    // WB0OD signs four times on its own carrier (1 000 Hz); at 2 000 Hz W B 0 O D W is read three times (WB0ODW and WB0OD joined,
+    // 0.75 each, every transmission both). On the 2 000 Hz carrier alone WB0OD has no points of its own and WB0ODW would hold it and
+    // be reported; over the band WB0OD's four whole words outweigh WB0ODW's 2.25, so no hold, and WB0OD keeps the place by points.
+    CallSearchConfig config;
+    config.join_longest = 0.0;  // the shorter joins read, as on main
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 2000.0);
+    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "DE WB0OD K ", 20.0 * i);
+    for (int i = 0; i < 3; ++i) s.text(2, 2000.0, "W B 0 O D W ", 100.0 + 20.0 * i);
+    s.search.advance(300.0);
+    EXPECT_NE(s.row("WB0OD"), nullptr);
+    EXPECT_EQ(s.row("WB0ODW"), nullptr);
+}
+
+TEST(CallsTrunc1, AStrayLetterAddedIsNoTail) {
+    // W B 0 O D I read three times (no whole word of WB0OD, so no cover) and WB0OD signed twice: WB0ODI has 2.25 points on the
+    // carrier against WB0OD's 2 of its own, but its added I is a tiny word, a stray, so the extension rule does not hold WB0OD,
+    // which keeps the place by points (4.25 against 2.25).
+    CallSearchConfig config;
+    config.join_longest = 0.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE W B 0 O D I K ", 20.0 * i);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE WB0OD K ", 60.0 + 20.0 * i);
+    s.search.advance(300.0);
+    EXPECT_NE(s.row("WB0OD"), nullptr);
+    EXPECT_EQ(s.row("WB0ODI"), nullptr);
 }

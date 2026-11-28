@@ -716,7 +716,8 @@ int cq_sender(std::string_view p1, std::string_view p2, std::string_view p3, std
     const auto closes = [&](std::string_view before, int k) {
         if (!after_call || before.empty()) return k;
         const auto p = parse_call(before);
-        if (!p || call.empty()) return k;
+        // A word of CW (R5NN, TU5NN, EE5NN: a report run onto a word) is no station's call.
+        if (!p || call.empty() || p->cw_word || is_keyword_report(p->base)) return k;
         // The call itself, garbled by one edit (N3SD TEST N3AD: the arbitration's near variant), or with letters added or lost.
         const bool same = p->base.find(call) != std::string::npos || call.find(p->base) != std::string_view::npos ||
                           edit_distance(p->base, call, 1) <= 1;
@@ -1186,8 +1187,9 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         if (w.size() <= 4 && !is_cw_word(w)) {
             std::string concat = w;
             // The fragment a joined reading covers: the first word as a call by itself, as the whole reading above took it. A
-            // shorter joined reading from this word (K 4VR T: K4VR for K4VRT) is none: as one, it lost window-confirmed calls
-            // (HB9T, KZ8R, K8BZ, HC5A, W6SX) on the replays of call-arb-1.
+            // shorter joined reading from this word (K 4VR T: K4VR for K4VRT) is covered by none: as one, it lost window-confirmed
+            // calls (HB9T, KZ8R, K8BZ, HC5A, W6SX) on the replays of call-arb-1. (With join_longest, below, such a shorter join is
+            // not read at all, unless the longer adds only K and R words.)
             const auto first = direct && !lone_keyword ? parse_call(w) : std::nullopt;
             const std::string fragment = first ? first->base : std::string();
             // The concatenations that parse: the joined text and its last word.
@@ -1211,7 +1213,9 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             for (std::size_t q = 0; q < parses.size(); ++q) {
                 const std::string& joined = parses[q].first;
                 const std::size_t j = parses[q].second;
-                // Only the longest (ReadOptions::join_longest): a longer parse that adds letters, not only sign-offs, takes it.
+                // Only the longest (ReadOptions::join_longest): a longer parse that adds any word but K and R takes it, a stray E,
+                // T or I too (K Z9 V EE: KZ9VEE only), unlike the extension rule's adds_tail, which exempts those strays (A.12,
+                // limitations: exempting them here measured no clear gain).
                 bool longer = false;
                 for (std::size_t m = q + 1; m < parses.size() && options.join_longest != 0 && !longer; ++m)
                     longer = !only_sign_offs(j, parses[m].second);
