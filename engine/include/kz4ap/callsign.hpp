@@ -661,10 +661,11 @@ struct CallSearchConfig {
     // ReadOptions::join_longest: only the longest of the joined readings from one first word (a variant).
     double join_longest = 0.0;
     // When above 0, a call L that extends a call F (L starts with F, and adds characters other than only K and R, and other than a
-    // tiny word: E, T, I, EE, TT, IE, EI, ET, TE, the strays a decoder scatters) on F's carrier
-    // holds F there when L's points within truncation_hz of the place and window_s of now reach covers_own_points and at least
-    // extension_ratio times F's points there outside the transmissions L also read (time overlap): one transmission read as both
-    // counts for L, and F keeps only the readings where L's tail was absent. Then F does not hold L there. At 1, a majority over the
+    // tiny word: E, T, I, EE, TT, IE, EI, ET, TE, the strays a decoder scatters) holds F at a place where L was read within
+    // truncation_hz on F's carrier, when L's points within window_s of now (over the band) reach covers_own_points and at least
+    // extension_ratio times F's points outside the transmissions L was also read in (time overlap, within truncation_hz; over the
+    // band): one transmission read as both counts for L, and F keeps only the readings where L's tail was absent, wherever they lie
+    // (a call reported on its own carrier is not held where a runner names it). Then F does not hold L there. At 1, a majority over the
     // transmissions where the two readings differ, ties to L: derived for equal chances of a tail lost (a fade, a reading before the
     // last letter, a word space inside the call) and of letters added that make a longer call; the chances are not measured.
     double extension_ratio = 0.0;

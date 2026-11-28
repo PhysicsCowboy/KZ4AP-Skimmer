@@ -2055,20 +2055,23 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
 bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
     if (config_.extension_ratio <= 0.0 || fragment.known) return false;
     if (!adds_tail(longer.base, fragment.base)) return false;
-    // On the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its longer call) and in the window.
-    const auto here = [&](const Occurrence& o) {
-        return std::abs(o.freq_hz - freq_hz) <= config_.truncation_hz && std::abs(now_s - o.end_s) <= config_.window_s;
-    };
+    // Held only where the longer call was read on the fragment's carrier (truncation_hz, the containment's: a fragment lies within
+    // 10 Hz of its longer call), in the window; the points compared are each call's over the band in the window, so a call reported
+    // on its own carrier is not held by a longer reading where another station names it (a runner's N6RF D E: N6RFD).
+    const auto in_window = [&](const Occurrence& o) { return std::abs(now_s - o.end_s) <= config_.window_s; };
+    const auto here = [&](const Occurrence& o) { return in_window(o) && std::abs(o.freq_hz - freq_hz) <= config_.truncation_hz; };
+    if (std::none_of(longer.recent.begin(), longer.recent.end(), here)) return false;
     double longer_points = 0.0;
     for (const Occurrence& l : longer.recent)
-        if (here(l)) longer_points += l.points;
+        if (in_window(l)) longer_points += l.points;
     if (longer_points < config_.covers_own_points) return false;
-    // The fragment's points outside the transmissions the longer call was also read in (overlapping in time).
+    // The fragment's points outside the transmissions the longer call was also read in (overlapping in time on one carrier).
     double fragment_own = 0.0;
     for (const Occurrence& f : fragment.recent) {
-        if (!here(f)) continue;
-        const bool shared = std::any_of(longer.recent.begin(), longer.recent.end(),
-                                        [&](const Occurrence& l) { return here(l) && l.start_s < f.end_s && f.start_s < l.end_s; });
+        if (!in_window(f)) continue;
+        const bool shared = std::any_of(longer.recent.begin(), longer.recent.end(), [&](const Occurrence& l) {
+            return in_window(l) && std::abs(l.freq_hz - f.freq_hz) <= config_.truncation_hz && l.start_s < f.end_s && f.start_s < l.end_s;
+        });
         if (!shared) fragment_own += f.points;
     }
     return longer_points >= config_.extension_ratio * fragment_own;
