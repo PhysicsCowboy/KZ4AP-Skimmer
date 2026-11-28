@@ -6,6 +6,7 @@
 #include "kz4ap/types.hpp"
 
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -78,5 +79,32 @@ ListenClip listen_clip(RecordingReader& reader, const ListenConfig& config, doub
 // Writes audio x gain as a mono 16-bit PCM WAV at rate samples/s (1 FS = 32768 counts, rounded, clipped to the 16-bit range).
 // Returns the number of samples clipped. Throws std::runtime_error if the file cannot be written.
 std::uint64_t write_mono_wav16(const std::filesystem::path& path, int rate, std::span<const float> audio, double gain);
+
+// The same file written as the audio comes (live listening to a file instead of a sound device, kz4ap-listen --live): the header's
+// sizes are written again on close() and every so often (kRewriteHeaderS of audio), so a file cut off by a crash still opens.
+// Throws std::runtime_error if the file cannot be created or written, or would pass 4 GiB.
+class MonoWavWriter {
+public:
+    static constexpr double kRewriteHeaderS = 1.0;  // s of audio; heuristic
+
+    MonoWavWriter(const std::filesystem::path& path, int rate);
+    ~MonoWavWriter();  // closes, errors swallowed
+    MonoWavWriter(const MonoWavWriter&) = delete;
+    MonoWavWriter& operator=(const MonoWavWriter&) = delete;
+
+    // audio x gain at 1 FS = 32768 counts, rounded, clipped. Returns the samples clipped.
+    std::uint64_t write(std::span<const float> audio, double gain = 1.0);
+    void close();
+    std::uint64_t samples() const { return samples_; }
+
+private:
+    void write_header();
+
+    std::filesystem::path path_;
+    int rate_;
+    std::FILE* file_ = nullptr;
+    std::uint64_t samples_ = 0;
+    std::uint64_t since_header_ = 0;
+};
 
 }  // namespace kz4ap

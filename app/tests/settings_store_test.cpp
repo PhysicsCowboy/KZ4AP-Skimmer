@@ -42,6 +42,10 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     c.floor_dbfs = -101.0;
     c.range_db = 64.0;
     c.recording_folder = dir.path().toStdString();
+    c.listen_on = true;
+    c.listen_pitch_hz = 450.0;
+    c.listen_width_hz = 1000.0;
+    c.listen_volume_db = -33.0;
     store.write_choices(c);
     store.write_layout(QStringLiteral("geometry"), QByteArray("\x01\x02\x00\xff", 4));
     const SettingsStore again(store.path());

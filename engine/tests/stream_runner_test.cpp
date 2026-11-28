@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -319,6 +320,61 @@ TEST(StreamRunner, GivesTheEventsOfADirectRunWhateverTheBlocks) {
     EXPECT_DOUBLE_EQ(status.stream_s, static_cast<double>(samples.size()) / kRate);
     EXPECT_GT(status.channel_seconds, 0.0);
     EXPECT_GT(status.thread_cpu_s, 0.0);
+}
+
+// The tap (the app's listening) sees every sample in order, each block whole, at the source's rate; the events stay the direct run's.
+TEST(StreamRunner, ATapSeesEveryBlockAndChangesNoEvent) {
+    const std::vector<Sample> samples = test_band();
+    const auto expected = direct_text(samples, kDefaultDecoderName);
+    struct Tap final : IqTap {
+        std::vector<Sample> seen;
+        std::vector<std::size_t> blocks;
+        int rate = 0;
+        void on_samples(std::span<const Sample> iq, int sample_rate) noexcept override {
+            seen.insert(seen.end(), iq.begin(), iq.end());
+            blocks.push_back(iq.size());
+            rate = sample_rate;
+        }
+    };
+    auto tap = std::make_shared<Tap>();
+    std::mutex mutex;
+    std::map<std::uint32_t, std::string> text;
+    StreamRunner runner(std::make_unique<MemorySource>(samples, 777), engine_config_for_decoder(kDefaultDecoderName),
+                        [&](const Event& e) {
+                            if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
+                                std::lock_guard lock(mutex);
+                                for (const auto& c : d->chars) text[d->track_id] += c.text;
+                            }
+                        },
+                        tap);
+    EXPECT_EQ(wait_until_over(runner).state, StreamStatus::State::Finished);
+    runner.stop();
+    EXPECT_EQ(text, expected);
+    EXPECT_EQ(tap->rate, static_cast<int>(kRate));
+    ASSERT_EQ(tap->seen.size(), samples.size());
+    EXPECT_TRUE(std::equal(samples.begin(), samples.end(), tap->seen.begin()));
+    EXPECT_EQ(tap->blocks.front(), 777u);
+}
+
+// With a tap the source is read on the reader's thread: its failure still ends the stream as Failed with its message, after the
+// blocks before it; stop() still ends a live stream; and the reader's CPU is in the status.
+TEST(StreamRunner, WithATapFailuresAndStopsAreAsWithout) {
+    struct Count final : IqTap {
+        std::atomic<std::size_t> samples{0};
+        void on_samples(std::span<const Sample> iq, int) noexcept override { samples += iq.size(); }
+    };
+    auto tap = std::make_shared<Count>();
+    StreamRunner failing(std::make_unique<MemorySource>(std::vector<Sample>(4096), 512, true), engine_config_for_decoder(kDefaultDecoderName),
+                         [](const Event&) {}, tap);
+    const StreamStatus status = wait_until_over(failing);
+    EXPECT_EQ(status.state, StreamStatus::State::Failed);
+    EXPECT_EQ(status.error, "the radio went away");
+    EXPECT_EQ(tap->samples.load(), 4096u);
+
+    StreamRunner live(std::make_unique<SilentSource>(), engine_config_for_decoder(kDefaultDecoderName), [](const Event&) {}, tap);
+    std::this_thread::sleep_for(20ms);
+    live.stop();
+    EXPECT_EQ(live.status().state, StreamStatus::State::Stopped);
 }
 
 TEST(StreamRunner, ASourceThatThrowsEndsTheStreamAsFailed) {

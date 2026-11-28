@@ -171,6 +171,10 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
         floor_label_->setText(tr("Floor %1 dBFS").arg(start.floor_dbfs, 0, 'f', 0));
     }
     build_call_controls();
+    build_listen_controls();
+    pitch_box_->setValue(static_cast<int>(std::lround(start.listen_pitch_hz)));
+    width_box_->setValue(static_cast<int>(std::lround(start.listen_width_hz)));
+    volume_slider_->setValue(static_cast<int>(std::lround(start.listen_volume_db)));
     build_status_bar();
     update_transport();
     update_radio_controls();
@@ -190,6 +194,8 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     mode_box_->setCurrentIndex(decoder_only_ ? 1 : 0);
     set_decoder_only(decoder_only_);
     restore_layout();
+    // Listening last: the sound device (or --listen-wav's file) is opened here only if the run starts with listening on.
+    set_listening(start.listen_on);
     // On quit, however it comes: the window closed, or a script's quit.
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { save_settings(); });
 
@@ -383,6 +389,158 @@ void MainWindow::build_call_controls() {
     skimmer_controls_.push_back(bar->addWidget(known_label_));
 }
 
+void MainWindow::build_listen_controls() {
+    addToolBarBreak();
+    auto* bar = addToolBar(tr("Listening"));
+    bar->setMovable(false);
+    listen_box_ = new QCheckBox(tr("Listen"));
+    listen_box_->setToolTip(tr("Play the followed signal (click it on the waterfall, in the track list or in the call list) through the "
+                               "sound card, as a CW receiver's audio: the signal at the pitch, through a CW filter, with AGC. The sound "
+                               "device is opened only while this is on. A recording plays at 1x only."));
+    bar->addWidget(listen_box_);
+    bar->addWidget(new QLabel(tr("  Pitch: ")));
+    pitch_box_ = new QSpinBox;
+    pitch_box_->setRange(static_cast<int>(LiveListener::kMinPitchHz), static_cast<int>(LiveListener::kMaxPitchHz));
+    pitch_box_->setSingleStep(10);
+    pitch_box_->setSuffix(tr(" Hz"));
+    pitch_box_->setKeyboardTracking(false);
+    pitch_box_->setValue(600);
+    pitch_box_->setToolTip(tr("The audio frequency the signal's carrier is heard at"));
+    bar->addWidget(pitch_box_);
+    bar->addWidget(new QLabel(tr("  Filter: ")));
+    width_box_ = new QSpinBox;
+    width_box_->setRange(static_cast<int>(LiveListener::kMinBandwidthHz), static_cast<int>(LiveListener::kMaxBandwidthHz));
+    width_box_->setSingleStep(50);
+    width_box_->setSuffix(tr(" Hz"));
+    width_box_->setKeyboardTracking(false);
+    width_box_->setValue(500);
+    width_box_->setToolTip(tr("The CW filter's width, 6 dB below its passband: narrower keeps neighbors out. At most 2.5 times the pitch, "
+                              "so that the band stays above 0 Hz of audio with the signal in its flat part."));
+    bar->addWidget(width_box_);
+    bar->addWidget(new QLabel(tr("  Volume: ")));
+    volume_slider_ = new QSlider(Qt::Horizontal);
+    volume_slider_->setRange(static_cast<int>(LiveListener::kMinVolumeDb), 0);
+    volume_slider_->setFixedWidth(120);
+    volume_slider_->setValue(-10);
+    volume_slider_->setToolTip(tr("dB below the level the AGC holds signals at (half of full scale)"));
+    bar->addWidget(volume_slider_);
+    volume_label_ = new QLabel(tr("-10 dB"));
+    volume_label_->setMinimumWidth(50);
+    bar->addWidget(volume_label_);
+    bar->addSeparator();
+    listen_label_ = new QLabel;
+    listen_label_->setTextFormat(Qt::RichText);
+    bar->addWidget(listen_label_);
+
+    connect(listen_box_, &QCheckBox::toggled, this, [this](bool on) { set_listening(on); });
+    connect(pitch_box_, &QSpinBox::valueChanged, this, [this](int pitch) {
+        // The widest filter for this pitch: a wider one is narrowed to it (the box's own clamp).
+        width_box_->setMaximum(static_cast<int>(LiveListener::max_bandwidth_hz(pitch)));
+        listen_settings_changed();
+    });
+    connect(width_box_, &QSpinBox::valueChanged, this, [this] { listen_settings_changed(); });
+    connect(volume_slider_, &QSlider::valueChanged, this, [this](int db) {
+        volume_label_->setText(tr("%1 dB").arg(db));
+        listen_settings_changed();
+    });
+}
+
+void MainWindow::set_listening(bool on) {
+    if (on && !audio_) {
+        listen_problem_.clear();
+        listen_output_.clear();
+        audio_ = std::make_unique<AudioOutput>(listen_feed_, automation_.listen_wav_path);
+        connect(audio_.get(), &AudioOutput::started, this, [this](const QString& what, int rate, double buffer_s) {
+            listen_output_ = tr("%1, %2 kHz, its buffer %3 ms").arg(what).arg(rate / 1000.0).arg(1000.0 * buffer_s, 0, 'f', 0);
+            transport_log_ << QStringLiteral("listen: started: %1").arg(listen_output_);
+            update_listen_status();
+        });
+        connect(audio_.get(), &AudioOutput::failed, this, [this](const QString& why) {
+            listen_problem_ = why;
+            transport_log_ << QStringLiteral("listen: failed: %1").arg(why);
+            // Not inside the output's own signal: the box's toggle deletes it.
+            QTimer::singleShot(0, this, [this] { listen_box_->setChecked(false); });
+            update_listen_status();
+        });
+    } else if (!on && audio_) {
+        audio_.reset();  // stops the output, the file's header written
+        transport_log_ << QStringLiteral("listen: stopped");
+    }
+    if (listen_box_->isChecked() != on) {
+        const QSignalBlocker blocker(listen_box_);
+        listen_box_->setChecked(on);
+    }
+    listen_settings_changed();
+    if (on && audio_) audio_->start();
+    update_listen_status();
+}
+
+void MainWindow::listen_settings_changed() {
+    ListenSettings s;
+    s.on = listen_box_->isChecked() && audio_ != nullptr;
+    s.pitch_hz = pitch_box_->value();
+    s.width_hz = width_box_->value();
+    s.volume_db = volume_slider_->value();
+    listen_feed_->set_settings(s);
+}
+
+void MainWindow::update_listen_target() {
+    // A recording is heard at 1x only, and not while paused; a live radio always.
+    bool realtime = true;
+    if (runner_) {
+        if (const PlaybackControl* playback = runner_->source().playback()) realtime = playback->speed() == 1.0 && !playback->paused();
+    }
+    listen_feed_->set_realtime(realtime && !stream_ended_);
+    if (follow_.active()) {
+        listen_feed_->set_target(follow_.freq_hz(), listen_new_signal_);
+        listen_new_signal_ = false;
+    } else {
+        listen_feed_->set_target(std::nullopt, false);
+    }
+}
+
+void MainWindow::update_listen_status() {
+    if (listen_label_ == nullptr) return;
+    if (!listen_box_->isChecked()) {
+        listen_label_->setText(listen_problem_.isEmpty() ? tr("Listening off")
+                                                         : tr("<b>Listening stopped: %1</b>").arg(listen_problem_.toHtmlEscaped()));
+        return;
+    }
+    const ListenStats s = listen_feed_->stats();
+    QString state;
+    bool realtime = true;
+    if (runner_) {
+        if (const PlaybackControl* playback = runner_->source().playback()) realtime = playback->speed() == 1.0 && !playback->paused();
+    }
+    if (!s.error.empty()) {
+        state = tr("<b>Not playing: %1</b>").arg(QString::fromStdString(s.error).toHtmlEscaped());
+    } else if (!s.output_running) {
+        state = audio_ && audio_->to_file() ? tr("Opening the file...") : tr("Opening the sound device...");
+    } else if (!realtime) {
+        state = tr("Silent: a recording is heard at 1x only, not paused");
+    } else if (!follow_.active()) {
+        state = tr("Click a signal to hear it");
+    } else if (s.out_of_band) {
+        state = tr("<b>Silent: the signal's band leaves the stream's</b>");
+    } else {
+        state = stream_center_hz_ ? tr("Hearing %1 kHz").arg((*stream_center_hz_ + follow_.freq_hz()) / 1000.0, 0, 'f', 3)
+                                  : tr("Hearing %1 kHz from the center").arg(QString::asprintf("%+.3f", follow_.freq_hz() / 1000.0));
+    }
+    QString line = state;
+    if (s.output_running && s.stream_s > 0.0) {
+        line += tr("; latency about %1 ms (block %2, filters %3, buffer %4, device %5)")
+                    .arg(1000.0 * s.latency_s(), 0, 'f', 0)
+                    .arg(1000.0 * s.block_mean_s, 0, 'f', 0)
+                    .arg(1000.0 * s.dsp_delay_s, 0, 'f', 0)
+                    .arg(1000.0 * s.fill_mean_s, 0, 'f', 0)
+                    .arg(1000.0 * s.device_buffer_s, 0, 'f', 0);
+        if (s.underruns > 0) line += tr(", %1 gaps").arg(s.underruns);
+        if (const std::optional<double> ms = s.cpu_ms_per_stream_s()) line += tr("; CPU %1 ms per s of stream").arg(*ms, 0, 'f', 2);
+    }
+    listen_label_->setText(line);
+    listen_label_->setToolTip(listen_output_.isEmpty() ? QString() : tr("Playing to %1").arg(listen_output_));
+}
+
 void MainWindow::set_decoder_only(bool on) {
     decoder_only_ = on;
     for (QAction* action : skimmer_controls_) action->setVisible(!on);
@@ -493,6 +651,10 @@ UserChoices MainWindow::choices_now() const {
     c.floor_dbfs = floor_slider_->value();
     c.range_db = range_slider_->value();
     c.recording_folder = recording_folder_.toStdString();
+    c.listen_on = listen_box_->isChecked();
+    c.listen_pitch_hz = pitch_box_->value();
+    c.listen_width_hz = width_box_->value();
+    c.listen_volume_db = volume_slider_->value();
     return c;
 }
 
@@ -879,8 +1041,12 @@ void MainWindow::start_stream(std::unique_ptr<IqSource> source) {
     DisplayFeed* feed = feed_.get();
     EngineConfig config = engine_config_for_decoder(decoder_name_);
     config.worker_threads = threads_;
+    // Listening taps each block as it is read, before the engine (core/listen_feed.hpp); while it is off the tap returns at once.
+    listen_feed_->stream_started();
+    listen_new_signal_ = true;
     runner_ = std::make_unique<StreamRunner>(std::move(source), std::move(config),
-                                             [feed](const Event& event) { feed->on_event(event); });
+                                             [feed](const Event& event) { feed->on_event(event); }, listen_feed_);
+    update_listen_target();
     update_transport();
     update_radio_controls();
 }
@@ -962,7 +1128,10 @@ void MainWindow::on_tick() {
     if (ticks_ % kStatusEveryTicks == 0 || ended) {
         update_status(status);
         update_position(status);
+        update_listen_status();
     }
+    // Every tick: the followed signal's frequency as the track drifts (the pane's own follow, refreshed with the list above).
+    update_listen_target();
     run_automation(status);
 }
 
@@ -1076,6 +1245,9 @@ void MainWindow::follow_track(std::uint32_t id) {
     if (!follow_.follow(model_->table(), id)) return;
     pane_shown_.clear();
     update_pane();
+    // Another station for the ears too: the audio switches now.
+    listen_new_signal_ = true;
+    update_listen_target();
     if (const auto row = model_->table().row_of(id); row && static_cast<int>(*row) < model_->rowCount()) {
         table_view_->selectRow(static_cast<int>(*row));  // selection_changed finds the followed row and stops there
         table_view_->scrollTo(model_->index(static_cast<int>(*row), 0));
@@ -1214,6 +1386,14 @@ void MainWindow::run_transport_steps(const StreamStatus& status) {
         } else if (action.startsWith(QStringLiteral("follow="))) {
             const double hz = action.mid(7).toDouble() * 1000.0 - stream_center_hz_.value_or(0.0);
             follow_frequency(hz, tr("%1 kHz").arg(action.mid(7)));
+        } else if (action == QStringLiteral("listen=on") || action == QStringLiteral("listen=off")) {
+            listen_box_->setChecked(action.endsWith(QStringLiteral("on")));
+        } else if (action.startsWith(QStringLiteral("pitch="))) {
+            pitch_box_->setValue(action.mid(6).toInt());
+        } else if (action.startsWith(QStringLiteral("width="))) {
+            width_box_->setValue(action.mid(6).toInt());
+        } else if (action.startsWith(QStringLiteral("volume="))) {
+            volume_slider_->setValue(action.mid(7).toInt());
         } else if (action == QStringLiteral("quit")) {
             if (!automation_.report_path.isEmpty()) write_report(status);
             if (!automation_.decoded_path.isEmpty()) write_decoded(status.stream_s);
@@ -1335,6 +1515,29 @@ void MainWindow::write_report(const StreamStatus& status) {
     out << "call_stage_cpu_s: " << QString::number(call_stage_cpu_s_, 'f', 4) << "\n";
     out << "call_stage_ms_per_channel_s: "
         << (status.channel_seconds > 0 ? QString::number(1000.0 * call_stage_cpu_s_ / status.channel_seconds, 'f', 4) : QStringLiteral("none")) << "\n";
+    // Listening: its controls, where it played, and from its feed the chain's CPU on the pipeline's thread, the latency's parts and
+    // the buffer's gaps and drops this stream (core/listen_feed.hpp).
+    {
+        const ListenStats ls = listen_feed_->stats();
+        const auto ms = [](double s) { return QString::number(1000.0 * s, 'f', 2); };
+        out << "listen: " << (listen_box_->isChecked() ? "on" : "off") << "\n";
+        out << "listen_pitch_hz: " << pitch_box_->value() << "\n";
+        out << "listen_width_hz: " << width_box_->value() << "\n";
+        out << "listen_volume_db: " << volume_slider_->value() << "\n";
+        out << "listen_output: " << (listen_output_.isEmpty() ? QStringLiteral("none") : listen_output_) << "\n";
+        out << "listen_problem: " << listen_problem_ << (ls.error.empty() ? QString() : QString::fromStdString(ls.error)) << "\n";
+        out << "listen_stream_s: " << QString::number(ls.stream_s, 'f', 3) << "\n";
+        out << "listen_cpu_s: " << QString::number(ls.cpu_s, 'f', 4) << "\n";
+        out << "listen_cpu_ms_per_stream_s: " << (ls.cpu_ms_per_stream_s() ? QString::number(*ls.cpu_ms_per_stream_s(), 'f', 3) : QStringLiteral("none")) << "\n";
+        out << "listen_latency_ms: " << ms(ls.latency_s()) << "\n";
+        out << "listen_block_mean_ms: " << ms(ls.block_mean_s) << "\n";
+        out << "listen_dsp_delay_ms: " << ms(ls.dsp_delay_s) << "\n";
+        out << "listen_fill_mean_ms: " << ms(ls.fill_mean_s) << "\n";
+        out << "listen_fill_max_ms: " << ms(ls.fill_max_s) << "\n";
+        out << "listen_device_buffer_ms: " << ms(ls.device_buffer_s) << "\n";
+        out << "listen_underruns: " << ls.underruns << "\n";
+        out << "listen_trims: " << ls.trims << "\n";
+    }
     // The one-signal pane, when it follows one: where, how many rows it has followed there, and its text.
     if (follow_.active()) {
         out << "pane_freq_hz: " << QString::number(follow_.freq_hz(), 'f', 1) << "\n";

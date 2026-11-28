@@ -2,19 +2,26 @@
 // an audio tone and filtered narrow, written as a mono 16-bit PCM WAV (docs/signal-processing.md, A.13).
 //   kz4ap-listen IN.wav OUT.wav (--khz KHZ | --offset-hz HZ) --start S --seconds S [--mirror] [--center-khz KHZ]
 //                [--tone-hz HZ] [--bandwidth-hz HZ] [--filter-center-hz HZ] [--rate 8000|12000] [--track-filter] [--gain-db DB]
-// It writes a file only; it plays nothing.
+// With --live, the app's listening chain instead (live_listen.hpp, A.15): AGC, the device's rate (--rate, default 48000), the pitch
+// (--tone-hz) and the CW filter (--bandwidth-hz), in blocks of 20 ms as a recording at 1x reaches it, with the chain's CPU per second
+// of stream. It writes a file only; it plays nothing.
+#include "kz4ap/cpu_time.hpp"
 #include "kz4ap/listen.hpp"
+#include "kz4ap/live_listen.hpp"
 #include "kz4ap/recording_reader.hpp"
 #include "kz4ap/utc_time.hpp"
 #include "kz4ap/wav_reader.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
+#include <span>
 #include <string>
+#include <vector>
 
 using namespace kz4ap;
 
@@ -23,6 +30,8 @@ namespace {
 // The peak the gain sets when --gain-db is not given, dBFS (20 log10 of the peak over 1 FS): 1 dB below full scale, for a
 // player's own resampling (heuristic).
 constexpr double kPeakDbfs = -1.0;
+
+double db(double ratio) { return ratio > 0.0 ? 10.0 * std::log10(ratio) : -INFINITY; }
 
 constexpr const char* kUsage =
     "usage: kz4ap-listen IN.wav OUT.wav (--khz KHZ | --offset-hz HZ) --start S --seconds S [--mirror] [--center-khz KHZ]\n"
@@ -39,7 +48,62 @@ constexpr const char* kUsage =
     "  --filter-center-hz the audio frequency the listening filter is centered on, Hz (default: the tone): a receiver's\n"
     "                 filter, the station at --tone-hz within it (--bandwidth-hz 2400 --filter-center-hz 1500: 300 to 2700 Hz)\n"
     "  --track-filter the engine's own channel filter instead (+/-150 Hz at -6 dB re the passband): what a track's decoder reads\n"
-    "  --gain-db      a fixed gain, dB re unity (1 FS in, 1 FS out), instead of setting the clip's peak to -1 dBFS\n";
+    "  --gain-db      a fixed gain, dB re unity (1 FS in, 1 FS out), instead of setting the clip's peak to -1 dBFS\n"
+    "  --live         the app's listening chain instead: AGC, the device's rate (--rate, default 48000), --tone-hz the pitch,\n"
+    "                 --bandwidth-hz the CW filter; its CPU per second of stream reported. --gain-db then turns the AGC off at\n"
+    "                 that gain; --volume-db DB re the AGC's level (default -10)\n";
+
+// --live: the app's chain (LiveListener) over the clip in blocks of 20 ms, as a recording at 1x reaches the pipeline, the audio
+// written as it comes (MonoWavWriter), the chain's CPU timed around each block on this thread.
+int run_live(RecordingReader& reader, const std::string& out, const ListenConfig& config, bool rate_given, std::optional<double> gain_db,
+             std::optional<double> volume_db, double start_s, double duration_s) {
+    LiveListenConfig lc;
+    lc.input_rate = reader.sample_rate();
+    lc.output_rate = rate_given ? config.audio_rate : 48000;
+    lc.pitch_hz = config.tone_hz;
+    lc.bandwidth_hz = config.bandwidth_hz;
+    lc.volume_db = gain_db ? 0.0 : volume_db.value_or(-10.0);
+    if (gain_db) {
+        lc.agc.enabled = false;
+        lc.agc.fixed_gain_db = *gain_db;
+    }
+    LiveListener listener(lc);
+    listener.tune(config.offset_hz, true);
+    MonoWavWriter wav(out, lc.output_rate);
+    const auto block = static_cast<std::size_t>(lc.input_rate / 50);
+    auto remaining = static_cast<std::uint64_t>(std::llround(duration_s * lc.input_rate));
+    reader.seek(static_cast<std::uint64_t>(std::llround(start_s * lc.input_rate)));
+    std::vector<Sample> iq(block);
+    std::vector<float> audio;
+    double cpu_s = 0.0, peak = 0.0;
+    std::uint64_t taken = 0, clipped = 0;
+    while (remaining > 0) {
+        const std::size_t n = reader.read(std::span<Sample>(iq).first(static_cast<std::size_t>(std::min<std::uint64_t>(block, remaining))));
+        if (n == 0) break;
+        audio.clear();
+        const double from = thread_cpu_precise_seconds();
+        listener.push(std::span<const Sample>(iq).first(n), audio);
+        cpu_s += thread_cpu_precise_seconds() - from;
+        for (const float v : audio) peak = std::max(peak, static_cast<double>(std::abs(v)));
+        clipped += wav.write(audio);
+        taken += n;
+        remaining -= n;
+    }
+    wav.close();
+    const double stream_s = static_cast<double>(taken) / lc.input_rate;
+    std::fprintf(stderr, "kz4ap-listen --live: %.1f Hz from the center, %.3f s of stream from %.3f s at %d samples/s\n", config.offset_hz,
+                 stream_s, start_s, lc.input_rate);
+    std::fprintf(stderr, "  pitch %.0f Hz, CW filter %.0f Hz wide at -6 dB re the passband (centered on %.0f Hz of audio), %d samples/s out\n",
+                 lc.pitch_hz, lc.bandwidth_hz, listener.filter_center_hz(), lc.output_rate);
+    if (gain_db) std::fprintf(stderr, "  AGC off, gain %+.2f dB re unity\n", *gain_db);
+    else std::fprintf(stderr, "  AGC on, volume %.1f dB re its level; noise in the band at the end %.2f dBFS (re 1 FS^2)\n", lc.volume_db,
+                      listener.noise_power_fs2() ? db(*listener.noise_power_fs2()) : -INFINITY);
+    std::fprintf(stderr, "  chain delay %.2f ms; CPU %.4f s on one thread: %.3f ms per s of stream\n", 1000.0 * listener.delay_s(), cpu_s,
+                 stream_s > 0.0 ? 1000.0 * cpu_s / stream_s : 0.0);
+    std::fprintf(stderr, "  %s: %llu samples, peak %.2f dBFS (re 1 FS^2), %llu clipped\n", out.c_str(),
+                 static_cast<unsigned long long>(wav.samples()), db(peak * peak), static_cast<unsigned long long>(clipped));
+    return 0;
+}
 
 double number(const std::string& name, const char* text) {
     std::size_t used = 0;
@@ -54,16 +118,14 @@ double number(const std::string& name, const char* text) {
     return v;
 }
 
-double db(double ratio) { return ratio > 0.0 ? 10.0 * std::log10(ratio) : -INFINITY; }
-
 }  // namespace
 
 int main(int argc, char** argv) {
     try {
         std::string in, out;
         bool mirror = false;
-        std::optional<double> khz, offset_hz, start_s, seconds, center_hz, gain_db;
-        bool bandwidth_given = false;
+        std::optional<double> khz, offset_hz, start_s, seconds, center_hz, gain_db, volume_db;
+        bool bandwidth_given = false, live = false, rate_given = false;
         ListenConfig config;
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
@@ -86,8 +148,13 @@ int main(int argc, char** argv) {
             else if (a == "--bandwidth-hz") {
                 config.bandwidth_hz = value();
                 bandwidth_given = true;
-            } else if (a == "--rate") config.audio_rate = static_cast<int>(value());
+            } else if (a == "--rate") {
+                config.audio_rate = static_cast<int>(value());
+                rate_given = true;
+            }
             else if (a == "--gain-db") gain_db = value();
+            else if (a == "--live") live = true;
+            else if (a == "--volume-db") volume_db = value();
             else if (!a.empty() && a[0] != '-' && in.empty()) in = a;
             else if (!a.empty() && a[0] != '-' && out.empty()) out = a;
             else throw std::runtime_error("unknown argument: " + a + "\n" + kUsage);
@@ -116,6 +183,12 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "kz4ap-listen: the recording ends at %.3f s; the clip is shortened to %.3f s\n", length_s, duration);
         }
 
+        if (live) {
+            if (config.track_filter || config.filter_center_hz)
+                throw std::runtime_error("--live has its own CW filter: no --track-filter or --filter-center-hz");
+            return run_live(reader, out, config, rate_given, gain_db, volume_db, *start_s, duration);
+        }
+        if (volume_db) throw std::runtime_error("--volume-db goes with --live");
         const ListenClip clip = listen_clip(reader, config, *start_s, duration);
         float peak = 0.0f;
         double power = 0.0;

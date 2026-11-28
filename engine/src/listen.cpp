@@ -319,4 +319,70 @@ std::uint64_t write_mono_wav16(const std::filesystem::path& path, int rate, std:
     return clipped;
 }
 
+MonoWavWriter::MonoWavWriter(const std::filesystem::path& path, int rate) : path_(path), rate_(rate) {
+    if (rate <= 0) throw std::invalid_argument("the audio's rate must be positive (samples/s)");
+#if defined(_WIN32)
+    file_ = _wfopen(path.c_str(), L"wb");
+#else
+    file_ = std::fopen(path.c_str(), "wb");
+#endif
+    if (file_ == nullptr) throw std::runtime_error("cannot create " + path_text(path));
+    write_header();
+}
+
+MonoWavWriter::~MonoWavWriter() {
+    try {
+        close();
+    } catch (...) {
+    }
+}
+
+void MonoWavWriter::write_header() {
+    const auto data_bytes = static_cast<std::uint32_t>(samples_ * 2);
+    std::string h = "RIFF";
+    put_u32(h, 36 + data_bytes);
+    h += "WAVEfmt ";
+    put_u32(h, 16);
+    put_u16(h, 1);  // PCM
+    put_u16(h, 1);  // mono
+    put_u32(h, static_cast<std::uint32_t>(rate_));
+    put_u32(h, static_cast<std::uint32_t>(rate_) * 2);
+    put_u16(h, 2);
+    put_u16(h, 16);
+    h += "data";
+    put_u32(h, data_bytes);
+    if (std::fseek(file_, 0, SEEK_SET) != 0 || std::fwrite(h.data(), 1, h.size(), file_) != h.size() || std::fseek(file_, 0, SEEK_END) != 0)
+        throw std::runtime_error("cannot write " + path_text(path_));
+    since_header_ = 0;
+}
+
+std::uint64_t MonoWavWriter::write(std::span<const float> audio, double gain) {
+    if (file_ == nullptr) throw std::runtime_error("the file " + path_text(path_) + " is closed");
+    if ((samples_ + audio.size()) * 2 > 0xFFFFFFFFull - 64) throw std::runtime_error("the audio would pass 4 GiB, a WAV's limit");
+    std::string pcm;
+    pcm.reserve(audio.size() * 2);
+    std::uint64_t clipped = 0;
+    for (const float v : audio) {
+        const double c = std::round(static_cast<double>(v) * gain * 32768.0);
+        if (c > 32767.0 || c < -32768.0) ++clipped;
+        put_u16(pcm, static_cast<std::uint32_t>(static_cast<std::int32_t>(std::clamp(c, -32768.0, 32767.0))) & 0xFFFFu);
+    }
+    if (std::fwrite(pcm.data(), 1, pcm.size(), file_) != pcm.size()) throw std::runtime_error("cannot write " + path_text(path_));
+    samples_ += audio.size();
+    since_header_ += audio.size();
+    if (static_cast<double>(since_header_) >= kRewriteHeaderS * rate_) {
+        write_header();
+        std::fflush(file_);
+    }
+    return clipped;
+}
+
+void MonoWavWriter::close() {
+    if (file_ == nullptr) return;
+    std::FILE* f = file_;
+    write_header();
+    file_ = nullptr;
+    if (std::fclose(f) != 0) throw std::runtime_error("cannot write " + path_text(path_));
+}
+
 }  // namespace kz4ap

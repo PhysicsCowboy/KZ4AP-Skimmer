@@ -2,7 +2,9 @@
 // bar, around one stream at a time. start_stream takes any IqSource: a recording, or the live radio.
 #pragma once
 
+#include "audio_output.hpp"
 #include "cpu_meter.hpp"
+#include "listen_feed.hpp"
 #include "delivery_watch.hpp"
 #include "display_feed.hpp"
 #include "call_list_model.hpp"
@@ -50,7 +52,8 @@ struct TransportStep {
     // radio (starts it at the controls' settings), radiostop, serial=SERIAL (the radio's serial number), center=KHZ, rate=HZ,
     // gain=DB,STATE, record=PATH, stoprecord, shot=PATH (a picture of the window now), mode=decoder or mode=skimmer, list=all or
     // list=signed, known=PATH (a known-call list), noknown, download (presses Download MASTER.SCP), follow=KHZ (the one-signal pane
-    // follows the track nearest that frequency, as a click on a call there does: kHz as the track list shows it)
+    // follows the track nearest that frequency, as a click on a call there does: kHz as the track list shows it), listen=on or
+    // listen=off (the Listen box), pitch=HZ, width=HZ, volume=DB (the listening controls)
     QString action;
 };
 
@@ -67,6 +70,8 @@ struct Automation {
     std::optional<double> recording_center_hz;
     // A recording's spectrum is mirrored (--mirror; RecordingOptions::mirror).
     bool mirror = false;
+    // Listening goes to this WAV file instead of the sound device (--listen-wav): no device is opened.
+    QString listen_wav_path;
     bool active() const {
         return !screenshot_path.isEmpty() || !report_path.isEmpty() || !decoded_path.isEmpty() || !calls_path.isEmpty() || quit_at_end || quit_at_s ||
                !transport.empty();
@@ -108,6 +113,13 @@ private:
     void build_scale_controls();
     void build_radio_controls();
     void build_call_controls();
+    // Listening to the followed signal (core/listen_feed.hpp, audio_output.hpp): the toolbar, on or off (the output opened only when
+    // on), the controls' values to the feed, the followed signal to the feed, and the line that says how it goes.
+    void build_listen_controls();
+    void set_listening(bool on);
+    void listen_settings_changed();
+    void update_listen_target();
+    void update_listen_status();
     void build_status_bar();
     // Decoder-only mode on or off: the stage goes or comes (a new one, reading the tracks born from then on), with its controls and list.
     void set_decoder_only(bool on);
@@ -253,6 +265,18 @@ private:
     QLabel* tracks_label_ = nullptr;
     QLabel* calls_label_ = nullptr;
     QLabel* cpu_label_ = nullptr;
+    // Listening. The feed outlives every stream (each runner holds it as its tap); the output exists only while listening is on.
+    std::shared_ptr<ListenFeed> listen_feed_ = std::make_shared<ListenFeed>();
+    std::unique_ptr<AudioOutput> audio_;
+    QString listen_output_;   // the device's description or the file's path, once started
+    QString listen_problem_;  // why listening last stopped by itself
+    bool listen_new_signal_ = true;  // the next target is another station (a click, a new stream)
+    QCheckBox* listen_box_ = nullptr;
+    QSpinBox* pitch_box_ = nullptr;
+    QSpinBox* width_box_ = nullptr;
+    QSlider* volume_slider_ = nullptr;
+    QLabel* volume_label_ = nullptr;
+    QLabel* listen_label_ = nullptr;
 };
 
 }  // namespace kz4ap::app

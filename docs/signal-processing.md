@@ -3,7 +3,7 @@
 How KZ4AP Skimmer turns a radio's I/Q samples into Morse text: the stages before the decoders (sections 1–7)
 and, in full, the chains under development or discussion: the segmental
 decoder (8e), its live operation (10), the callsign stage
-(11), and the viterbi decoder with the model the two share (8d); every other chain in a short summary pointing to its
+(11), listening (12), and the viterbi decoder with the model the two share (8d); every other chain in a short summary pointing to its
 appendix. Every value carries its unit and its class: **derived**
 (follows from the mathematics), **measured** (set by an experiment),
 **heuristic** (a judgment call; "chosen by measurement" where a test set
@@ -39,7 +39,7 @@ dits where stated.
 | r | the rate of one station's channel, fs/128 | 1500 samples/s |
 | dit | 1.2 s / WPM (the PARIS convention) | 48 ms at 25 WPM |
 | S₅₀₀ | key-down carrier power over the noise power in 500 Hz | |
-| N₀ | density of the noise, FS²/Hz: σ² / fs for white noise of σ² FS² per sample | 8.33 × 10⁻⁹ FS²/Hz for σ = 0.02 FS at 48 kHz |
+| N₀ | density of the noise, FS²/Hz: σ² / fs for white noise of σ² FS² per sample | |
 | Δ | the envelope sample interval of viterbi and segmental, 4/r | 2.667 ms |
 | σ_y² | noise power at their front filter's output, N₀ × 74.50 Hz | FS² |
 
@@ -50,6 +50,7 @@ I/Q (fs) ─┬─► spectrum analyzer ─┬─► signal detector ─► trac
           │                      └─► hiss estimator (viterbi, segmental) ─► N₀
           │                                              │ open / close
           │                                              ▼ channels
+          ├─► listening ─► audio (12)
           └─► channelizer ─────────────────────► one stream per station, 1500 samples/s
                                                          │
                                                          ▼
@@ -60,9 +61,8 @@ I/Q (fs) ─┬─► spectrum analyzer ─┬─► signal detector ─► trac
                                                 callsign stage ─► list of calls
 ```
 
-Input: the radio's 192 kHz band or a receiver's analytic audio (1). The **analyzer and detector** make each station a
-*track* (4, 6); the **channelizer** cuts it a stream of about ±150 Hz at 1500 samples/s (7); a **decoder** per channel, one
-of five, makes characters (8).
+Input: the radio's band or a receiver's analytic audio (1); stations become *tracks* (4, 6), each a channel (7) and a
+decoder (8).
 
 ## 1. Input
 
@@ -72,7 +72,7 @@ other rates go exactly to the largest decoder rate below (250 to
 192 kHz: × 96/125, flat to ±86 kHz); `--mirror` conjugates a mirrored receiver's samples. Frequencies are offsets from the
 center (Hz); the center (`--center-khz`, header or file
 name) only labels them (A.1).
-`kz4ap-listen` makes one frequency audible (A.13); `kz4ap-fading` measures a station's fading (A.14).
+Tools: `kz4ap-listen` (A.13), `kz4ap-fading` (A.14).
 
 **Receiver audio** (a sound card's: a one-channel WAV, or `--audio`). One channel, resampled to
 48 kHz (derived: the decoders' lowest rate) as above, is filtered to its analytic signal, h(t) = w(t)[sinc t + j(1 − cos πt)/(πt)]
@@ -197,17 +197,13 @@ Appendix: A.6.
 For each track the channelizer shifts the station to 0 Hz, low-pass filters and keeps one
 sample in 128 (in effect: below): its decoder's stream, **r = 1500 samples/s**.
 
-- **Center.** The track's birth frequency rounded to a bin (±11.7 Hz); for
-  Envelope, Matched and the bank it never moves, nor reads the time before.
+- **Center.** The track's birth frequency rounded to a bin (±11.7 Hz), fixed
+  and no replay, for Envelope, Matched and the bank.
 - **Filter.** A linear-phase low-pass of 4097 taps (21.3 ms; the longest
   the shared FFT allows, derived), cut off at **±150 Hz** (−6 dB relative to
   the passband; heuristic, sized for keying up to about 60 WPM). Noise bandwidth 252 Hz,
   delay 10.7 ms.
-- **Computation.** One FFT of the band per hop serves all channels; each
-  takes its 64 bins, applies the filter's response and inverts them
-  (overlap-save), equal to those three steps up to rounding (derived).
-
-**Re-centering (Matched only):** ±12 Hz about the detector's frequency (A.8b).
+- **Computation.** One FFT per hop serves all channels (overlap-save, A.7).
 
 **Following the detector (viterbi and segmental only).** The channel follows f_det, the detector's frequency for the track
 (oracle: the label's), so its station sits near 0 Hz (owner): each 32-sample block, cut at bin f_bin, is mixed by a
@@ -221,31 +217,24 @@ Appendix: A.7.
 
 ### Which decoder runs
 
-The bench's `--decoder envelope|matched|bank|viterbi|segmental` picks one; **Matched is its default**
+The bench's `--decoder NAME` picks one; **Matched** its default
 (owner), segmental the app's.
 
 ### Envelope (not the default)
 
-The milestone-1 baseline (heuristic): smoothed magnitude against 60% and 40% of
-the way from a followed space level to the mark's. Appendix A.8.
+The baseline: smoothed magnitude against thresholds between space and mark levels (A.8).
 
 ### The shared back end (Envelope and Matched)
 
-Key times into characters: a mark over 2 dits is a dah; a space over 2 dits
-ends the character, over 5 the word (heuristics); the dit from the last 24
-marks. Appendix A.8.
+Key times into characters by dits from the last marks (A.8).
 
 ## 8b. Matched decoder (the bench's default)
 
-A moving average 0.8 dit long, following the decoder's own speed estimate,
-gives each sample a Rician log-likelihood ratio; key down above +1 nat, up
-below −1 nat (heuristics); the shared back end makes characters. Appendix A.8b.
+Re-centered ±12 Hz; a moving average 0.8 dit long, a Rician log-likelihood per sample, keyed at ±1 nat; the shared back end (A.8b).
 
 ## 8c. Bank decoder (selectable; frozen as the reference)
 
-32 moving averages (9.6 ms × 1.1^(k−1), 100 to 5 WPM; owner), each a *branch*
-keying its own text by a Rician likelihood; a selector publishes the best,
-correcting up to 20 s back (owner). Appendix A.8c.
+32 moving averages, each a *branch* keying its own text; the best published (A.8c).
 
 ## 8d. The story model and the viterbi decoder (selectable)
 
@@ -468,6 +457,7 @@ Scores are MAP, not probabilities (A.8e, "What a score is").
 | Viterbi | the whole text when the channel ends; front filter 8.000 ms |
 | Segmental | text every 0.25 s, corrected as it firms up; evidence lag ≤ 0.387 s (m = 1), 0.46 s (m = 3); final error rate about 0.75 s behind (measured, m = 1; A.8e) |
 | Track removal | about 6–7 s for the average to decay (S₅₀₀ = 20 dB), plus the 10 s timeout |
+| Listening (12) | 114 ms (measured, file output) |
 
 Other decoders: A.9.
 
@@ -544,6 +534,15 @@ reread; `$` also S X; window row flags; longer prefix ties; one element added; c
 
 **List.** A row per base call, where last signed, else bare, else named; *signed*, *CQ*, *DE* if a reading was so (CQ or
 TEST ≤ 10 word spaces before, no call just before; DE before).
+
+## 12. Listening
+
+The app's Listen plays the followed signal as a receiver would (A.15; heuristics unless marked), each block before the
+engine. **Chain:** mix f + C − p to 0 Hz; decimate to 6 kHz; A.13's filter, **B = 500 Hz** (≤ 2.5p); AGC;
+interpolate to the device's rate; v Re(z e^(j2πCt)), **p = 600 Hz**, C = max(p, 0.7B) (derived: no fold), v −10 dB re the AGC's
+level. **AGC:** the peak of |z| (τ 1 ms, look-ahead 5 ms, hang 0.5 s, then −17.4 dB/s) sets the gain to 0.5 FS, capped to put the
+noise 20 dB below it. A click restarts it; drift past 5 Hz moves the mixer. A 30 ms buffer, +20 ms per underrun.
+**Latency** 114 ms (file); **CPU** 4.0 ms per s of stream.
 
 # A. Appendix: derivations, provenance, limitations, parameters, definitions
 
@@ -5198,6 +5197,11 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Listening filter (`kz4ap-listen`) | Kaiser sinc on the complex baseband, width B = 500 Hz at −6 dB re the passband, transition 0.4 B: passband ±0.3 B (150 Hz), stopband from ±0.7 B (350 Hz), at least 80 dB re the passband (design value 82 dB re the passband); 311 taps at 12 kHz, 209 at 8 kHz | `listen_filter_taps`, `kListenTransitionRatio`, `kListenAttenuationDb` | heuristic (B, the transition; Kaiser's formulas sourced; 80 dB re the passband tested) |
 | Listening tone, rate, level (`kz4ap-listen`) | 600 Hz; 12 000 samples/s (or 8000); one gain per clip, its peak to −1 dBFS | `ListenConfig`; `kPeakDbfs` (listen_main.cpp) | heuristic |
 | Listening filter as a receiver's (`kz4ap-listen --filter-center-hz`) | centered on that audio frequency instead of the tone, transitions 200 Hz wide (2400 Hz at 1500 Hz: −6 dB re the passband at 300 and 2700 Hz, within 0.01 dB of it from 400 to 2600 Hz) | `ListenConfig::filter_center_hz`, `kReceiverTransitionHz` | heuristic |
+| Listening live: rates (A.15) | baseband 6000 samples/s; decimator and interpolator flat to ±800 Hz, stopband from 3000 Hz, design value 82 dB re the passband (452 taps at 192 kHz; 15 a phase to 48 kHz) | `LiveListener::kBasebandRate`, `kDecimatorPassHz` | heuristic (Kaiser's formulas sourced) |
+| Listening live: pitch, filter, volume | pitch 600 Hz (200–1500 Hz); width 500 Hz (100–1000 Hz, ≤ 2.5 × pitch), listen_filter_taps at 6 kHz (157 taps); filter center max(pitch, 0.7 × width); volume −10 dB re the AGC's level (−60 to 0 dB), ramps of 5 ms | `LiveListenConfig`, `kMaxWidthPerPitch`, `kRampS` | heuristic; the 2.5 and the center derived |
+| Listening live: AGC | target 0.5 FS; attack τ 1 ms; look-ahead 5 ms; hang 0.5 s; decay τ 0.5 s (17.37 dB/s); cap: the noise 20 dB below the target, the noise the 20th percentile of 20 ms block powers over 3 s / its χ² value (Wilson–Hilferty); at most 100 dB re unity | `CwAgcConfig`, `CwAgc::kNoiseBlockS`, `kNoiseWindowS`, `kNoiseQuantile`, `kMaxGainDb` | heuristic; the χ² correction derived (approximate), the noise level measured within 1.5 dB |
+| Listening live: tuning | a new station: ramp out, filters afresh, ramp in; a drift moves the mixer past 5 Hz | `kDriftDeadbandHz` | heuristic |
+| Listening live: buffer and output | margin 30 ms to start, + 20 ms an underrun, at most 150 ms; start at margin + 30 ms; cut to the margin when the least fill over 2 s exceeds it by 40 ms, 2.5 ms cross-fade; at most 1 s; the runner's reader queue at most 2 s; device buffer asked 40 ms; file 48 000 samples/s, 10 ms timer | `ListenFeed::kMarginS` and the rest, `kQueueS` (stream_runner.cpp), `AudioOutput::kDeviceBufferS`, `kFileRate`, `kFileTickMs` | heuristic |
 | Receiver audio's rate | 48 000 complex samples/s | `kAudioEngineRate` | derived (the decoders' lowest rate) |
 | Analytic filter | h(t) = w(t)[sinc t + j(1 − cos πt)/(πt)], Kaiser β = 8.078, 1 240 taps, transitions 200 Hz wide at 0 Hz and 24 kHz, design value 82 dB re the passband; center D + μ, μ the resampler's fraction of a sample; overlap-save, FFT 4 096 | `analytic_filter_taps`, `kAnalyticTransitionHz`, `kAnalyticAttenuationDb`, `AudioAnalytic` | form standard (sourced); Δ, A and the FFT size heuristic; the delay's removal derived |
 | Receiver's passband | 300–3000 Hz unless `--passband-hz`; bounds the detector's floor, peaks and local floor and the hiss estimator's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
@@ -7067,7 +7071,8 @@ cases (N5ZC, GM3YOR, W7QC) are among those the rules were made from. Numbers: ca
 
 A tool beside the decoders, in no decoder's chain: one frequency of a recording as mono audio, so that a decoding can be checked
 by ear (the owner, 2026-11-15). `engine/include/kz4ap/listen.hpp`, `bench/src/listen_main.cpp`. It writes a file and plays
-nothing.
+nothing. With `--live` it runs the app's listening chain instead (A.15) over the clip in 20 ms blocks, writes its output at the
+device's rate (`--rate`, default 48 000 samples/s) with `MonoWavWriter`, and reports the chain's CPU per second of stream.
 
 ### Exact form
 
@@ -7195,3 +7200,113 @@ of the fall after a mark with `--fall` (text-fast-1), and nothing else.
 - Drift within the span reads as fading: only the mean frequency is removed.
 - The Gaussian fit over every pair of a run reads a tail of another path after each mark as Doppler spread (the clips: 9.1 and 9.9
   Hz, where the decoder's estimator inside the marks reads about 4.6 Hz; text-fast-1).
+
+## A.15 Listening live (the app's Listen; `LiveListener`, `ListenFeed`, `AudioOutput`)
+
+The followed signal as a CW receiver's audio, through the sound card (design §3, C1; the owner, 2026-11-28). In no decoder's
+chain: it reads the I/Q blocks and changes nothing the engine does. `engine/include/kz4ap/live_listen.hpp` (the signal
+processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp` (Qt: the device or a file; it moves samples only).
+
+### Exact form
+
+- **Where it reads.** Given an `IqTap`, `StreamRunner` reads the source on a thread of its own, which hands each block to the tap
+  (`ListenFeed::on_samples`) and then queues it for the engine's thread (at most 2 s of stream, `kQueueS`, heuristic; past it the
+  reader waits and a live source's ring takes the backlog, as without a tap; the backlog the track budget reads is the ring's plus
+  the queue's). The engine's time on a block never delays the audio, and its events are those of a direct run whatever the blocks
+  (tested). With listening off, with no output running, or with a recording not at 1x or paused, the tap returns at once.
+- **The chain** (`LiveListener::push`), at input rate fs (192 000 samples/s by default), baseband rate f_b = 6000 samples/s
+  (heuristic: holds the widest band, ±700 Hz, with room for the resamplers' transitions), output rate f_d (the device's; the file's
+  48 000 samples/s), pitch p (default **600 Hz**, 200–1500 Hz; heuristic), width B (default **500 Hz**, 100–1000 Hz and B ≤ 2.5 p;
+  heuristic), volume V (default **−10 dB re the AGC's level**, −60 to 0 dB; heuristic), in order:
+  1. *Mix:* x[n] e^(−j2π f_m n / fs), f_m = f_s + (C − p), f_s the followed signal's frequency (Hz from the stream's center, the
+     one-signal pane's, `SignalFollow::freq_hz`), C = max(p, 0.7 B) the filter's center in the audio. The phasor is kept in double
+     by multiplication and renormalized every 1024 samples. C = p unless 0.7 B > p, where the band would reach below 0 Hz and fold
+     when the real part is taken; the filter then moves up and the station sits C − p below its center (derived; a receiver's
+     passband shift). B ≤ 2.5 p keeps the station in the filter's flat part: |C − p| ≤ 0.3 B ⇔ 0.4 B ≤ p (derived).
+  2. *Decimate* fs → f_b: `RationalResampler` (A.1), stopband from f_b/2 = 3000 Hz, transition (f_b/2 − 800 Hz)/f_b = 0.3667 of f_b,
+     so flat to ±800 Hz (`kDecimatorPassHz`, heuristic: above the widest stopband edge, 700 Hz), design value 82 dB re the passband:
+     452 taps at 192 kHz (delay 1.174 ms; Kaiser's estimates, derived). Input from 3000 to 5200 Hz off folds onto −3000 to −800 Hz,
+     outside the band, and step 3 removes it; from 5200 Hz on it is down at least 80 dB re the passband before it folds (derived;
+     tested at 3, 4.5, 6, 6.1, 12, 24 and 60 kHz off, both sides).
+  3. *CW filter:* `listen_filter_taps(B, f_b)`, A.13's design at f_b: a Kaiser-windowed sinc on the complex baseband, −6 dB re the
+     passband at ±B/2 (within 0.15 dB, tested), transition 0.4 B: flat (within 0.05 dB through the chain, tested) for |f| ≤ 0.3 B,
+     at least 80 dB below the passband for |f| ≥ 0.7 B (tested at 100, 500 and 1000 Hz); 157 taps at 500 Hz (delay 13.00 ms), 777 at
+     100 Hz (64.67 ms), 79 at 1000 Hz (6.50 ms). Applied in float, the symmetric taps' pairs added first. Its noise bandwidth
+     B_n = f_b Σh² (Hz) enters step 4.
+  4. *AGC* (`CwAgc`): a hang AGC with look-ahead on the complex envelope at f_b, the standard form of a receiver's AGC. For each
+     sample, with e = |z[n]|:
+
+       if e > P: P ← P + a (e − P), hang ← H;  else if hang > 0: hang ← hang − 1;  else P ← d P;
+       g = min(A_t / P, G_cap, G_max);  out[n] = g z[n − D].
+
+     a = 1 − e^(−1/(τ_a f_b)), τ_a = **1 ms** (heuristic: 0.6 cycle at 600 Hz); D = round(5 ms × f_b) = 30 samples of look-ahead
+     (heuristic: 5 τ_a, so that the peak has risen 99.3% of a step before the step reaches the output, derived; a key-down 60 dB
+     above the noise overshoots the target by less than 1 dB, tested); H = 0.5 s × f_b (heuristic: a word space, 7 dits, at
+     17 WPM); d = e^(−1/(τ_d f_b)), τ_d = **0.5 s**: the gain rises at 20 log₁₀(e)/τ_d = 17.37 dB/s after the hang (derived; tested
+     within 0.2 dB); A_t = **0.5 FS** (−6.02 dBFS), the target (heuristic; keying from −100 to 0 dBFS comes out within 0.3 dB of it,
+     tested); G_max = 100 dB re unity (only digital silence reaches it). The cap: G_cap = A_t 10^(−20/20) / √N, so the band's noise
+     comes up to **20 dB below the target** between transmissions (`noise_below_target_db`, heuristic: a receiver's AGC threshold).
+     N, the noise's mean power (FS²): the 20th percentile of the mean |z|² over blocks of 20 ms, over the last 3 s (150 blocks;
+     quantile noise estimation; heuristics: 20 ms is under a dit to 60 WPM, and the percentile falls in the gaps while a station
+     keys under 80% of the time), divided by that percentile's expected value for noise alone, χ² with k = 2 B_n × 20 ms degrees of
+     freedom (the time-bandwidth product, an approximation), by Wilson and Hilferty, (1 − 2/(9k) + z₀.₂ √(2/(9k)))³, z₀.₂ = −0.8416
+     (within 0.01 of the exact value at k = 2, 10 and 40, tested). Through the chain on white noise the noise comes out within 1.5 dB
+     of −20 dB re the target at B = 100, 500 and 1000 Hz (measured, tested). Until the first 20 ms block gives N the output is 0.
+  5. *Interpolate* f_b → f_d: `RationalResampler`, the same passband (±800 Hz) and stopband (from 3000 Hz: the band's images at
+     6000 ± 700 Hz at least 80 dB down); 15 taps per phase at 48 kHz (delay 1.240 ms).
+  6. *Pitch and level:* out[m] = v[m] Re(z[m] e^(j2π C m / f_d)), v ramped linearly toward 10^(V/20), or toward 0 (nothing followed,
+     the band outside the stream's, a switch), by at most 1/(5 ms × f_d) a sample (`kRampS`, heuristic: 3 cycles at 600 Hz; no
+     click). A complex tone of amplitude A FS at f_s comes out, AGC off at 0 dB, as a real tone of amplitude A FS at p (derived;
+     tested at 8 000, 44 100, 48 000 and 96 000 samples/s out, 96, 192 and 768 kHz in, pitches 400, 600 and 1000 Hz: the pitch
+     within 0.02 Hz, the amplitude within 0.05 dB). The band outside the stream's, |f_m| + 0.7 B > fs/2: silent, and said.
+- **The chain's delay** d_c = decimator + (L − 1)/(2 f_b) + D/f_b + interpolator: **20.41 ms** at the defaults (1.174 + 13.000 +
+  5.000 + 1.240 ms; derived), 71.91 ms at B = 100 Hz; a key-down's half-amplitude point comes out within 0.05 ms of it (tested).
+- **Tuning.** A click on another signal (`MainWindow::follow_track`) is a new station: v ramps to 0; at the next block the filters
+  and the AGC's peak start afresh (its noise estimate kept, scaled by the new B_n over the old), the mixer at the new f_m; v ramps
+  up. The gap: the rest of the block, the chain's delay and the ramp (tested: under 20 ms + d_c + 5 ms + 2 ms). The pane's own
+  following (the track's frequency as it drifts, a successor row at the same place) moves the mixer, phase-continuous, once f_s is
+  more than **5 Hz** from the frequency tuned (`kDriftDeadbandHz`, heuristic: under 1% of a 600 Hz pitch), with no gap or dip
+  (tested within 0.5 dB); the GUI passes f_s at each 80 ms tick. A new pitch or width is taken as a new station.
+- **The buffer** (`ListenFeed`), in samples at f_d, between the blocks and the output's pulls. It plays once it holds the margin M
+  plus 30 ms (`kStartExtraS`), M = **30 ms** to start (`kMarginS`; heuristic, against blocks of 20 ms); run dry, it plays zeros,
+  counts an underrun while audio is expected, adds 20 ms to M (at most 150 ms) and waits for M + 30 ms again. When the least fill
+  over 2 s of audio pulled exceeds M + 40 ms, the fill is cut to M, the 2.5 ms after the cut cross-faded from the samples dropped
+  into those kept (heuristics: a source's clock and the device's differ by tens of ppm, a few ms a minute; tested with a source 1%
+  fast: no underrun, 0.6 s dropped over 60 s). It holds at most 1 s.
+- **The output** (`AudioOutput`, on a thread of its own). The device: Qt Multimedia's `QAudioSink` on the default output, its
+  preferred format (else 48 kHz mono 16-bit), pull mode, a buffer of **40 ms** asked for (heuristic); every read is answered whole,
+  the feed padding with zeros, the same sample in every channel; on Windows Qt's WASAPI backend (`QT_MEDIA_BACKEND=windows`). The
+  file (`--listen-wav`): mono 16-bit WAV at 48 000 samples/s, a 10 ms timer pulling what the wall clock says is due since the
+  start, as a device would; the header rewritten every 1 s of audio.
+- **Latency,** from a block's first sample to the speaker: L = T_b + d_c + F + Q, T_b the block's length (its first sample waits
+  that long before the block is read: 20 ms for a recording at 1x; a live radio's read takes what has come since the last), F the
+  buffer's mean fill at the pulls, Q the device's buffer (the file's: its 10 ms tick). The app shows L and its parts beside the
+  controls; `--report` writes them (`listen_latency_ms` and the rest).
+
+### Provenance
+
+- **CPU** (measured, 2026-11-28, on the desktop, Intel Core i7-9700F at 3.0 GHz, at Idle priority under the agents' CPU cap; real
+  recording `20m_20261128_1400Z_14050kHz.wav`, 192 kHz, CQ WW CW): `kz4ap-listen --live` over 300 s from 600 s at 14 030.0 kHz, one
+  thread: **4.04 ms per s of stream** at B = 500 Hz, 5.69 ms at 100 Hz, 3.84 ms at 1000 Hz (the filter's symmetric float form;
+  4.72 ms at 500 Hz before it). In the app (`--listen-wav`, 4 decoder threads, 75 s at 1x, two stations followed, pitch, width and
+  volume changed): **4.60 ms per s of stream** on the reader's thread, buffer included, beside a pipeline at 8.05 ms per
+  channel-second over about 218 channels on average (258 at most): about 0.02 ms per channel-second, 0.3% of the pipeline's.
+- **Latency** (measured): that app run, file output: L = 114 ms (block 20.6 ms, chain 28.9 ms at the 300 Hz filter it ended with,
+  buffer 54.5 ms mean, 65.8 ms at most, timer 10 ms), no underrun, no cut. Before the reader's thread (the tap on the engine's
+  thread), the same run had 4 underruns, the buffer's mean at 156 ms and L = 218 ms: blocks came in bursts whenever the engine took
+  longer than a block. `AudioOutput`'s test (a synthetic carrier, 20 ms blocks at real time): 58 ms from a key-down's block reaching
+  the tap to its half-amplitude point in the file. With the device's 40 ms in place of the file's 10 ms, about 135 ms at the
+  defaults (20.6 + 20.4 + 54.5 + 40 ms; inference: the device's own figure is reported when it opens).
+- The defaults are standard practice for a CW receiver's audio taken as starting points; none was chosen on a test set. The ranges
+  follow CW Skimmer's (a pitch, a filter of 20 to 700 Hz; `docs/research/2026-11-18-cw-skimmer-survey.md`), the narrow end raised to
+  100 Hz for the linear-phase filter's delay, the wide end to 1000 Hz.
+
+### Limitations
+
+- A carrier keyed down for more than about 80% of 3 s (a tuning carrier) is taken for the noise: the cap then holds it near
+  −21.4 dB re the target until gaps return (tested).
+- A narrow filter is slow: linear phase gives 64.7 ms of delay at 100 Hz, where a minimum-phase design would give a few ms.
+- An underrun is a hard gap, and a cut, though cross-faded, a small jump in the keying's timing; both are counted in the report.
+- The sound device has not been tried (it needs the owner's say): its own latency beyond the buffer it reports, and Qt's pull on
+  WASAPI, are untested; the file output and the format conversion are tested.
+- A recording is heard at 1x only; faster playback is silent.

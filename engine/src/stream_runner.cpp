@@ -3,10 +3,18 @@
 #include "kz4ap/cpu_time.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <exception>
+#include <memory>
+#include <mutex>
 #include <span>
+#include <stdexcept>
+#include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -35,10 +43,106 @@ constexpr double kRestoreEveryS = 5.0;
 constexpr std::size_t kRestoreTracks = 5;
 constexpr std::size_t kFewestTracks = 8;
 
+// With a tap, the source is read on a thread of its own, which hands each block to the tap and queues it for the engine: so the
+// tap sees blocks at the source's pace even while the engine takes longer than a block on one (listening's audio then arrives
+// evenly, A.15). The queue holds at most kQueueS of stream; past it the reader waits and the source's own ring takes the backlog,
+// as without a tap. Heuristic: twice the live source's 1 s backlog threshold for shedding tracks.
+constexpr double kQueueS = 2.0;
+
+class TapReader {
+public:
+    TapReader(IqSource& source, IqTap& tap, double rate, std::size_t block)
+        : source_(source), tap_(tap), rate_(rate), block_(block), thread_([this] { loop(); }) {}
+    ~TapReader() {
+        {
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        changed_.notify_all();
+        source_.interrupt();
+        thread_.join();
+    }
+    TapReader(const TapReader&) = delete;
+    TapReader& operator=(const TapReader&) = delete;
+
+    // The next block into out, waiting at most timeout; end_of_stream once the source's end has been taken. Rethrows the source's
+    // failure, after the blocks read before it.
+    IqRead next(std::vector<Sample>& out, std::chrono::milliseconds timeout) {
+        std::unique_lock lock(mutex_);
+        changed_.wait_for(lock, timeout, [this] { return !chunks_.empty() || ended_; });
+        if (chunks_.empty()) {
+            if (!error_.empty()) throw std::runtime_error(error_);
+            return IqRead{0, ended_};
+        }
+        out.swap(chunks_.front());
+        chunks_.pop_front();
+        queued_ -= out.size();
+        changed_.notify_all();
+        return IqRead{out.size(), ended_ && chunks_.empty() && error_.empty()};  // a failure is thrown at the next call
+    }
+    // The source's backlog as of its last read, and the queue's, s of stream.
+    double backlog_s() const {
+        std::lock_guard lock(mutex_);
+        return source_backlog_s_ + static_cast<double>(queued_) / rate_;
+    }
+    double cpu_s() const { return cpu_s_.load(); }
+
+private:
+    void loop() {
+        const double cpu_from = thread_cpu_seconds();
+        std::vector<Sample> buffer(block_);
+        const auto most = static_cast<std::size_t>(kQueueS * rate_);
+        try {
+            for (;;) {
+                {
+                    std::unique_lock lock(mutex_);
+                    changed_.wait(lock, [&] { return stop_ || queued_ < most; });
+                    if (stop_) break;
+                }
+                const IqRead got = source_.read(buffer, kReadTimeout);
+                if (got.count > 0) tap_.on_samples(std::span<const Sample>(buffer).first(got.count), static_cast<int>(rate_));
+                const double backlog = source_.backlog_s();
+                cpu_s_ = thread_cpu_seconds() - cpu_from;
+                std::lock_guard lock(mutex_);
+                if (got.count > 0) {
+                    chunks_.emplace_back(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(got.count));
+                    queued_ += got.count;
+                }
+                source_backlog_s_ = backlog;
+                if (got.end_of_stream) ended_ = true;
+                changed_.notify_all();
+                if (ended_ || stop_) break;
+            }
+        } catch (const std::exception& e) {
+            std::lock_guard lock(mutex_);
+            error_ = e.what();
+            ended_ = true;
+            changed_.notify_all();
+        }
+        cpu_s_ = thread_cpu_seconds() - cpu_from;
+    }
+
+    IqSource& source_;
+    IqTap& tap_;
+    double rate_;
+    std::size_t block_;
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    std::deque<std::vector<Sample>> chunks_;
+    std::size_t queued_ = 0;
+    double source_backlog_s_ = 0.0;
+    bool ended_ = false;
+    bool stop_ = false;
+    std::string error_;
+    std::atomic<double> cpu_s_{0.0};
+    std::thread thread_;  // last: it starts once everything above is built
+};
+
 }  // namespace
 
-StreamRunner::StreamRunner(std::unique_ptr<IqSource> source, EngineConfig config, EventBus::Handler subscriber)
-    : source_(std::move(source)) {
+StreamRunner::StreamRunner(std::unique_ptr<IqSource> source, EngineConfig config, EventBus::Handler subscriber,
+                           std::shared_ptr<IqTap> tap)
+    : source_(std::move(source)), tap_(std::move(tap)) {
     config.sample_rate = source_->sample_rate();
     thread_ = std::thread([this, config = std::move(config), subscriber = std::move(subscriber)]() mutable {
         run(std::move(config), std::move(subscriber));
@@ -64,13 +168,16 @@ void StreamRunner::run(EngineConfig config, EventBus::Handler subscriber) {
     const double rate = static_cast<double>(config.sample_rate);
     std::uint64_t delivered = 0;
     std::size_t budget = 0;  // tracks; 0: none
+    const std::size_t block = std::max<std::size_t>(1024, static_cast<std::size_t>(kBufferS * rate));
+    // With a tap, the source's reader on its own thread (TapReader); without, this thread reads, as always.
+    std::unique_ptr<TapReader> reader;
     const auto report = [&](const Engine* engine, StreamStatus::State state, std::string error = {}) {
         StreamStatus s;
         s.state = state;
         s.error = std::move(error);
         s.stream_s = static_cast<double>(delivered) / rate;
         s.wall_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-        s.thread_cpu_s = thread_cpu_seconds() - cpu_started + (engine ? engine->worker_cpu_seconds() : 0.0);
+        s.thread_cpu_s = thread_cpu_seconds() - cpu_started + (engine ? engine->worker_cpu_seconds() : 0.0) + (reader ? reader->cpu_s() : 0.0);
         if (engine) {
             const EngineStats stats = engine->stats();
             s.channel_seconds = stats.channel_seconds;
@@ -88,17 +195,18 @@ void StreamRunner::run(EngineConfig config, EventBus::Handler subscriber) {
         bus.subscribe(std::move(subscriber));
         Engine engine(config, bus);
         report(&engine, StreamStatus::State::Running);
-        std::vector<Sample> buffer(std::max<std::size_t>(1024, static_cast<std::size_t>(kBufferS * rate)));
+        std::vector<Sample> buffer(block);
+        if (tap_) reader = std::make_unique<TapReader>(*source_, *tap_, rate, block);
         double budget_changed_s = 0.0;
         double backlog_checked_s = 0.0, checked_at_s = 0.0;  // s of stream
         int growing_checks = 0;
         while (!stop_requested_) {
-            const IqRead got = source_->read(buffer, kReadTimeout);
+            const IqRead got = reader ? reader->next(buffer, kReadTimeout) : source_->read(buffer, kReadTimeout);
             if (got.count > 0) {
                 engine.process(std::span<const Sample>(buffer).first(got.count));
                 delivered += got.count;
                 const double stream_s = static_cast<double>(delivered) / rate;
-                const double backlog_s = source_->backlog_s();
+                const double backlog_s = reader ? reader->backlog_s() : source_->backlog_s();
                 bool shed = false;
                 if (stream_s - checked_at_s >= kShedEveryS) {
                     // Near no backlog at all it wanders by milliseconds, read to read, and a stall's one jump would then be the

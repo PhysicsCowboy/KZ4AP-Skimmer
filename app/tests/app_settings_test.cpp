@@ -24,6 +24,10 @@ UserChoices saved_choices() {
     c.floor_dbfs = -95.0;
     c.range_db = 40.0;
     c.recording_folder = "C:/recordings";
+    c.listen_on = true;
+    c.listen_pitch_hz = 700.0;
+    c.listen_width_hz = 300.0;
+    c.listen_volume_db = -25.0;
     return c;
 }
 
@@ -106,4 +110,38 @@ TEST(AppSettings, ValuesTheControlsDoNotTakeGoBackToTheirDefaults) {
     // A downloaded choice carries no path.
     c.known = {KnownKind::Downloaded, "x"};
     EXPECT_EQ(sanitized(c).known, (KnownChoice{KnownKind::Downloaded, {}}));
+}
+
+// The listening controls: given on the command line for a run, saved only if changed in it; outside their ranges back to the defaults.
+TEST(AppSettings, ListeningChoicesFollowTheSameRules) {
+    const UserChoices saved = saved_choices();
+    GivenChoices given;
+    given.listen_on = false;
+    given.listen_pitch_hz = 800.0;
+    const UserChoices start = start_choices(saved, given);
+    EXPECT_FALSE(start.listen_on);
+    EXPECT_DOUBLE_EQ(start.listen_pitch_hz, 800.0);
+    EXPECT_DOUBLE_EQ(start.listen_width_hz, 300.0);
+    UserChoices now = start;
+    now.listen_volume_db = -5.0;
+    const UserChoices out = choices_to_save(saved, start, now, given);
+    EXPECT_TRUE(out.listen_on);                      // given, unchanged: the saved value
+    EXPECT_DOUBLE_EQ(out.listen_pitch_hz, 700.0);    // the same
+    EXPECT_DOUBLE_EQ(out.listen_volume_db, -5.0);    // not given: as now
+
+    UserChoices c;
+    c.listen_pitch_hz = 100.0;
+    c.listen_width_hz = 2000.0;
+    c.listen_volume_db = 3.0;
+    const UserChoices d;
+    const UserChoices s = sanitized(c);
+    EXPECT_DOUBLE_EQ(s.listen_pitch_hz, d.listen_pitch_hz);
+    EXPECT_DOUBLE_EQ(s.listen_width_hz, d.listen_width_hz);
+    EXPECT_DOUBLE_EQ(s.listen_volume_db, d.listen_volume_db);
+    // A width too wide for its pitch (2.5 x 300 Hz = 750 Hz) goes back to the default width.
+    c = UserChoices{};
+    c.listen_pitch_hz = 300.0;
+    c.listen_width_hz = 900.0;
+    EXPECT_DOUBLE_EQ(sanitized(c).listen_width_hz, d.listen_width_hz);
+    EXPECT_DOUBLE_EQ(sanitized(c).listen_pitch_hz, 300.0);
 }
