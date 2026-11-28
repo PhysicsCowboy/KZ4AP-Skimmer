@@ -137,7 +137,8 @@ checkpoint records.
     reported on one recording. Calls no judge can rule on are taken both
     ways, and both shares are reported for both programs (owner,
     2026-11-28): counted as false, and left out of both counts; their
-    number is stated.
+    number is stated. Which of the two decides the RBN and individual-user
+    parts below is not yet set; both are shown at each checkpoint.
   - **RBN part:** on calls tagged as calling CQ, by the keywords the RBN
     spots on (the set to be documented from the RBN's published rules), our
     false share is at most CW Skimmer's.
