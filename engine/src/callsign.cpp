@@ -984,14 +984,14 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             const double space_s = dits > 0.0 ? 7.0 * (cw.end_s - cw.start_s) / dits : 0.0;
             if (space_s > 0.0 && std::isfinite(space_s)) max_gap_s = options.cq_lookback_gap_spaces * space_s;
         }
-        // The tokens before the call, nearest first, each with its cost, until visit returns false or (with `gaps`) a pause longer
-        // than max_gap_s comes between two words.
-        const auto backward = [&](const auto& visit, bool gaps) {
+        // The tokens before the call, nearest first, each with its cost, until visit returns false or, while gaps() is true, a pause
+        // longer than max_gap_s comes between two words.
+        const auto backward = [&](const auto& visit, const auto& gaps) {
             std::size_t chars = 0;
             for (const std::string_view t : earlier)
                 if (!visit(t, chars += t.size())) return;
             for (std::size_t k = a; k > 0; --k) {
-                if (gaps && words[k].start_s - words[k - 1].end_s > max_gap_s) return;
+                if (gaps() && words[k].start_s - words[k - 1].end_s > max_gap_s) return;
                 if (!visit(std::string_view(words[k - 1].text), chars += words[k - 1].text.size() + 1)) return;
             }
         };
@@ -1004,8 +1004,9 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 if (!visit(std::string_view(words[k].text), chars += words[k].text.size() + 1)) return;
             }
         };
-        // Before it: the nearest keyword within the limit, no other station's call and no end of a contact between; FD, SS or NA only
-        // as the nearest word. With cq_after_call, the word right before the keyword is no other station's call.
+        // Before it: the nearest keyword within the limit, no other station's call, no end of a contact and no pause between; FD, SS
+        // or NA only as the nearest word. With cq_after_call, the word right before the keyword is no other station's call, a pause
+        // before it or not, as in the frame.
         bool found = false, first = true, check_before = false;
         backward([&](std::string_view t, std::size_t chars) {
             if (check_before) {
@@ -1021,7 +1022,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             }
             first = false;
             return !ends_contact(t) && !another_station(t, base);
-        }, true);
+        }, [&] { return !check_before; });
         // After it: UP as the nearest word; with cq_lookback_after, CQ, TEST or QRZ before another station's call or an end of contact.
         if (!found) {
             first = true;
@@ -1048,7 +1049,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             if (chars > limit) return false;
             copies += copy(t) ? 1 : 0;
             return true;
-        }, false);
+        }, [] { return false; });
         for (const std::string_view t : later) copies += copy(t) ? 1 : 0;
         return copies >= options.cq_lookback_repeats;
     };

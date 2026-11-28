@@ -4859,6 +4859,22 @@ TEST(CqRbn1, APauseLongerThanTheGapEndsTheLookback) {
     EXPECT_EQ(flag(0.0, true), 1);
     EXPECT_EQ(flag(10.0, true), 0);
     EXPECT_EQ(flag(10.0, false), 1);
+    // The word right before the keyword is read across a pause, as in the frame (cq_after_call): K0AD, a pause, TEST W8TDA.
+    std::vector<DecodedSymbol> s = symbols("TU K0AD ", 0.0);
+    const std::vector<DecodedSymbol> rest = symbols("TEST OK W8TDA ", 20.0);
+    s.insert(s.end(), rest.begin(), rest.end());
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.cq_after_call = 1;
+    options.cq_lookback_chars = 256;
+    options.cq_lookback_gap_spaces = 10.0;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == "W8TDA") EXPECT_FALSE(r.cq);
+    options.cq_after_call = 0;
+    bool flagged = false;
+    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+        if (r.base == "W8TDA") flagged = flagged || r.cq;
+    EXPECT_TRUE(flagged);
 }
 
 TEST(CqRbn1, TheStageLooksBackOverTextReadBeforeAndChangesNoCall) {
