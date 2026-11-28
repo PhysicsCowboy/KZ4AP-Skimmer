@@ -127,10 +127,16 @@ checkpoint records.
   replayed. Both programs run with no call list and are judged by the RBN.
   - Confirmed calls are at least CW Skimmer's in total and at least 90% of
     its count on each recording.
-  - On calls heard calling CQ, our RBN-unconfirmed calls are at most CW
-    Skimmer's.
-  - On the rest, our false calls, estimated from the owner's blind copy of
-    sampled clips, are at most CW Skimmer's.
+  - False calls are judged by the owner's ear on sampled clips and by
+    evidence (owner, 2026-11-28), not by RBN confirmation: automatic judges
+    (a second decoder, other stations sending the call, the station's own
+    repeats, the FCC license file) whose agreement with the owner's copy is
+    measured, their error stated with every count. A program's false share is
+    its false calls divided by all its calls of that kind.
+  - **RBN part:** on calls tagged as calling CQ, by the keywords the RBN
+    spots on, our false share is at most CW Skimmer's.
+  - **Individual-user part:** on all listed calls, our false share is at
+    most CW Skimmer's, with the confirmed calls above.
 - **D1b, skimmer, generated sets with known truth:** true calls at least CW
   Skimmer's, false calls at most its count.
 - **D2, plain text, W1AW at 5 to 35 WPM:** CER at or below CW Skimmer's in
