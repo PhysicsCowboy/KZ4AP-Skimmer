@@ -98,6 +98,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"row_flags_supported", &c.row_flags_supported}, {"element_ratio", &c.element_ratio}, {"element_added", &c.element_added},
         {"pool_min_place", &c.pool_min_place}, {"element_max_lost", &c.element_max_lost}, {"element_short_ratio", &c.element_short_ratio},
         {"cq_lookback_chars", &c.cq_lookback_chars}, {"cq_lookback_after", &c.cq_lookback_after}, {"cq_lookback_repeats", &c.cq_lookback_repeats},
+        {"cq_lookback_gap_spaces", &c.cq_lookback_gap_spaces},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},

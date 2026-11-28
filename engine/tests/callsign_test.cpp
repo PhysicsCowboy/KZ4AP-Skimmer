@@ -4838,6 +4838,29 @@ TEST(CqRbn1, AKeywordAfterTheCallAndTheRepeats) {
     EXPECT_EQ(lookback_flag("QRZ OK W1AW W1AW ", "W1AW", 256, 0, 3), 0);
 }
 
+TEST(CqRbn1, APauseLongerThanTheGapEndsTheLookback) {
+    // The runner's QRZ, then 20 s later a caller sending his call twice (the runner's call between unread): one transmission each.
+    // With cq_lookback_gap_spaces 10 the pause (20 s, against a word space of 7 x 0.5 s / 59 dits = 0.059 s for W3ABC) ends the
+    // lookback; within one transmission the keyword still counts.
+    const auto flag = [](double gap, bool pause) {
+        std::vector<DecodedSymbol> s = symbols("QRZ OK ", 0.0);
+        const std::vector<DecodedSymbol> call = symbols("W3ABC W3ABC ", pause ? 20.0 : 0.7);
+        s.insert(s.end(), call.begin(), call.end());
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.cq_after_call = 1;
+        options.cq_lookback_chars = 256;
+        options.cq_lookback_gap_spaces = gap;
+        int found = -1;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == "W3ABC") found = std::max(found, r.cq ? 1 : 0);
+        return found;
+    };
+    EXPECT_EQ(flag(0.0, true), 1);
+    EXPECT_EQ(flag(10.0, true), 0);
+    EXPECT_EQ(flag(10.0, false), 1);
+}
+
 TEST(CqRbn1, TheStageLooksBackOverTextReadBeforeAndChangesNoCall) {
     // QRZ read at 0 s, the call sent twice 30 s later: read once the first text has settled, the lookback reaches the earlier text
     // the stage keeps (history_s). The row's every field but `cq` is the same with the lookback off.

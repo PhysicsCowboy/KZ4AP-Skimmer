@@ -975,20 +975,34 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             const auto p = parse_call(t);
             return p && p->base == base;
         };
-        // The tokens before the call, nearest first, each with its cost, until visit returns false.
-        const auto backward = [&](const auto& visit) {
+        // With cq_lookback_gap_spaces, s: the longest pause between two words the scan crosses, so many word spaces of 7 dits, the dit
+        // the call's word's duration over its length in dits (as cq_max_gap_spaces); an untimed word sets none.
+        double max_gap_s = std::numeric_limits<double>::infinity();
+        if (options.cq_lookback_gap_spaces > 0.0) {
+            const Word& cw = words[a];
+            const double dits = morse_dits(cw.text);
+            const double space_s = dits > 0.0 ? 7.0 * (cw.end_s - cw.start_s) / dits : 0.0;
+            if (space_s > 0.0 && std::isfinite(space_s)) max_gap_s = options.cq_lookback_gap_spaces * space_s;
+        }
+        // The tokens before the call, nearest first, each with its cost, until visit returns false or (with `gaps`) a pause longer
+        // than max_gap_s comes between two words.
+        const auto backward = [&](const auto& visit, bool gaps) {
             std::size_t chars = 0;
             for (const std::string_view t : earlier)
                 if (!visit(t, chars += t.size())) return;
-            for (std::size_t k = a; k > 0; --k)
+            for (std::size_t k = a; k > 0; --k) {
+                if (gaps && words[k].start_s - words[k - 1].end_s > max_gap_s) return;
                 if (!visit(std::string_view(words[k - 1].text), chars += words[k - 1].text.size() + 1)) return;
+            }
         };
         const auto forward = [&](const auto& visit) {
             std::size_t chars = 0;
             for (const std::string_view t : later)
                 if (!visit(t, chars += t.size())) return;
-            for (std::size_t k = b; k < words.size(); ++k)
+            for (std::size_t k = b; k < words.size(); ++k) {
+                if (words[k].start_s - words[k - 1].end_s > max_gap_s) return;
                 if (!visit(std::string_view(words[k].text), chars += words[k].text.size() + 1)) return;
+            }
         };
         // Before it: the nearest keyword within the limit, no other station's call and no end of a contact between; FD, SS or NA only
         // as the nearest word. With cq_after_call, the word right before the keyword is no other station's call.
@@ -1007,7 +1021,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             }
             first = false;
             return !ends_contact(t) && !another_station(t, base);
-        });
+        }, true);
         // After it: UP as the nearest word; with cq_lookback_after, CQ, TEST or QRZ before another station's call or an end of contact.
         if (!found) {
             first = true;
@@ -1034,7 +1048,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             if (chars > limit) return false;
             copies += copy(t) ? 1 : 0;
             return true;
-        });
+        }, false);
         for (const std::string_view t : later) copies += copy(t) ? 1 : 0;
         return copies >= options.cq_lookback_repeats;
     };
@@ -1604,6 +1618,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_lookback_chars = static_cast<std::size_t>(std::max(0.0, config_.cq_lookback_chars));
     options.cq_lookback_after = static_cast<int>(config_.cq_lookback_after);
     options.cq_lookback_repeats = static_cast<int>(std::max(0.0, config_.cq_lookback_repeats));
+    options.cq_lookback_gap_spaces = std::max(0.0, config_.cq_lookback_gap_spaces);
     options.join_longest = static_cast<int>(config_.join_longest);
     // The joins of the five words before, which may reach into the words now read (CallSearchConfig::join_reread): a join takes at
     // most five words after its first.

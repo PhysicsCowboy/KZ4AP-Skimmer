@@ -309,6 +309,10 @@ struct ReadOptions {
     // characters it looks back over, its own run of copies included (CW Skimmer's repeats in its buffer, 2 to 5 by pattern at its
     // Normal level).
     int cq_lookback_repeats = 0;
+    // With cq_lookback_chars, when above 0, the lookback stops at a pause between two words longer than this many word spaces (7
+    // dits each, the dit the call's word's duration over its length in dits, as cq_max_gap_spaces): the keyword and the call in one
+    // transmission, a turn (the runner's CQ, then a caller's call) between them none.
+    double cq_lookback_gap_spaces = 0.0;
     // When not 0, among the joined readings from one first word only the longest is read, but for one that the longer adds only K
     // and R words to (sign-offs and rogers: W4PM K): K B 8 B G U gives KB8BGU, not KB8BG (calls-trunc-1). A heuristic.
     int join_longest = 0;
@@ -702,6 +706,7 @@ struct CallSearchConfig {
     double cq_lookback_chars = 0.0;
     double cq_lookback_after = 0.0;
     double cq_lookback_repeats = 0.0;
+    double cq_lookback_gap_spaces = 0.0;  // word spaces (ReadOptions::cq_lookback_gap_spaces)
     // When not 0, a row's CQ and DE flags and its first time come only from the call's occurrences in its window: at 1, those within
     // window_s of the reading that reported it, at any place, held by a variant or not, and while it is reported each occurrence a
     // reading goes to; at 2 (a variant), only those the test that reported it counted (within window_s, where no variant holds
