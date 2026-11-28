@@ -1002,7 +1002,7 @@ loose σ = 0.3, off once the channel's tail has been on (`docs/signal-processing
   THE read as 6E at 74.6 s and 80.5 s and EVERY's V-E read as `<SN>` at 86.3 s (AS now reads right), the gaps inside them 1.05,
   1.17 and 1.11 dots against his element gaps' 0.94 to 1.17 and his other letter gaps' 1.46 to 4.8. By the model's own formulas
   the timing costs the owner's readings 7.0, 4.8 and 6.0 nats and the unigram prior 0.7, 0.7 and 1.1 more (derived). A letter
-  bigram does not close that: a probe that added λ × ln P(c | previous) / P(c) at each letter's end, counted over this
+  bigram does not close that: a probe that added λ × ln[P(c | previous) / P(c)] at each letter's end, counted over this
   repository's English prose (3.8 million characters), fixed none of the three at λ = 0.5, 1 or 1.5 and read COMPLAINTS as
   COMPLLNTS (ear06 6 to 8 edits; measured, scratch code). So only a word-level model would read these, and `<SN>` needs both it and
   a prosign prior far below the floor's 0.002 (the split reading pays the same 6 nats of timing). CW Skimmer reads both THEs as 6E
