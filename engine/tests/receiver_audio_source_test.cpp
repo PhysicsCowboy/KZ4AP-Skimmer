@@ -129,8 +129,8 @@ TEST(ReceiverAudioSource, TheTuningSetsTheCenterAndThePassband) {
     ReceiverTuning lsb = usb;
     lsb.lower_sideband = true;
     EXPECT_EQ(ReceiverAudioSource(capture, lsb, "card").center_frequency_hz(), 7030600.0);  // RF = dial - (audio - pitch)
-    EXPECT_EQ(engine_passband_hz(lsb), (std::pair{-3000.0, -300.0}));
-    EXPECT_EQ(engine_passband_hz(usb), (std::pair{300.0, 3000.0}));
+    EXPECT_EQ(engine_passband_hz(lsb), (std::pair{-3000.0, -100.0}));  // the range searched, 100-3000 Hz (not the receiver's filter)
+    EXPECT_EQ(engine_passband_hz(usb), (std::pair{100.0, 3000.0}));
     EXPECT_FALSE(ReceiverAudioSource(capture, ReceiverTuning{}, "card").center_frequency_hz().has_value());
     EXPECT_EQ(ReceiverAudioSource(capture, usb, "K3 line in").description(), "K3 line in");
     EXPECT_EQ(ReceiverAudioSource(capture, usb, "card").sample_rate(), 48000);

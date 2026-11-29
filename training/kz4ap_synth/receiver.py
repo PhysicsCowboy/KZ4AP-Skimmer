@@ -33,7 +33,8 @@ by the rx-audio-2 session on his recording: the noise beside the stations 7.7 dB
 of 300 ms or more, and back to that level about 150 ms after a key-up, -5 dB at 50 ms, -1.5 dB at 100 ms); the model, at
 +8.5 dB S500 in a 300 Hz filter, compresses by (13.7 dB - 5 dB) x 0.9 = 7.8 dB (derived), and with a decay of 0.08 s
 recovers in about 150 ms. One receiver, one setting, one SNR: the fast cell's decays (0.05-0.15 s) straddle it, the slow
-cell's (0.3-0.6 s) are not measured.
+cell's (0.3-0.6 s) are not measured. At that threshold noise alone moves the gain too, its envelope's peaks passing it: about
+-1.8 dB re no AGC in the noise's power (measured, test_receiver.py).
 """
 
 from __future__ import annotations

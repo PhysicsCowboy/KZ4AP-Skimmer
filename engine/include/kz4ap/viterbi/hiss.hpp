@@ -150,7 +150,9 @@ namespace kz4ap::viterbi {
 //      hiss_average_s), divided by its bias on noise beta_50 (stage 4's beta at p = 0.5, the Gamma median; derived), times
 //      S~(k): L(k), FS^2 per bin, the noise in the filter around k now, carried to k through the profile's shape. A
 //      station and its keying's sidebands lift only their own few bins; the AGC, common to the whole filter, moves all of
-//      R(k) at once, and L(k) with it (1 s behind). N0 = L(k) / ENBW (stage 5).
+//      R(k) at once, and L(k) with it. The detector reads L(k) with the 1 s average; N0 = L_f(k) / ENBW (stage 5) reads it
+//      with an average of level_s (64 ms, 3 hops), so that within a key-down, where an AGC lowers the noise with the
+//      signal, the decoder's noise is lowered as the signal is, and rises again with the noise in the gaps.
 // Values: q, time_s, smooth_bins, region_hz and region_db heuristics; the forms derived or standard as stated.
 struct ReceiverProfileConfig {
     double quantile = 0.10;     // q
@@ -158,6 +160,7 @@ struct ReceiverProfileConfig {
     int smooth_bins = 2;        // bins either side (23.4 Hz each at the engine's 48 kHz)
     double region_hz = 500.0;   // Hz
     double region_db = 10.0;    // dB re S~(k)
+    double level_s = 0.064;     // s: the time constant of the average a(j) that N0's level (stage 4) reads
 };
 
 class HissEstimator {
@@ -200,6 +203,9 @@ public:
     // The noise power per bin at frame bin `index` (0 ... fft_size - 1) now, FS^2: with a receiver profile its L(k) (0 for
     // a bin outside the band), else the percentile's (stages 3 to 4) power. 0 before any frame.
     double level_fs2(int index) const;
+    // The level that N0 reads (with a receiver profile): stage 4's with a(j) the one-pole average of time constant level_s instead
+    // of hiss_average_s, and its own bias beta_50, so that N0 follows an AGC within its own time constant. 0 without a profile.
+    double fast_level_fs2(int index) const;
     // Every bin's level_fs2 at once (cheaper than one call a bin), into `out` (fft_size values).
     void levels_fs2(std::vector<double>& out) const;
     // With a receiver profile: the bin's own profile over xi, S(k) / xi, FS^2: its mean power were it noise. A bin keyed by a
@@ -248,7 +254,13 @@ private:
     std::vector<double> profile_;            // S(k), FS^2
     std::vector<double> profile_smooth_;     // S~(k), FS^2, refreshed by each push
     double percentile_level(int index) const;
-    double profile_level(int index, std::vector<double>& scratch) const;
+    double profile_level(int index, std::vector<double>& scratch, bool fast) const;
+    // The fast average for N0 (ReceiverProfileConfig::level_s).
+    double fast_alpha_ = 0.0;
+    std::int64_t fast_settled_frames_ = 0;
+    std::vector<double> average_fast_;
+    Weights weights_fast_;
+    double beta_median_fast_ = 1.0;
 };
 
 }  // namespace kz4ap::viterbi

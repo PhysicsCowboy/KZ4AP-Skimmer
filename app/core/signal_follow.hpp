@@ -34,8 +34,9 @@ public:
     // was followed stays as it was.
     bool follow(const TrackTable& table, std::uint32_t track_id);
     // The same, but the text shown so far stays, followed by the new row's (a turnover in a QSO, as the plain decoder's automatic pane
-    // takes it): what each row has already given is remembered by its first track, as the end of the last symbol given, s of stream,
-    // so that going back to a row adds only its symbols that ended after it. Not active: as follow().
+    // takes it): the new row adds only its symbols that ended after the signal followed so far was last heard (and after the last it
+    // gave before, by its first track), so that a stretch the pane has shown is not shown again from another row. Not active: as
+    // follow().
     bool follow_on(const TrackTable& table, std::uint32_t track_id);
     void clear();
     bool active() const { return key_.has_value(); }

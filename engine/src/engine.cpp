@@ -419,7 +419,8 @@ void Engine::process_hop(std::span<const Sample> hop) {
 }
 
 void Engine::give_detector_floor() {
-    // The hiss estimator's level per band bin (receiver profile), carried to the detector's bins: detector bin i of
+    // The hiss estimator's level per band bin (receiver profile), at least the bin's own S(k) / xi (so that a steady tone, whose
+    // own quantile reaches its power, opens no track: HissEstimator::own_floor_fs2), carried to the detector's bins: detector bin i of
     // N_d = fft_factor x N lies at (i - N_d / 2) x fs / N_d Hz, in band bin N / 2 + round((i - N_d / 2) / fft_factor), and a
     // bin fft_factor times narrower holds 1 / fft_factor of the noise (P[k] = |X[k]|^2 / (sum w)^2, derived; section 4).
     hiss_->levels_fs2(band_floor_fs2_);

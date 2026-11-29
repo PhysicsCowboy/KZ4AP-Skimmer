@@ -190,6 +190,20 @@ void HissEstimator::push(const SpectrumFrame& frame) {
         }
     }
     if (!profile_on_) return;
+    // The fast average for N0 (ReceiverProfileConfig::level_s), with its own weights and median bias.
+    const double fast_step = std::max(fast_alpha_, 1.0 / static_cast<double>(frames_));
+    for (int k = band_first_; k <= band_last_; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        const double power = frame.power_db[i] <= kZeroReadingDb ? 0.0
+                             : linear                            ? static_cast<double>(frame.power_fs2[i])
+                                                                 : std::pow(10.0, frame.power_db[i] / 10.0);
+        average_fast_[i] += fast_step * (power - average_fast_[i]);
+    }
+    if (frames_ <= fast_settled_frames_) {
+        advance(weights_fast_, fast_step);
+        const double shape = 1.0 / (weights_fast_.sum_squares + 2.0 * kSuccessivePowerCorrelation * weights_fast_.sum_products);
+        beta_median_fast_ = gamma_quantile(shape, 0.5) / shape;
+    }
     // The profile (ReceiverProfileConfig, stage 1), over the band's bins.
     if (frames_ <= profile_start_frames_) {
         for (int k = band_first_; k <= band_last_; ++k)
@@ -223,8 +237,8 @@ void HissEstimator::push(const SpectrumFrame& frame) {
 void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     if (!(config.quantile > 0.0 && config.quantile < 1.0)) throw std::invalid_argument("hiss: the profile's quantile must lie in (0, 1)");
     if (!positive_and_finite(config.time_s) || !positive_and_finite(config.region_hz) || !positive_and_finite(config.region_db) ||
-        config.smooth_bins < 0 || config.smooth_bins > 31)
-        throw std::invalid_argument("hiss: the profile needs a positive, finite time_s, region_hz and region_db and 0-31 smooth_bins");
+        !positive_and_finite(config.level_s) || config.smooth_bins < 0 || config.smooth_bins > 31)
+        throw std::invalid_argument("hiss: the profile needs a positive, finite time_s, level_s, region_hz and region_db and 0-31 smooth_bins");
     profile_on_ = true;
     profile_config_ = config;
     const double hop_s = static_cast<double>(fft_size_ / 2) / sample_rate_;
@@ -235,6 +249,12 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     profile_region_bins_ = static_cast<int>(std::floor(config.region_hz / (static_cast<double>(sample_rate_) / fft_size_) + 1.0e-9));
     profile_.assign(static_cast<std::size_t>(fft_size_), 0.0);
     profile_smooth_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    const double fast_decay = hop_s / config.level_s;
+    fast_alpha_ = -std::expm1(-fast_decay);
+    fast_settled_frames_ = static_cast<std::int64_t>(std::ceil(1.0 / fast_alpha_) + std::ceil(kSettleNepers / (2.0 * fast_decay)) + 1.0);
+    average_fast_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    weights_fast_ = Weights{};
+    beta_median_fast_ = 1.0;
     frames_ = 0;
     weights_ = Weights{};
     beta_ = 1.0;
@@ -242,7 +262,8 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     std::fill(average_.begin(), average_.end(), 0.0);
 }
 
-double HissEstimator::profile_level(int index, std::vector<double>& scratch) const {
+double HissEstimator::profile_level(int index, std::vector<double>& scratch, bool fast) const {
+    const std::vector<double>& average = fast ? average_fast_ : average_;
     if (index < band_first_ || index > band_last_) return 0.0;
     const double center = profile_smooth_[static_cast<std::size_t>(index)];
     if (!(center > kProfileFloorFs2)) return 0.0;
@@ -253,12 +274,19 @@ double HissEstimator::profile_level(int index, std::vector<double>& scratch) con
     for (int j = lo; j <= hi; ++j) {
         const double s = profile_[static_cast<std::size_t>(j)];
         if (j != index && (s < lowest || s > highest)) continue;
-        scratch.push_back(average_[static_cast<std::size_t>(j)] / s);
+        scratch.push_back(average[static_cast<std::size_t>(j)] / s);
     }
     // The median, the upper of the middle two for an even count (as stage 3's rank, ceil(0.5 x count)).
     const std::size_t rank = (scratch.size() + 1) / 2 - 1;
     std::nth_element(scratch.begin(), scratch.begin() + static_cast<std::ptrdiff_t>(rank), scratch.end());
-    return center * scratch[rank] / beta_median_;
+    return center * scratch[rank] / (fast ? beta_median_fast_ : beta_median_);
+}
+
+double HissEstimator::fast_level_fs2(int index) const {
+    if (!profile_on_ || frames_ == 0) return 0.0;
+    std::vector<double> scratch;
+    scratch.reserve(static_cast<std::size_t>(2 * profile_region_bins_ + 1));
+    return profile_level(index, scratch, true);
 }
 
 double HissEstimator::percentile_level(int index) const {
@@ -285,7 +313,7 @@ double HissEstimator::level_fs2(int index) const {
     if (!profile_on_) return percentile_level(index);
     std::vector<double> scratch;
     scratch.reserve(static_cast<std::size_t>(2 * profile_region_bins_ + 1));
-    return profile_level(index, scratch);
+    return profile_level(index, scratch, false);
 }
 
 double HissEstimator::own_floor_fs2(int index) const {
@@ -299,7 +327,7 @@ void HissEstimator::levels_fs2(std::vector<double>& out) const {
     std::vector<double> scratch;
     scratch.reserve(static_cast<std::size_t>(2 * profile_region_bins_ + 1));
     for (int k = band_first_; k <= band_last_; ++k)
-        out[static_cast<std::size_t>(k)] = profile_on_ ? profile_level(k, scratch) : percentile_level(k);
+        out[static_cast<std::size_t>(k)] = profile_on_ ? profile_level(k, scratch, false) : percentile_level(k);
 }
 
 double HissEstimator::noise_density_fs2_per_hz(int center_bin) const {
@@ -310,7 +338,7 @@ double HissEstimator::noise_density_fs2_per_hz(int center_bin) const {
     if (frames_ == 0) return 0.0;
     if (profile_on_) {
         // A channel outside the band reads the band's nearest bin.
-        return level_fs2(std::clamp(index, band_first_, band_last_)) / enbw_hz_;
+        return fast_level_fs2(std::clamp(index, band_first_, band_last_)) / enbw_hz_;
     }
     return percentile_level(index) / enbw_hz_;
 }

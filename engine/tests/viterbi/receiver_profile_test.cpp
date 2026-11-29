@@ -102,7 +102,9 @@ TEST(ReceiverProfile, FollowsAnAgcThatMovesTheFilterNoise) {
     HissEstimator* h = &hiss;
     // Go on from 8 s: feed with times shifted, as one stream.
     std::exponential_distribution<double> exp1(1.0);
+    double fast_soon = 0.0;
     for (double t = 8.0; t < 12.0; t += kHopS) {
+        if (fast_soon == 0.0 && t >= 8.3) fast_soon = hiss.fast_level_fs2(carrier);
         SpectrumFrame f;
         f.time_s = t;
         f.power_fs2.resize(kFft);
@@ -117,6 +119,9 @@ TEST(ReceiverProfile, FollowsAnAgcThatMovesTheFilterNoise) {
     const double after = hiss.level_fs2(carrier);
     EXPECT_NEAR(10.0 * std::log10(before / kIn), 0.0, 1.0);
     EXPECT_NEAR(10.0 * std::log10(after / (kIn / 2.0)), 0.0, 1.0);
+    // N0's level, of a 64 ms average, has followed within 0.3 s, within 1.5 dB (its 3-hop average is noisier).
+    EXPECT_NEAR(10.0 * std::log10(fast_soon / (kIn / 2.0)), 0.0, 1.5) << fast_soon;
+    EXPECT_NEAR(10.0 * std::log10(hiss.noise_density_fs2_per_hz(carrier - kFft / 2) * kEnbwHz / hiss.fast_level_fs2(carrier)), 0.0, 1e-9);
 }
 
 TEST(ReceiverProfile, LeavesThePercentileAsItWasWithoutAProfile) {

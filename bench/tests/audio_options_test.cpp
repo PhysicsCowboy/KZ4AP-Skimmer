@@ -31,7 +31,7 @@ TEST(AudioOptions, Defaults) {
     const AudioOptions o;
     EXPECT_FALSE(o.audio);
     EXPECT_FALSE(o.given);
-    EXPECT_DOUBLE_EQ(o.passband_lo_hz, 300.0);
+    EXPECT_DOUBLE_EQ(o.passband_lo_hz, 100.0);  // the range searched; the receiver's filter is learned (EngineConfig::receiver_audio)
     EXPECT_DOUBLE_EQ(o.passband_hi_hz, 3000.0);
     EXPECT_DOUBLE_EQ(o.pitch_hz, 600.0);
     EXPECT_FALSE(audio_center_hz(o));
@@ -49,6 +49,7 @@ TEST(AudioOptions, TheUpperSidebandAddsTheAudioOffset) {
     apply_audio_passband(c, o);
     EXPECT_DOUBLE_EQ(c.passband_lo_hz, 200.0);
     EXPECT_DOUBLE_EQ(c.passband_hi_hz, 2800.0);
+    EXPECT_TRUE(c.receiver_audio);
     EXPECT_FALSE(recording_options(o, false).mirror);
 }
 
@@ -67,7 +68,7 @@ TEST(AudioOptions, TheLowerSidebandSubtractsIt) {
     EngineConfig c;
     apply_audio_passband(c, o);
     EXPECT_DOUBLE_EQ(c.passband_lo_hz, -3000.0);
-    EXPECT_DOUBLE_EQ(c.passband_hi_hz, -300.0);
+    EXPECT_DOUBLE_EQ(c.passband_hi_hz, -100.0);
 }
 
 TEST(AudioOptions, RefusesBadValues) {

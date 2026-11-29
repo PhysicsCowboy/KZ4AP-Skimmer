@@ -41,6 +41,11 @@ bool SignalFollow::follow_on(const TrackTable& table, std::uint32_t track_id) {
     next.given_ = std::move(given_);
     next.last_heard_s_ = last_heard_s_;
     next.rows_followed_ = rows_followed_ + 1;
+    // The new row adds only what ended after the signal followed so far was last heard: what it holds from before is the same
+    // stretch of time the pane has shown (a neighbor's keying it read too, a station's own over it read again).
+    const std::uint32_t first = row->track_ids.empty() ? row->id : row->track_ids.front();
+    const auto it = std::find_if(next.given_.begin(), next.given_.end(), [&](const auto& g) { return g.first == first; });
+    if (it != next.given_.end()) it->second = std::max(it->second, last_heard_s_); else next.given_.emplace_back(first, last_heard_s_);
     next.take(*row);
     *this = std::move(next);
     return true;
