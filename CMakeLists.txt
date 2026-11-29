@@ -46,3 +46,6 @@ include(GoogleTest)
 add_subdirectory(engine)
 add_subdirectory(bench)
 add_subdirectory(app)
+
+# The Windows release package (target package, Windows only) and the test of its contents check (every platform).
+include(cmake/packaging.cmake)
