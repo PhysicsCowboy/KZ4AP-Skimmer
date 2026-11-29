@@ -161,7 +161,7 @@ struct CallReading {
     // Read as the station calling CQ (cq-flag-1; a heuristic, read only into CallRow::cq). Past its repeats and stray E, T, I, the
     // word before it is CQ or TEST (CQ K1ABC, TEST K1ABC, CQ TEST K1ABC), or DX, POTA, SOTA or an event word (is_cq_event_word) after
     // CQ (CQ DX K1ABC, CQ CWT K1ABC); or that word is DE and the words before DE are so, or are CQ and any one other word that is no
-    // call (CQ CQ DE K1ABC, CQ EU DE K1ABC; not CQ W1AW DE K1ABC). CQCQ and TESTTEST count as CQ and TEST; with ReadOptions::cq_garbled, a word one edit from them too.
+    // call (CQ CQ DE K1ABC, CQ EU DE K1ABC; not CQ W1AW DE K1ABC). CQCQ and TESTTEST count as CQ and TEST.
     bool cq = false;
     // Read as the sender after DE (cq-flag-1; a heuristic, read only into CallRow::de): past its repeats and stray E, T, I, the word
     // before it is DE (K1ABC DE W1AW, DE W1AW, CQ DE W1AW). A garbled DE is none.
@@ -180,7 +180,6 @@ enum LooseFrame : int {
                           // after one other word (K3WW X K3WW)
     kLooseExchange = 16,  // a name and a number after it: the CWT's exchange (K0EJ JIM 1), sent to the call
     kLooseSignOff = 32,   // sign-offs run together after it (ARK, KK, SKK)
-    kLooseBuffer = 64,    // CQ or TEST within frame_buffer_chars characters of it on its track, before or after (CW Skimmer's buffer)
 };
 
 // Whether a word is one edit from CQ (with a Q in it, or a Morse-near garble of it: Q, NQ, CQQ, KQ, CK), DE (Morse-near: D, B, NE,
@@ -282,46 +281,16 @@ struct ReadOptions {
     int frame_pair = 0;
     int frame_exchange = 0;
     int frame_sign_off = 0;
-    // When above 0, CQ or TEST within this many characters of the call on its track, before or after it, a word space counting one
-    // (kLooseBuffer): the RBN's documented rule in kind, a keyword anywhere in CW Skimmer's 256-character buffer.
-    std::size_t frame_buffer_chars = 0;
-    // When not 0, a word one edit from CQ or TEST (near_cq, near_test) counts as CQ or TEST for CallReading::cq (a variant).
-    int cq_garbled = 0;
-    // Variants of CallReading::cq for a call read across a turn (review of cq-flag-1), each off at 0: with cq_exchange_rule, a call
-    // followed by a report or an exchange (5NN, ENN, 599, UR, RST, NR, a word run onto 5NN, a name and a number) is not the CQ's
-    // sender; with cq_max_gap_spaces above 0, nor is one whose frame has a gap between its words longer than this many word spaces
-    // (7 dits each, the dit the call's word's length over its length in dits). Heuristics.
-    int cq_exchange_rule = 0;
+    // When above 0, a call whose frame has a gap between its words longer than this many word spaces (7 dits each, the dit the call's
+    // word's length over its length in dits) is not the CQ's sender (CallReading::cq; review of cq-flag-1). 0 off. A heuristic.
     double cq_max_gap_spaces = 0.0;
     // When not 0, a CQ or TEST right after another call (K0AD TEST W8TDA, W8CAR CQ K1RIF) ends that call's over: the call after it
     // answers and is not the CQ's sender (calls-trunc-1). The call itself before the keyword (W1AW TEST W1AW), a word containing it
     // or contained in it (a copy with a stray letter), or one edit from it (N3SD TEST N3AD, a garbled copy) is its own CQ. A heuristic.
     int cq_after_call = 0;
-    // When above 0, a call is also read as the station calling CQ by the RBN's keywords in its track's recent text (cq-rbn-1; A.12),
-    // CW Skimmer's 256-character buffer in kind: CQ, TEST or QRZ (or a word made wholly of keywords with one of them in it: CQCQCQ,
-    // CQDE, CQCWT, TESTDE) within this many characters before the call, a word space counting one; FD, SS or NA right before it; UP
-    // (UP1, UP2) right after it. Not for a reading in the role Named (before DE, 5NN and the like). Another station's call between
-    // the keyword and the call (another_station: not the call, a copy with letters added or lost, or one edit from it) ends the
-    // lookback with no flag, and so does a sign-off ending a contact (SK, CL, QRT); with cq_after_call, so does another station's call
-    // right before the keyword, as in the frame. 0: the frame alone (cq_sender).
-    std::size_t cq_lookback_chars = 0;
-    // With cq_lookback_chars, when not 0, CQ, TEST or QRZ after the call within as many characters counts too (TU W1AW TEST: a runner
-    // ends each QSO so), as far as the text already decoded reaches when the call is read; the same stops apply.
-    int cq_lookback_after = 0;
-    // With cq_lookback_chars, when above 1, the lookback flags a call only when it is sent at least this many times within the
-    // characters it looks back over, its own run of copies included (CW Skimmer's repeats in its buffer, 2 to 5 by pattern at its
-    // Normal level).
-    int cq_lookback_repeats = 0;
-    // With cq_lookback_chars, when above 0, the lookback stops at a pause between two words longer than this many word spaces (7
-    // dits each, the dit the call's word's duration over its length in dits, as cq_max_gap_spaces): the keyword and the call in one
-    // transmission, a turn (the runner's CQ, then a caller's call) between them none.
-    double cq_lookback_gap_spaces = 0.0;
     // When not 0, among the joined readings from one first word only the longest is read, but for one that the longer adds only K
     // and R words to (sign-offs and rogers: W4PM K): K B 8 B G U gives KB8BGU, not KB8BG (calls-trunc-1). A heuristic.
     int join_longest = 0;
-    // Words before this index (and from `from`) give only their joined readings that reach a word at or after it: the joins of words
-    // already read, read again when later words arrive (CallSearchConfig::join_reread). 0: every word gives every reading.
-    std::size_t join_reread_from = 0;
     // When not 0, a whole word right beside a longer copy of it (the word before or after it, past stray E, T, I), a call that starts
     // with it and adds a tail, is also read as that call at the word's own times, a stripped reading with CallReading::paired
     // (CallSearchConfig::pair_copies). At 2 a tiny tail (E, T, I, EE...) counts as a tail too; at 1 only adds_tail's. The two copies
@@ -426,12 +395,6 @@ struct CallSearchConfig {
     // than this many times its points within variant_hz; 0 leaves such pairs to the rule of edit distance 1 (where K1T and K1BX are no
     // pair). Heuristic, chosen by measurement: the four fragments of the two 2017 recordings tuned on go, nothing else changes.
     double short_variant_ratio = 2.0;
-    // nats: a listed call read bare passes at points_known, as if framed, when some whole or glued reading of it has at least this margin
-    // (CallReading::margin_nats): a single reading scored by the decoder's confidence in it; 0, the default, asks points_known_bare of every
-    // bare listed call. Off since review 10: with the segmental decoder's margins at 16 nats and the 2018 list, 8 nats added 6 confirmed calls
-    // and 5 misreadings on the two 2017 recordings tuned on, but 6 and 9 on the two held out (decision log). A margin reaches at most 15.94
-    // nats there (the ceiling read through a float), so 16 nats is the rule off.
-    double known_margin_nats = 0.0;
     // Readings of a call at different places add, when not 0: one call is one station, and a station that calls several runners, or
     // that is named at one place and signs at another, is read independently at each (CW Skimmer counts a call's repeats per decoder, so
     // this goes past it). Occurrences that overlap in time count once wherever they are (one transmission), and an occurrence at a place
@@ -445,13 +408,6 @@ struct CallSearchConfig {
     // (K1ABCK1ABC) is two readings, as it is with the space; at 0 every piece has the word's times and the two are one occurrence.
     // Derived from the evidence rule (one occurrence per transmission); rob-1.
     double glued_pieces_timed = 1.0;
-    // A stretch of symbols the engine attributed to neighbors (DecodedSymbol::heard_from: their keying; consecutive, no word space) is
-    // skipped when not 0, as a word break, where it is whole words and each neighbor's own track holds every symbol of it: the same
-    // text, start and end each within neighbor_twin_s, s. A variant, off: on the five real recordings it gained and lost no call, but
-    // changed 12 calls' fields (9 frequencies, 5 framings, 2 point totals: the readings left lie elsewhere, among other neighbors), while the stage already
-    // counts readings that overlap in time within same_place_hz once (copy-2, review 18; appendix A.12). 25 ms is the duplicate rule's.
-    double skip_neighbors_text = 0.0;
-    double neighbor_twin_s = 0.025;
     // Joined words read by segmentation (segment_word): 1, the default, for a word split_glued cannot split; 2 for every word of
     // segment_min_chars or more that is not a call by itself, in place of split_glued (a variant); 0 off. A believed call's copies
     // are Glued readings with the roles their neighbors on the path give. On since joined-words-1: 8 more window-confirmed calls on
@@ -589,26 +545,15 @@ struct CallSearchConfig {
     double over_gap_s = 10.0;
     // ---- Short busts (short-busts-1).
     //
-    // Pooling across places (pool_places) only for a call that chance text makes rarely: at least pool_min_chars characters, and
-    // characters costing at least pool_min_nats as noise text (noise_text_nats: E5E 9.08 nats, K1A 11.16, KR8L 16.04). Any other
+    // Pooling across places (pool_places) only for a call that chance text makes rarely: nats, its characters costing at least
+    // pool_min_nats as noise text (noise_text_nats: E5E 9.08 nats, K1A 11.16, KR8L 16.04). Any other
     // unlisted call is judged on its support at one place at a time (the occurrences within same_place_hz, 300 Hz, of one of its
     // occurrences, those a variant holds left out: a place reaches 300 Hz either side of that occurrence, so readings up to 600 Hz
     // apart can count together), as CW Skimmer counts a call's repeats per decoder in kind; a listed call always pools. 0
     // pools every call, the rule before. Pooling assumes the readings at different places are one station; for a string that
     // noise tracks and misread text give at scattered places across the band (E5E read at 18 places in an hour, never confirmed),
-    // they are not. Heuristic thresholds, chosen by measurement (A.12).
-    double pool_min_chars = 0.0;
+    // they are not. A heuristic threshold, chosen by measurement (A.12).
     double pool_min_nats = 12.5;
-    // An established rival: an unlisted call is held at a place by a reported call one edit from it, or its prefix or extension,
-    // whose own reading lies within established_hz of the place and window_s of now, when the rival's best points at one place
-    // are at least established_ratio times the call's, whatever the two have within variant_hz: a garble read twice where the
-    // station was read once is still the station's garble when the station is reported strongly elsewhere. With
-    // established_kinds 1, only for the edits that Morse makes likely (morse_near: an element added, dropped or turned at a
-    // letter's start or end, a letter's one element flipped, a letter added or dropped at the call's start or end); 0 any.
-    // 0 off. Heuristic, chosen by measurement (A.12).
-    double established_ratio = 0.0;
-    double established_hz = 30.0;
-    double established_kinds = 1.0;
     // Truncation (truncation_evidence) for every unlisted call, when not 0: an occurrence that a reported call starting or ending
     // with it (WB4HR in WB4HRL, K0FUX in IK0FUX) has an own occurrence within truncation_hz and truncation_s of counts at
     // contained_weight toward the general bars (points_framed, points_bare, points_named, tiny_points), as it already does toward
@@ -625,69 +570,31 @@ struct CallSearchConfig {
     double dit_run_form = 2.0;
     double dit_run_points = 4.0;
     double dit_run_points_signed = 3.0;
-    // ---- Short busts, continued (short-busts-2).
-    //
-    // s: an unlisted call's repeats must come within this span of one another, when above 0: the support its report test (and the
-    // withdrawal's) weighs is the best over its occurrences a of the support from occurrences starting in [start_a, start_a +
-    // repeat_span_s] (at a's place, or pooled when the call pools), not over the whole window_s. CW Skimmer counts a call's repeats
-    // within its decoder's buffer of 256 characters (RBN 2021), about 100 s at 25 WPM. 0, the rule before, and the default: a
-    // variant. Measured (A.12): at 300 s 40 confirmed calls lost for 98 likely-false calls fewer, 2 more recordings under 90% of CW
-    // Skimmer's confirmed calls; at 120 s 95 for 161: a real call's repeats are minutes apart as often as a misreading's.
-    double repeat_span_s = 0.0;
-    // A track that dies unproven (TrackEvent::proven false: the track judge never found its text plausible) takes back its readings,
-    // when not 0: every occurrence only it read leaves its call, and a reported call that then no longer passes is withdrawn. Noise
-    // tracks read dit runs and short junk (E5E on 30 m 2026-11-17: 10 of 12 readings from such tracks). The stage reads text 10 s
-    // old and the judge retires an unproven track within 14 s (TrackJudge::kUnprovenS), so a reading is taken back within seconds of
-    // its report. 0, the rule before, and the default: a variant. Measured (A.12): 12 likely-false calls fewer on the 23 real
-    // recordings and no confirmed call lost, but on the generated contest (fresh seed) N1I lost, his one reply on its own track of
-    // 1.3 s that died quiet and unproven: a caller's single over is such a track, and the RBN spots no caller.
-    double unproven_takes_back = 0.0;
-    // nats: an unlisted call whose characters cost under this as noise text (noise_text_nats) needs cheap_bare_points, not
-    // points_bare, when no occurrence counted is framed (no role, not sent twice, no loose frame: loose_frames), when above 0; 0,
-    // the rule before, and the default: a variant (the coordinator's rulings on the reviews of short-busts-2 and frames-1). At 16
-    // nats (four characters of at most 14 dots and dashes, K5IU 14.65 nats; five of at most 12), alone, it removed 62 likely-false
-    // calls net on the 23 real recordings for 4 confirmed calls lost, each sending a frame the decoder garbled (NQ NQ DE N1A N1AO;
-    // G EA7TG ARK; E Q CWT K0EJ; K3WW EN34NW K3WW EN34NW). With the loose frames below, which recognize those four (A.12): no
-    // confirmed call lost, 49 likely-false calls fewer; but 41 of the 71 calls it removed show outside evidence of being real
-    // against about 37 busts, about 1.4 real stations lost per bust removed, as before; so it stays off.
-    double cheap_bare_nats = 0.0;
-    double cheap_bare_points = 3.0;
     // ---- Frames tolerant of one garbled word (frames-1; ReadOptions::frame_*, CallReading::loose_frame).
     //
     // Each kind is read when its setting is not 0 (frame_pair 2: also the call again after one other word). An occurrence holding a
-    // reading with a loose frame counts as framed for an unlisted call's general bars (points_framed, so not cheap_bare_nats's),
+    // reading with a loose frame counts as framed for an unlisted call's general bars (points_framed),
     // when loose_frames is not 0; never as signed (the forms' signed bars, the List's Signed), and not for a listed call's bar
-    // (points_known). Heuristics, chosen by measurement (A.12): with points_framed equal to points_bare they change a list only
-    // through cheap_bare_nats, so at the defaults (it at 0) they change nothing: every list on the 23 real recordings and the 46
-    // generated sets is the same with them or without. They are on, ready for a bar that reads them; they are broad (27.1% of
-    // readings carry one), safe only while points_framed equals points_bare. Each kind alone, on top of the cheap bar, on the tuning half: one or two confirmed calls saved for at most 3
-    // likely-false calls regained. frame_pair 2 saved nothing frame_pair 1 did not; the buffer (frame_buffer_chars, CW Skimmer's 256
-    // characters, and 128 and 64) saved 3 for 13 to 18, a variant, off.
+    // (points_known). Heuristics, chosen by measurement (A.12): with points_framed equal to points_bare they change no list, since
+    // the one bar that read them (a cheap call's bare bar, removed in call-prune-1; main 48d00ae) is gone: every list on the 23
+    // real recordings and the 46 generated sets is the same with them or without. They are on, ready for a bar that reads them, and
+    // the reading log's column loose_frame records them; they are broad (27.1% of readings carry one), safe only while
+    // points_framed equals points_bare. frame_pair 2 saved nothing frame_pair 1 did not.
     double frame_near_keyword = 1.0;
     double frame_gap = 1.0;
     double frame_fragment = 1.0;
     double frame_pair = 1.0;
     double frame_exchange = 1.0;
     double frame_sign_off = 1.0;
-    double frame_buffer_chars = 0.0;  // characters (ReadOptions::frame_buffer_chars)
     double loose_frames = 1.0;
     // ---- The CQ flag (cq-flag-1; CallReading::cq, CallRow::cq), read into the list's column `cq` only: it changes no call.
     //
-    // When not 0, a word one edit from CQ or TEST before a call counts for the flag as CQ or TEST (ReadOptions::cq_garbled). Off, a
-    // variant, by measurement on the 23 real recordings (A.12).
-    double cq_garbled = 0.0;
-    // ReadOptions::cq_exchange_rule, a variant, off; cq_max_gap_spaces (word spaces), 10 by default: a heuristic chosen by measurement on
-    // the 25 D1a recordings among 3, 5 and 10, the calls it unflags the most often unconfirmed (12 of 22; A.12). read_calls's own default 0.
-    double cq_exchange_rule = 0.0;
+    // ReadOptions::cq_max_gap_spaces (word spaces), 10 by default: a heuristic chosen by measurement on the 25 D1a recordings among 3,
+    // 5 and 10, the calls it unflags the most often unconfirmed (12 of 22; A.12). read_calls's own default 0.
     double cq_max_gap_spaces = 10.0;
     // ---- Prefix busts, merged symbols, answerers' CQ flags (calls-trunc-1; the owner's blind ear copy of clip set A). Each a setting;
     // at 0 the rule before.
     //
-    // When not 0, the joined readings of a word already read are read again when the words after it arrive: from up to five words
-    // before the words now read, each join that reaches into them (K B 8 B G read before its U was decoded; then KB8BGU). Text read
-    // twice adds nothing (one occurrence per transmission). Derived from the read-once rule's gap: a join looks ahead over the
-    // words that exist when its first word settles, and a letter-spaced call of six letters at 10 to 13 WPM outlasts settle_s.
-    double join_reread = 0.0;
     // ReadOptions::join_longest: only the longest of the joined readings from one first word (a variant).
     double join_longest = 1.0;
     // When above 0, a call L that extends a call F (L starts with F, and adds characters other than only K and R, and other than a
@@ -700,31 +607,12 @@ struct CallSearchConfig {
     // transmissions where the two readings differ, ties to L: derived for equal chances of a tail lost (a fade, a reading before the
     // last letter, a word space inside the call) and of letters added that make a longer call; the chances are not measured.
     double extension_ratio = 1.0;
-    // When not 0, a tie of points between a call and one it starts (d = 1 as a prefix; what the longer adds neither only K and R nor a
-    // tiny word, as for extension_ratio) goes to the longer, not to the earlier: the shorter's readings are the longer's with its tail
-    // lost (WB3F and WB3FNJ, 2 points each). A heuristic; a variant, off: with the other defaults on it added 3 unconfirmed calls,
-    // 1 likely false, and no confirmed call on the 25 D1a recordings (A.12).
-    double prefix_tie_longer = 0.0;
     // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X is T and U (x_as_tu): when not 0, a word with a `$` in
     // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
     // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).
     double merged_split = 1.0;
     // ReadOptions::cq_after_call; on by measurement (A.12).
     double cq_after_call = 1.0;
-    // ---- The RBN's keywords (cq-rbn-1; the owner, 2026-11-28: "We care about what *RBN* tags as calls"). ReadOptions::
-    // cq_lookback_chars (characters; 256, CW Skimmer's buffer, documented), cq_lookback_after, cq_lookback_repeats (a count) and
-    // cq_lookback_gap_spaces. Read into the list's column `cq` only: they change no call. All off, variants, by measurement on the 25
-    // D1a recordings: at every setting measured the lookback flagged more calls CW Skimmer lists untagged than calls it tags CQ (A.12).
-    double cq_lookback_chars = 0.0;
-    double cq_lookback_after = 0.0;
-    double cq_lookback_repeats = 0.0;
-    double cq_lookback_gap_spaces = 0.0;  // word spaces (ReadOptions::cq_lookback_gap_spaces)
-    // When not 0, a row's CQ and DE flags and its first time come only from the call's occurrences in its window: at 1, those within
-    // window_s of the reading that reported it, at any place, held by a variant or not, and while it is reported each occurrence a
-    // reading goes to; at 2 (a variant), only those the test that reported it counted (within window_s, where no variant holds
-    // them) and, while it is reported, those a reading goes to where no variant holds it. Across reports the earliest time and any
-    // flag stay. At 0, from every reading of the call, at any place and time (the rule before).
-    double row_flags_supported = 0.0;
     // ---- Busts at the level of Morse elements (calls-elem-1; the owner's ear on clip set A: elements lost in a fade at one letter).
     // Each a setting; at 0 the rule before.
     //
@@ -738,20 +626,6 @@ struct CallSearchConfig {
     // relation: the element kind of highest likelihood ratio against chance (A.12). On by
     // measurement: over the 25 D1a recordings no confirmed call lost, 16 likely-false calls fewer (A.12).
     double element_ratio = 1.0;
-    // When not 0, element_cut also takes S with one element added (taken out, or turned back into the letter gap it filled: B5A in
-    // NE5A). A variant, off: measured weaker than a cut before D1a was read; beside the rule, 2 confirmed calls lost for 4
-    // likely-false ones (A.12).
-    double element_added = 0.0;
-    // When 2 or more, an unlisted call's occurrence pools over the band (pool_places) only when the call has at least this many
-    // transmissions within same_place_hz of it: single readings scattered over the band do not add (0: every occurrence pools). A
-    // variant, off: at 2, 76 confirmed calls lost for 129 likely-false ones over the 25 D1a recordings (A.12).
-    double pool_min_place = 0.0;
-    // Bounds on the element rule (variants, review of calls-elem-1), each 0 off: when above 0, a cut that loses more than this many
-    // elements (dots and dashes, L's less S's) holds nothing (element_max_lost; 5, a digit's code, measured); and a call S of 3
-    // characters or fewer is held only at this ratio or more (element_short_ratio; 2, short_variant_ratio's value, measured). Both
-    // off by measurement: at 5, 7 likely-false calls back and no confirmed one; at 2, no list of the 25 D1a recordings changed (A.12).
-    double element_max_lost = 0.0;
-    double element_short_ratio = 0.0;
     // ---- The CQ stratum's busts (cq-false-1; D1a's RBN part). Each a setting; at 0 the rule before.
     //
     // When not 0, a tail that is a tiny word (E, T, I, EE, TT, IE, EI, ET, TE: the strays adds_tail exempts) counts for the extension rule
@@ -766,18 +640,6 @@ struct CallSearchConfig {
     // was read clean took its place, W1AWT holding W1AW for 83 s). Any ratio above 1 keeps the real call at equal counts; 1.5 is
     // covers_own_points's value, reused, a heuristic chosen after 2 was measured to lose N0ZT (post hoc: one call against 2; A.12).
     double extension_tiny_ratio = 1.5;
-    // When not 0, a prosign run onto the letters before it (no word space: F5Z<AA>, its two letters' space lost) is also read as its two
-    // letters (<AA> A A, <AR> A R, <AS> A S, <BT> B T, <CL> C L, <KA> K A, <KN> K N, <SK> S K, <SN> S N), each reading of that one
-    // word that holds them a stripped one (stripped_points), as merged_split reads a `$` (A.12). Off, a variant: its corrected CQ
-    // share unchanged at the table's precision, for 818 readings more, nearly all junk (A.12).
-    double prosign_split = 0.0;
-    // Hz and s: when cq_owner_hz is above 0, a reading with the CQ flag (CallReading::cq) does not flag its call (CallRow::cq) when another
-    // reported call has more occurrences read with the CQ flag, its own (not named), within cq_owner_hz of the reading's place and
-    // cq_owner_s before its start than the call has there: the station calling CQ at that place just then is the other, and the
-    // reading an answerer after his CQ or his call garbled (A.12). It changes the column cq only. Off, a variant: it unflags set A's
-    // WA3AER, real and not answering by the owner's label (A.12).
-    double cq_owner_hz = 0.0;
-    double cq_owner_s = 60.0;
     // ---- The CQ stratum's busts, continued (cq-false-2). Each a setting; at 0 the rule before.
     //
     // When not 0, a call read as a whole word right beside a longer copy of it (the word before or after it, past stray E, T, I: K3XY
@@ -792,35 +654,13 @@ struct CallSearchConfig {
     // Word spaces (7 dits each, the dit the shorter word's duration over its length in dits): the longest pause between the two copies
     // for pair_copies, one over; 0 no bound. A heuristic, cq_max_gap_spaces's 10 reused (ReadOptions::pair_max_gap_spaces).
     double pair_max_gap_spaces = 10.0;
-    // When not 0, the extension rule also weighs a call's one-letter tails together: when no single longer call holds F, the calls F
-    // plus one letter (adds_tail, or a tiny word with extension_tiny_tail; not K or R) hold F at a place when their whole and glued
-    // points on its carrier (truncation_hz, window_s) reach covers_own_points and extension_tiny_ratio times F's points over the band
-    // outside the transmissions they read: a last letter whose elements vary from over to over (K3XYN, K3XYM, K3XYT against K3XY).
-    // On by measurement over the 25 D1a recordings: our CQ-flagged false calls 6 to 5, no other row changed, D1b unchanged (A.12).
-    double tail_pool = 1.0;
-    // When above 0, a reported call R holds an unlisted call S with R's last digit and the letters after it (S's characters from its
-    // last digit on are R's) and another head (K1A at KD1A's place), S no longer than R, on S's carrier, when R's points there (truncation_hz, window_s)
-    // reach covers_own_points and head_ratio times S's points over the band outside the transmissions R's readings also read, as the
-    // extension rule weighs a tail: the head of a call garbled where the station is on the air. Then S does not hold R. Off, a
-    // variant (measured at 2, far_variant_ratio's value): the RBN part's corrected share unchanged (A.12).
-    double head_ratio = 0.0;
-    // Points: when above 0, a reading with the CQ flag flags its call (CallRow::cq) only once the call's occurrences within
-    // same_place_hz of that reading and window_s reach this many points: the station calling CQ repeats his call where he calls (CW
-    // Skimmer counts a call's repeats per decoder), so a CQ reading where the call has no repeats, its points pooled from other
-    // places, flags nothing. It changes the column cq only.
-    double cq_place_points = 0.0;
-    // A count: when above 0, likewise, once the call has this many occurrences (one per transmission) within same_place_hz of the
-    // reading and window_s, whatever their points (a letter-spaced call's joins at 0.75 each count as any): with 2, a CQ reading at a
-    // place where the call was read once flags nothing. Both bars apply when both are set. Both off, variants (each measured at 2):
-    // they unflag set A's AA2IA, real and not answering by the owner's ear, on set A's logs (A.12).
-    double cq_place_repeats = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
 bool is_dit_run(std::string_view base);
 // nats: the cost of a call's characters as noise text, the sum of noise_char_nats over them (CallSearchConfig::pool_min_nats).
 double noise_text_nats(std::string_view base);
-// Whether two calls one edit apart differ as Morse makes likely (CallSearchConfig::established_kinds): one starts with the other
+// Whether two calls one edit apart differ as Morse makes likely (near_cq, near_de): one starts with the other
 // (an edge), or one letter for another whose code differs by one element at its start or end (E for I, W for M, V for U) or by one
 // element flipped (A for N), or a letter added or dropped at either end.
 bool morse_near(std::string_view a, std::string_view b);
@@ -828,9 +668,8 @@ bool morse_near(std::string_view a, std::string_view b);
 // character has no code.
 std::string element_string(std::string_view base);
 // Whether `shorter`'s elements are a run of `longer`'s, shorter and not a run of its characters (the run starts or ends inside a
-// letter: W5E in W5WMQ, N7V in KC7V, B0T in E70T); with added, also with one of shorter's elements taken out or turned back into a
-// letter gap (B5A in NE5A). CallSearchConfig::element_ratio.
-bool element_cut(std::string_view shorter, std::string_view longer, bool added = false);
+// letter: W5E in W5WMQ, N7V in KC7V, B0T in E70T). CallSearchConfig::element_ratio.
+bool element_cut(std::string_view shorter, std::string_view longer);
 
 // One line of the list.
 struct CallRow {
@@ -905,17 +744,11 @@ private:
         Role role = Role::Unknown;
         bool framed = false;
         bool own = false;   // some reading of it was not Role::Named: the station itself was heard here (CallRow::heard_s)
-        double margin = 0;  // nats: the best of the margins of the readings it holds that are whole or glued words (CallReading::margin_nats)
         bool flat = false;  // its points are a flat stripped reading's (CallSearchConfig::flat_stripped)
         std::string covers;  // CallReading::covers of a joined reading it holds, the first one
         bool sender = false;  // some reading of it had the role Sender (CallSearchConfig::short_points_signed, cut_number_points_signed)
         bool qso = false;  // some reading of it was in a QSO's frame (CallReading::qso_frame)
         bool loose = false;  // some reading of it had a frame tolerant of one garbled word (CallReading::loose_frame)
-        std::uint32_t track = 0;  // the track of its first reading (CallSearchConfig::unproven_takes_back)
-        bool shared = false;      // another track read it too
-        bool cq = false;  // some reading of it was CallReading::cq (CallSearchConfig::row_flags_supported), less cq_owner_hz's
-        bool de = false;  // and CallReading::de
-        bool cq_read = false;  // some reading of it was CallReading::cq, whatever cq_owner_hz decided (its counts)
         bool word = false;     // some reading of it was a whole or glued word (CallSearchConfig::extension_tiny_tail)
     };
     struct Candidate {
@@ -940,10 +773,6 @@ private:
         bool framed = false;
         bool cq = false;  // CallRow::cq
         bool de = false;  // CallRow::de
-        // With row_flags_supported: the row's first time and flags, from the occurrences that supported its reports (+inf: none yet).
-        double row_first_s = std::numeric_limits<double>::infinity();
-        bool row_cq = false;
-        bool row_de = false;
         bool covers = false;  // some occurrence covers a fragment (Occurrence::covers)
         // Its form's marks (ParsedCall): the forms with their own bar when unlisted (CallSearchConfig::unusual_form and the like).
         bool special = false;
@@ -961,14 +790,12 @@ private:
         std::size_t rewind_to = static_cast<std::size_t>(-1);  // the whole list's index of the first symbol changed behind read_to, if any
         double freq_hz = 0;
         std::uint32_t id = 0;
-        std::vector<std::string> bases;  // the calls it gave an occurrence (CallSearchConfig::unproven_takes_back)
     };
     struct Support {
         double points = 0;
         bool framed = false;
         bool loose = false;  // some occurrence counted is Occurrence::loose (CallSearchConfig::loose_frames)
         bool named = false;  // a whole or glued word named by another (CallSearchConfig::points_named)
-        bool sure = false;   // a whole or glued word the decoder had no near rival for (CallSearchConfig::known_margin_nats)
         double flat = 0;     // of points, those of flat occurrences (Occurrence::flat)
         bool sender = false;  // some occurrence counted is Occurrence::sender
         // What each form's bar weighs (CallSearchConfig::truncation_evidence, cw_word_evidence): every occurrence, a contained one
@@ -977,21 +804,13 @@ private:
         double truncation_points = 0;
         bool clean_sender = false;
         double frame_overs = 0;
-        // Of the occurrences counted: the earliest start, s, and whether one is Occurrence::cq, Occurrence::de (row_flags_supported).
-        double first_s = std::numeric_limits<double>::infinity();
-        bool cq = false;
-        bool de = false;
     };
 
     void read_track(TrackText& track, bool all);
     // The words [from, to) just read again with each `$` among them split into two letters (CallSearchConfig::merged_split).
-    void read_merged(TrackText& track, const std::vector<Word>& words, std::size_t from, std::size_t to, const std::vector<char>& skip,
-                     const ReadOptions& options);
+    void read_merged(TrackText& track, const std::vector<Word>& words, std::size_t from, std::size_t to, const ReadOptions& options);
     void add(const CallReading& reading, TrackText& track);
-    // A track died unproven: its own occurrences leave (CallSearchConfig::unproven_takes_back).
-    void take_back(const TrackText& track);
-    // touched: the occurrence the reading went to, when there is one (CallSearchConfig::row_flags_supported).
-    void evaluate(Candidate& candidate, double freq_hz, double now_s, const Occurrence* touched = nullptr);
+    void evaluate(Candidate& candidate, double freq_hz, double now_s);
     // Whether `longer`, extending `fragment`, holds it at this place (CallSearchConfig::extension_ratio).
     bool extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const;
     // Whether `longer`, holding `fragment`'s elements, holds it at this place (CallSearchConfig::element_ratio).
@@ -1003,18 +822,6 @@ private:
     // count (CallSearchConfig::extension_tiny_tail).
     std::pair<double, double> carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
                                              bool covers, bool words_only = false) const;
-    // The words [from, to) just read again with one prosign run onto the letters before it split into its two letters, each prosign in
-    // turn (CallSearchConfig::prosign_split).
-    void read_prosigns(TrackText& track, const std::vector<Word>& words, std::size_t from, std::size_t to, const std::vector<char>& skip,
-                       const ReadOptions& options);
-    // Whether another reported call was read calling CQ at this place more often than this one just before (CallSearchConfig::cq_owner_hz).
-    bool cq_owned_by_other(const Candidate& candidate, double freq_hz, double start_s) const;
-    // Whether the fragment's one-letter tails together hold it at this place (CallSearchConfig::tail_pool).
-    bool tails_hold(const Candidate& fragment, double freq_hz, double now_s) const;
-    // Whether `reported`, with `other`'s last digit and suffix and another head, holds it at this place (CallSearchConfig::head_ratio).
-    bool head_holds(const Candidate& reported, const Candidate& other, double freq_hz, double now_s) const;
-    // The row's CQ flag from the occurrences read calling CQ, each where the call has its repeats (CallSearchConfig::cq_place_points, cq_place_repeats).
-    void note_cq(Candidate& candidate, double now_s) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
     // With forms, an occurrence a reported longer call contains is weighed down in Support::truncation_points; without, none is (cheaper).
@@ -1056,16 +863,13 @@ private:
     // weigh: a contained occurrence weighed down (truncation_evidence); false, as if no call contained it.
     // place_hz: only occurrences within same_place_hz of it (CallSearchConfig::pool_min_nats); held: whether each of recent is held,
     // when already known.
-    // span: only occurrences starting within [first, second] (CallSearchConfig::repeat_span_s).
     Support pooled_support(const Candidate& candidate, double now_s, bool weigh = true, std::optional<double> place_hz = std::nullopt,
-                           const std::vector<char>* held = nullptr, std::optional<std::pair<double, double>> span = std::nullopt);
-    // Whether the call pools across places (CallSearchConfig::pool_min_chars, pool_min_nats).
+                           const std::vector<char>* held = nullptr);
+    // Whether the call pools across places (CallSearchConfig::pool_min_nats).
     bool pools(const Candidate& candidate) const;
     // Whether the call passes on the support its tests use: pooled, or for a call that does not pool, at some one place; the
     // support that passed in out.
     bool stands(const Candidate& candidate, double now_s, bool weigh = true, Support* out = nullptr);
-    // Whether the candidate has a reading of its own within established_hz of this place and window_s of now_s.
-    bool heard_near(const Candidate& candidate, double freq_hz, double now_s) const;
     // Whether the call's readings more than variant_hz from this place pass by themselves, at any one place.
     bool stands_elsewhere(const Candidate& candidate, double freq_hz, double now_s) const;
     void report(Candidate& candidate, double now_s);
