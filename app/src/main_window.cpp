@@ -1000,6 +1000,8 @@ bool MainWindow::start_receiver_audio() {
     }
     const SoundCardInput::Opened& o = std::get<SoundCardInput::Opened>(opened);
     rx_capture_ = o.capture;
+    rx_buffer_s_ = o.buffer_s;
+    rx_clock_.start();
     rx_problem_.clear();
     rx_device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(rx_bar_->channel())).toLower())
                      .arg(o.format.rate / 1000.0);
@@ -1035,18 +1037,28 @@ void MainWindow::update_rx_status() {
         rx_bar_->set_status(rx_problem_.isEmpty() ? tr("Receiver audio off") : tr("Receiver audio stopped: %1").arg(rx_problem_), !rx_problem_.isEmpty());
         return;
     }
-    QString line = tr("From %1").arg(rx_device_);
-    // As the radio's: a device can stop without a word (unplugged in a way the system does not report, a driver's stall).
-    const bool silent = delivery_.stalled();
-    if (silent) line = tr("THE SOUND CARD HAS DELIVERED NOTHING FOR %1 s; ").arg(delivery_.silent_s(), 0, 'f', 0) + line;
+    QString line = tr("From %1, buffer %2 s").arg(rx_device_).arg(rx_buffer_s_, 0, 'f', 2);
+    // As the radio's: a device can stop without a word (unplugged in a way the system does not report, a driver's stall); and the
+    // sound card's own warnings: only zeros, audio short of the clock (core/receiver_audio.hpp).
+    bool warned = false;
     if (rx_capture_) {
-        const double rate = rx_capture_->audio_rate();
+        const int rate = rx_capture_->audio_rate();
+        const double elapsed_s = rx_clock_.elapsed() / 1000.0;
+        for (const std::string& w : sound_card_warnings(delivery_.stalled(), delivery_.silent_s(), rx_capture_->received(),
+                                                        rx_capture_->trailing_zeros(), rate,
+                                                        clock_shortfall_s(rx_capture_->received(), rate, elapsed_s),
+                                                        clock_allowance_s(rx_buffer_s_, elapsed_s))) {
+            line = QString::fromStdString(w) + QStringLiteral("; ") + line;
+            warned = true;
+        }
         if (rx_capture_->overruns() > 0)
             line += tr("; lost %1 s in %2 gaps (the pipeline fell behind)").arg(static_cast<double>(rx_capture_->dropped()) / rate, 0, 'f', 2).arg(rx_capture_->overruns());
     }
     if (!rx_problem_.isEmpty()) line += tr("; %1").arg(rx_problem_);
-    rx_bar_->set_status(line, silent || !rx_problem_.isEmpty() || (rx_capture_ && rx_capture_->overruns() > 0));
+    rx_bar_->set_status(line, warned || !rx_problem_.isEmpty() || (rx_capture_ && rx_capture_->overruns() > 0));
 }
+
+QString MainWindow::receiver_audio_status() const { return rx_bar_->status_text(); }
 
 PlainWindow* MainWindow::open_plain_window() {
     UserChoices c = startup_.start;
@@ -1879,6 +1891,11 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "receiver_audio_lost_samples: " << rx_capture_->dropped() << "\n";
         out << "receiver_audio_overruns: " << rx_capture_->overruns() << "\n";
         out << "receiver_audio_silent_s: " << delivery_.silent_s() << "\n";
+        const double elapsed_s = rx_clock_.isValid() ? rx_clock_.elapsed() / 1000.0 : 0.0;
+        out << "receiver_audio_buffer_s: " << QString::number(rx_buffer_s_, 'f', 3) << "\n";
+        out << "receiver_audio_zeros_s: " << QString::number(static_cast<double>(rx_capture_->trailing_zeros()) / rx_capture_->audio_rate(), 'f', 2) << "\n";
+        out << "receiver_audio_clock_shortfall_s: " << QString::number(clock_shortfall_s(rx_capture_->received(), rx_capture_->audio_rate(), elapsed_s), 'f', 3) << "\n";
+        out << "receiver_audio_clock_allowance_s: " << QString::number(clock_allowance_s(rx_buffer_s_, elapsed_s), 'f', 3) << "\n";
         out << "receiver_audio_problem: " << rx_problem_ << "\n";
     }
     // The call stage: its mode, the list's filter and its known-call list, what it found, and the GUI thread's CPU inside it and its

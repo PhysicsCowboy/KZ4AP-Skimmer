@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -62,12 +63,16 @@ public:
     std::uint64_t dropped() const { return dropped_.load(std::memory_order_relaxed); }
     std::uint64_t overruns() const { return overruns_.load(std::memory_order_relaxed); }
     std::optional<std::int64_t> start_unix_ms() const { return start_.unix_ms(); }
+    // Any thread: the samples since the last one that was not exactly 0 (all of them if none was): a muted or privacy-blocked input
+    // delivers exact zeros (WASAPI's silent buffers), which a receiver's line output never does.
+    std::uint64_t trailing_zeros() const { return received() - nonzero_end_.load(std::memory_order_relaxed); }
 
 private:
     const int rate_;
     SpscRing<float> ring_;
     LiveStart start_;
     std::atomic<std::uint64_t> received_{0}, dropped_{0}, overruns_{0};
+    std::atomic<std::uint64_t> nonzero_end_{0};  // received count just after the last sample not exactly 0
     std::atomic<bool> overflowed_{false};
     std::atomic<bool> failed_{false};
     mutable std::mutex mutex_;
@@ -101,6 +106,9 @@ public:
     const ReceiverTuning& tuning() const { return tuning_; }
     const AudioCapture& capture() const { return *capture_; }
     const AudioAnalytic& analytic() const { return analytic_; }
+    // For a test only: called once, between the read's look at the device's failure and its pop of the ring (the window a device's
+    // last audio and its failure can arrive in), so that a test can put them there deterministically.
+    void set_race_hook_for_test(std::function<void()> hook) { race_hook_ = std::move(hook); }
 
 private:
     std::shared_ptr<AudioCapture> capture_;
@@ -111,6 +119,7 @@ private:
     std::vector<Sample> ready_;
     std::size_t ready_at_ = 0;
     std::atomic<bool> interrupted_{false};
+    std::function<void()> race_hook_;
 };
 
 }  // namespace kz4ap

@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QEventLoop>
 #include <QTemporaryDir>
 
 #include <chrono>
@@ -120,6 +121,93 @@ TEST(WindowInputs, TheSdrAndReceiverAudioNeverRunAtOnceAndOneReceiverAudio) {
     EXPECT_EQ(opens(), 2);
 }
 
+namespace {
+
+// Runs the GUI's events for up to limit_ms, until done(). By processEvents, not a nested loop: a refusal above posts the app's exit,
+// after which a nested QEventLoop returns at once.
+template <typename Done>
+bool spin(Done done, int limit_ms) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(limit_ms);
+    while (!done()) {
+        if (std::chrono::steady_clock::now() > until) return false;
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
+std::filesystem::path noise_wav(const QTemporaryDir& dir, double seconds) {
+    const std::filesystem::path wav = dir.filePath(QStringLiteral("long-noise.wav")).toStdWString();
+    std::vector<float> noise(static_cast<std::size_t>(12000 * seconds));
+    std::mt19937 rng(2);
+    std::normal_distribution<float> gauss(0.0f, 0.05f);
+    for (float& v : noise) v = gauss(rng);
+    write_mono_wav16(wav, 12000, noise, 1.0);
+    return wav;
+}
+
+}  // namespace
+
+// The skimmer's window says when the sound card delivers nothing for 5 s, as it says of the radio, and stops saying it when audio comes
+// again; the receiver-audio line names the device's buffer as granted (the stand-in's: 0.01 s).
+TEST(WindowInputs, ASoundCardThatGoesQuietIsReportedAndClearsWhenItResumes) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::filesystem::path wav = noise_wav(dir, 40.0);
+    WavAudioInputBackend* backend = nullptr;
+    const AudioInputBackendFactory factory = [&] {
+        auto b = std::make_unique<WavAudioInputBackend>(wav);
+        backend = b.get();
+        return std::unique_ptr<AudioInputBackend>(std::move(b));
+    };
+    Automation automation;
+    automation.transport.push_back({1e9, QStringLiteral("quit")});
+    Startup startup;
+    startup.start.rx_device = WavAudioInputBackend::kDeviceName;
+    MainWindow skimmer("segmental", 1, automation, std::move(startup), factory);
+    ASSERT_TRUE(skimmer.start_receiver_audio());
+    ASSERT_NE(backend, nullptr);
+    const auto says = [&](const char* what) { return skimmer.receiver_audio_status().contains(QString::fromUtf8(what)); };
+    ASSERT_TRUE(spin([&] { return says("From WAV file"); }, 5000)) << skimmer.receiver_audio_status().toStdString();
+    EXPECT_TRUE(says("buffer 0.01 s")) << skimmer.receiver_audio_status().toStdString();
+    EXPECT_FALSE(says("DELIVERED NOTHING"));
+    backend->set_quiet(true);
+    EXPECT_TRUE(spin([&] { return says("THE SOUND CARD HAS DELIVERED NOTHING FOR"); }, 9000)) << skimmer.receiver_audio_status().toStdString();
+    backend->set_quiet(false);
+    EXPECT_TRUE(spin([&] { return !says("DELIVERED NOTHING"); }, 5000)) << skimmer.receiver_audio_status().toStdString();
+    // The time it delivered nothing is now audio short of the clock.
+    EXPECT_TRUE(says("behind the clock")) << skimmer.receiver_audio_status().toStdString();
+    skimmer.stop_receiver_audio();
+}
+
+// The plain decoder's window warns when the sound card sends only exact zeros for 5 s (a muted or privacy-blocked input), and stops
+// when real audio comes again.
+TEST(WindowInputs, ASoundCardSendingOnlyZerosIsWarnedOf) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::filesystem::path wav = noise_wav(dir, 40.0);
+    WavAudioInputBackend* backend = nullptr;
+    const AudioInputBackendFactory factory = [&] {
+        auto b = std::make_unique<WavAudioInputBackend>(wav);
+        backend = b.get();
+        return std::unique_ptr<AudioInputBackend>(std::move(b));
+    };
+    PlainAutomation pa;
+    pa.quit_at_s = 1e9;
+    Startup ps;
+    ps.start.rx_device = WavAudioInputBackend::kDeviceName;
+    PlainWindow plain("segmental", 1, pa, std::move(ps), factory);
+    ASSERT_TRUE(plain.start_sound_card());
+    const auto says = [&](const char* what) { return plain.status_text().contains(QString::fromUtf8(what)); };
+    ASSERT_TRUE(spin([&] { return says("from WAV file"); }, 5000)) << plain.status_text().toStdString();
+    EXPECT_FALSE(says("only zeros"));
+    backend->set_zeros(true);
+    EXPECT_TRUE(spin([&] { return says("the sound card sends only zeros"); }, 9000)) << plain.status_text().toStdString();
+    EXPECT_FALSE(says("DELIVERED NOTHING"));
+    backend->set_zeros(false);
+    EXPECT_TRUE(spin([&] { return !says("only zeros"); }, 5000)) << plain.status_text().toStdString();
+    plain.close();
+}
 int main(int argc, char** argv) {
     // No window on the desktop: the offscreen platform, as the app's scripted runs use.
     qputenv("QT_QPA_PLATFORM", "offscreen");

@@ -3,6 +3,7 @@
 #include "kz4ap/receiver_audio_source.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 
@@ -81,9 +82,15 @@ DevicePick pick_audio_device(const std::vector<AudioInputDevice>& devices, const
     for (const std::string& n : names) listed += (listed.empty() ? "" : "; ") + n;
     const std::string there = devices.empty() ? "no sound input device is there" : "the sound input devices are: " + listed;
     if (name.empty()) return {std::nullopt, "no sound device chosen: pick one by its name (" + there + ")"};
-    for (std::size_t i = 0; i < names.size(); ++i)
-        if (names[i] == name) return {i, {}};
-    return {std::nullopt, "no sound input device is named " + name + " (" + there + ")"};
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (names[i] != name) continue;
+        // A device whose own name is a generated one ("X #1" beside two named X): neither is opened.
+        if (found) return {std::nullopt, "more than one sound input device goes by " + name + ": none is opened (" + there + ")"};
+        found = i;
+    }
+    if (!found) return {std::nullopt, "no sound input device is named " + name + " (" + there + ")"};
+    return {found, {}};
 }
 
 std::optional<CaptureFormat> choose_capture_format(const AudioInputDevice& device, int channel,
@@ -140,6 +147,32 @@ LiveInputs& live_inputs() {
     static LiveInputs inputs;
     return inputs;
 }
+double clock_shortfall_s(std::uint64_t received, int rate, double elapsed_s) {
+    return elapsed_s - static_cast<double>(received) / rate;
+}
+
+double clock_allowance_s(double buffer_s, double elapsed_s) { return buffer_s + kClockSlackS + kClockDriftPpm * 1e-6 * elapsed_s; }
+
+std::vector<std::string> sound_card_warnings(bool silent, double silent_s, std::uint64_t received, std::uint64_t trailing_zeros, int rate,
+                                             double shortfall_s, double allowance_s) {
+    std::vector<std::string> out;
+    char text[200];
+    if (silent) {
+        std::snprintf(text, sizeof text, "THE SOUND CARD HAS DELIVERED NOTHING FOR %.0f s", silent_s);
+        out.emplace_back(text);
+    } else if (received > 0 && static_cast<double>(trailing_zeros) / rate >= kZerosWarnS) {
+        std::snprintf(text, sizeof text, "the sound card sends only zeros (%.0f s): muted, or blocked in Windows' privacy settings?",
+                      static_cast<double>(trailing_zeros) / rate);
+        out.emplace_back(text);
+    }
+    if (!silent && shortfall_s > allowance_s) {
+        std::snprintf(text, sizeof text, "the sound card is %.2f s behind the clock: audio lost (%.2f s allowed for its buffer, start and drift)",
+                      shortfall_s, allowance_s);
+        out.emplace_back(text);
+    }
+    return out;
+}
+
 std::string channel_name(int channel) {
     if (channel == kAllChannels) return "Both (mean)";
     if (channel == 0) return "Left";

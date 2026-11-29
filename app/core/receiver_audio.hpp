@@ -97,6 +97,24 @@ private:
 // The program's one.
 LiveInputs& live_inputs();
 
+// A running sound card's health, for the windows' status lines (the radio's no-delivery watch is DeliveryWatch, 5 s).
+// Exact zeros this long warn: a muted or privacy-blocked input sends them, a receiver's line output never does. Heuristic, as the
+// no-delivery watch's 5 s.
+inline constexpr double kZerosWarnS = 5.0;
+// The clock check: the audio received against what the wall clock says is due since the input started, so that losses Qt cannot
+// count (a WASAPI overrun, which Qt 6.8.3 does not report) still show. Its allowance: the device's buffer (what it may hold back), plus
+// kClockSlackS for the device's start and its first poll, plus kClockDriftPpm of the time (the sound card's clock against the
+// computer's, each within about 100 ppm). Heuristics.
+inline constexpr double kClockSlackS = 0.5;
+inline constexpr double kClockDriftPpm = 200.0;
+// s: elapsed_s - received / rate (negative: ahead of the clock).
+double clock_shortfall_s(std::uint64_t received, int rate, double elapsed_s);
+double clock_allowance_s(double buffer_s, double elapsed_s);
+// The warnings for the status line, most urgent first; none when all is well. silent: the no-delivery watch has fired (silent_s the
+// time since the last delivery); trailing_zeros: AudioCapture::trailing_zeros.
+std::vector<std::string> sound_card_warnings(bool silent, double silent_s, std::uint64_t received, std::uint64_t trailing_zeros, int rate,
+                                             double shortfall_s, double allowance_s);
+
 // What the controls take for receiver audio, and the text a channel choice is shown as. The pitch box's range, Hz, and the dial
 // box's, kHz.
 inline constexpr double kMinRadioPitchHz = 100.0, kMaxRadioPitchHz = 3000.0;

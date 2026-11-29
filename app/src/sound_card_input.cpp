@@ -90,34 +90,76 @@ public:
         close();
         const QAudioDevice d = find(device.id);
         if (d.isNull()) return "the sound device " + device.name + " is no longer there";
-        const QAudioFormat q = qt_format(format);
-        source_ = new QAudioSource(d, q);
-        source_->setBufferSize(q.bytesForDuration(static_cast<qint64>(SoundCardInput::kDeviceBufferS * 1e6)));
         on_bytes_ = std::move(on_bytes);
         on_failure_ = std::move(on_failure);
-        QObject::connect(source_, &QAudioSource::stateChanged, source_, [this](QAudio::State state) {
-            if (state != QAudio::StoppedState || !source_) return;
-            const std::string why = source_error_text(source_->error());
-            if (why.empty() || !on_failure_) return;
-            const Failure failure = on_failure_;  // the handler may close this backend
-            failure(why);
-        });
+        // Qt 6.8.3 hands WASAPI the buffer's length in microseconds where IAudioClient::Initialize reads REFERENCE_TIME, 100 ns
+        // (qwindowsaudiosource.cpp, line 268): a request comes out ten times short. So ten times the bytes are asked for, and what was
+        // granted is read back (Qt reads it in the right units, line 284). A Qt that has fixed this grants about ten times the aim:
+        // then the device is opened again with the plain request.
+        const QAudioFormat q = qt_format(format);
+        if (const std::optional<std::string> why = start_source(d, q, 10.0)) return why;
+        if (buffer_s_ > 3.0 * SoundCardInput::kDeviceBufferS) {
+            close_source();
+            if (const std::optional<std::string> why = start_source(d, q, 1.0)) return why;
+        }
+        // An error after the start (a device unplugged: GetBuffer fails) leaves the source Idle with error() set and its polling
+        // stopped, and Qt's public signals say nothing (lines 126-131, 92-116): its error is looked at on a timer.
+        watch_ = new QTimer;
+        QObject::connect(watch_, &QTimer::timeout, watch_, [this] { check_error(); });
+        watch_->start(kErrorCheckMs);
+        return std::nullopt;
+    }
+
+    void close() override {
+        close_source();
+        on_bytes_ = nullptr;
+        on_failure_ = nullptr;
+    }
+
+    double buffer_s() const override { return buffer_s_; }
+    ~QtAudioInputBackend() override { close(); }
+
+private:
+    // How often a running source's error is looked at, ms. Heuristic: an unplugged device said within a quarter second.
+    static constexpr int kErrorCheckMs = 250;
+
+    std::optional<std::string> start_source(const QAudioDevice& d, const QAudioFormat& q, double factor) {
+        source_ = new QAudioSource(d, q);
+        source_->setBufferSize(q.bytesForDuration(static_cast<qint64>(factor * SoundCardInput::kDeviceBufferS * 1e6)));
+        QObject::connect(source_, &QAudioSource::stateChanged, source_, [this](QAudio::State) { check_error(); });
         io_ = source_->start();
         if (io_ == nullptr || !source_error_text(source_->error()).empty()) {
-            const std::string why = source_error_text(source_->error());
-            close();
+            const std::string why = source_ ? source_error_text(source_->error()) : std::string();
+            close_source();
             return why.empty() ? std::string("the sound device could not be opened") : why;
         }
+        buffer_s_ = static_cast<double>(source_->bufferSize()) / static_cast<double>(q.bytesForDuration(1000000));
         QObject::connect(io_, &QIODevice::readyRead, source_, [this] {
             if (!io_) return;
             const QByteArray bytes = io_->readAll();
             if (!bytes.isEmpty() && on_bytes_)
                 on_bytes_(std::span<const unsigned char>(reinterpret_cast<const unsigned char*>(bytes.constData()), static_cast<std::size_t>(bytes.size())));
+            check_error();
         });
         return std::nullopt;
     }
 
-    void close() override {
+    // Any error in any state fails the capture once, with its reason.
+    void check_error() {
+        if (!source_ || failed_) return;
+        const std::string why = source_error_text(source_->error());
+        if (why.empty() || !on_failure_) return;
+        failed_ = true;
+        const Failure failure = on_failure_;  // the handler may close this backend
+        failure(why);
+    }
+
+    void close_source() {
+        if (watch_) {
+            watch_->stop();
+            watch_->deleteLater();
+            watch_ = nullptr;
+        }
         if (source_) {
             QAudioSource* source = source_;
             source_ = nullptr;
@@ -125,13 +167,10 @@ public:
             source->stop();
             source->deleteLater();  // close() may run inside the source's own signal
         }
-        on_bytes_ = nullptr;
-        on_failure_ = nullptr;
+        buffer_s_ = 0.0;
+        failed_ = false;
     }
 
-    ~QtAudioInputBackend() override { close(); }
-
-private:
     static QAudioDevice find(const std::string& id) {
         for (const QAudioDevice& d : QMediaDevices::audioInputs())
             if (d.id().toStdString() == id) return d;
@@ -140,6 +179,9 @@ private:
 
     QAudioSource* source_ = nullptr;
     QIODevice* io_ = nullptr;
+    QTimer* watch_ = nullptr;
+    double buffer_s_ = 0.0;
+    bool failed_ = false;
     Bytes on_bytes_;
     Failure on_failure_;
 };
@@ -213,21 +255,24 @@ std::optional<std::string> WavAudioInputBackend::open(const AudioInputDevice&, c
     p->timer = new QTimer;
     p->timer->setTimerType(Qt::PreciseTimer);
     QObject::connect(p->timer, &QTimer::timeout, p->timer, [this, p, on_bytes = std::move(on_bytes)] {
-        if (quiet_after_ && played_ >= *quiet_after_) return;  // gone quiet: nothing more, no failure
         const auto due = static_cast<std::uint64_t>(static_cast<double>(p->clock.nsecsElapsed()) * 1e-9 * rate_ * speed_);
         if (due <= p->delivered) return;
+        if (quiet_) {  // gone quiet: nothing delivered, the clock goes on
+            p->delivered = due;
+            return;
+        }
         const auto frames = static_cast<std::size_t>(due - p->delivered);
         p->bytes.assign(frames * static_cast<std::size_t>(channels_) * 4, 0);
         p->one.resize(frames);
         std::size_t got = 0;
         for (int c = 0; c < channels_; ++c) {
             std::fill(p->one.begin(), p->one.end(), 0.0f);
-            const std::size_t n = p->ended ? 0 : p->channels[static_cast<std::size_t>(c)].read(p->one);
+            const std::size_t n = p->ended || zeros_ ? 0 : p->channels[static_cast<std::size_t>(c)].read(p->one);
             if (c == 0) got = n;
             for (std::size_t i = 0; i < frames; ++i)
                 std::memcpy(p->bytes.data() + (i * static_cast<std::size_t>(channels_) + static_cast<std::size_t>(c)) * 4, &p->one[i], 4);
         }
-        if (got < frames) p->ended = true;
+        if (got < frames && !zeros_) p->ended = true;
         played_ += got;
         p->delivered = due;
         on_bytes(p->bytes);
@@ -263,7 +308,7 @@ std::variant<SoundCardInput::Opened, std::string> SoundCardInput::start(const st
                "32-bit floats" + (channel == kAllChannels ? std::string() : ", with its " + channel_name(channel) + " channel") + ")";
     decoder_.emplace(format->format, format->channels, channel);
     capture_ = std::make_shared<AudioCapture>(format->rate);
-    Opened opened{capture_, *format, device_pick_names(devices)[*pick.index]};
+    Opened opened{capture_, *format, device_pick_names(devices)[*pick.index], 0.0};
     std::optional<std::string> why = backend_->open(
         device, *format,
         [this](std::span<const unsigned char> bytes) {
@@ -283,6 +328,7 @@ std::variant<SoundCardInput::Opened, std::string> SoundCardInput::start(const st
         return *why;
     }
     running_ = true;
+    opened.buffer_s = backend_->buffer_s();
     return opened;
 }
 

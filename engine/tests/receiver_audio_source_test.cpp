@@ -191,10 +191,46 @@ TEST(ReceiverAudioSource, AFailedDeviceEndsTheStreamAfterItsAudio) {
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
 }
 
-// The device's last audio, pushed just before it fails, is read before the failure ends the stream, however the reader's and the
-// device's threads interleave (the review's race, 2026-11-29: a reader that found the ring empty and then saw the failure dropped it).
-// 300 runs of a device thread pushing three blocks' worth and failing while the reader reads; each run must deliver every output the
-// audio completes.
+// The review's race (2026-11-29), made deterministic: the device's last audio and its failure arrive between the read's look at the
+// failure and its pop of the ring (the hook). Read in that order, the audio is popped and every output it completes comes before the
+// failure ends the stream. In the first order written (the ring popped, then the failure looked at; the hook between them), the
+// reader found the ring empty, then saw the failure and threw: this test failed on it with 0 samples of 7 952 (run 2026-11-29).
+TEST(ReceiverAudioSource, ADevicesLastAudioArrivingWithItsFailureIsRead) {
+    const std::size_t block = 2857;  // the analytic filter's new samples a block at 48 kHz (A.1)
+    auto capture = std::make_shared<AudioCapture>(48000);
+    ReceiverAudioSource live(capture, ReceiverTuning{}, "fake");
+    const std::size_t total = 3 * block + 619 + 1239;
+    live.set_race_hook_for_test([&] {
+        const std::vector<float> audio(total, 0.25f);
+        capture->push(audio);
+        capture->fail("gone");
+    });
+    std::size_t got = 0;
+    std::vector<Sample> out(512);
+    try {
+        for (;;) got += live.read(out, std::chrono::milliseconds(20)).count;
+    } catch (const std::runtime_error& e) {
+        EXPECT_STREQ(e.what(), "gone");
+    }
+    EXPECT_EQ(got, 3 * block - 619);
+}
+
+TEST(AudioCapture, CountsTheZerosSinceTheLastSampleThatWasNot) {
+    AudioCapture capture(8000);
+    capture.push(std::vector<float>(800, 0.0f));
+    EXPECT_EQ(capture.trailing_zeros(), 800u);  // nothing but zeros yet
+    std::vector<float> some(100, 0.0f);
+    some[39] = 1e-6f;
+    capture.push(some);
+    EXPECT_EQ(capture.trailing_zeros(), 60u);
+    capture.push(std::vector<float>(40000, 0.0f));  // more than the ring holds: lost audio counts too
+    EXPECT_EQ(capture.trailing_zeros(), 40060u);
+    capture.push(std::vector<float>{0.0f, -0.5f});
+    EXPECT_EQ(capture.trailing_zeros(), 0u);
+}
+
+// The same race left to the threads: 300 runs of a device thread pushing three blocks' worth and failing while the reader reads, each
+// delivering every output the audio completes. A smoke test: the threads seldom hit the window (the test above puts them in it).
 TEST(ReceiverAudioSource, ADevicesLastAudioIsReadBeforeItsFailure) {
     const std::size_t block = 2857;  // the analytic filter's new samples a block at 48 kHz (A.1)
     for (int run = 0; run < 300; ++run) {

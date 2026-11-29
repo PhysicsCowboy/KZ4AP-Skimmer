@@ -88,6 +88,12 @@ TEST(PickAudioDevice, OpensOnlyTheDeviceNamedExactly) {
     const DevicePick bare = pick_audio_device(devices, "Line In (USB Audio CODEC)");
     EXPECT_FALSE(bare.index);
     EXPECT_NE(bare.problem.find("Line In (USB Audio CODEC) #2"), std::string::npos);
+    // A device named literally like a generated name: that name picks neither (a stated limitation).
+    devices.push_back(device("Line In (USB Audio CODEC) #1"));
+    const DevicePick clash = pick_audio_device(devices, "Line In (USB Audio CODEC) #1");
+    EXPECT_FALSE(clash.index);
+    EXPECT_NE(clash.problem.find("more than one"), std::string::npos);
+    EXPECT_EQ(pick_audio_device(devices, "Line In (USB Audio CODEC) #2").index, 2u);
 }
 
 TEST(ChooseCaptureFormat, TheDevicesOwnFormatFirstThenStandardOnes) {
@@ -222,4 +228,23 @@ TEST(PlainDecoder, ThePassbandViewCutsTheRowInAudioOrder) {
     EXPECT_EQ(ecut.dbfs.front(), 1024.0f - 132);
     EXPECT_EQ(ecut.dbfs.back(), 1024.0f - 9);
     EXPECT_DOUBLE_EQ(engine.widget_hz(-1000.0), -1000.0 - engine.center_audio_hz);
+}
+
+// The status line's warnings for a running sound card: nothing delivered (the radio's watch), only exact zeros for 5 s, or the audio
+// received short of the clock beyond the allowance (buffer + 0.5 s + 200 ppm of the time).
+TEST(SoundCardHealth, WarnsOfSilenceZerosAndAudioLostToTheClock) {
+    EXPECT_DOUBLE_EQ(clock_shortfall_s(48000 * 10, 48000, 12.0), 2.0);
+    EXPECT_DOUBLE_EQ(clock_allowance_s(1.0, 1000.0), 1.0 + 0.5 + 0.2);
+    EXPECT_TRUE(sound_card_warnings(false, 0.0, 480000, 0, 48000, 0.3, 1.5).empty());
+    const auto silent = sound_card_warnings(true, 7.0, 480000, 0, 48000, 7.0, 1.5);
+    ASSERT_EQ(silent.size(), 1u);  // the silence, not the clock as well
+    EXPECT_EQ(silent[0], "THE SOUND CARD HAS DELIVERED NOTHING FOR 7 s");
+    const auto zeros = sound_card_warnings(false, 0.0, 480000, 48000 * 5, 48000, 0.0, 1.5);
+    ASSERT_EQ(zeros.size(), 1u);
+    EXPECT_NE(zeros[0].find("only zeros (5 s): muted, or blocked in Windows' privacy settings?"), std::string::npos);
+    EXPECT_TRUE(sound_card_warnings(false, 0.0, 480000, 48000 * 5 - 1, 48000, 0.0, 1.5).empty());  // 1 sample short of 5 s
+    EXPECT_TRUE(sound_card_warnings(false, 0.0, 0, 0, 48000, 0.0, 1.5).empty());                   // nothing yet: the watch's
+    const auto lost = sound_card_warnings(false, 0.0, 480000, 0, 48000, 2.25, 1.5);
+    ASSERT_EQ(lost.size(), 1u);
+    EXPECT_NE(lost[0].find("2.25 s behind the clock"), std::string::npos);
 }

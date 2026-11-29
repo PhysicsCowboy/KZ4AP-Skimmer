@@ -40,6 +40,8 @@ public:
     // if it stops by itself, its reason to on_failure. Returns why it could not open, or none.
     virtual std::optional<std::string> open(const AudioInputDevice& device, const CaptureFormat& format, Bytes on_bytes, Failure on_failure) = 0;
     virtual void close() = 0;
+    // The device's own buffer as granted when it opened, s (0 when not known).
+    virtual double buffer_s() const { return 0.0; }
 };
 
 // A new backend each call: one for each input and one for each listing (coordinator's ruling, 2026-11-29: nothing shared).
@@ -67,8 +69,11 @@ public:
     std::uint64_t played() const { return played_; }
     // Opens so far: tests check that a refused start opened nothing.
     int opens() const { return opens_; }
-    // After `after` frames of the file, stop delivering anything, as a device that goes quiet does (none: never).
-    void go_quiet_after(std::optional<std::uint64_t> after) { quiet_after_ = after; }
+    double buffer_s() const override { return kPieceS; }
+    // Deliver nothing, as a device that goes quiet does, until set false (the file then goes on from where the clock has reached).
+    void set_quiet(bool quiet) { quiet_ = quiet; }
+    // Deliver exact zeros, as a muted or privacy-blocked input does, until set false.
+    void set_zeros(bool zeros) { zeros_ = zeros; }
 
 private:
     struct Player;
@@ -78,16 +83,18 @@ private:
     std::unique_ptr<Player> player_;
     std::uint64_t played_ = 0;
     int opens_ = 0;
-    std::optional<std::uint64_t> quiet_after_;
+    bool quiet_ = false, zeros_ = false;
 };
 
 class SoundCardInput : public QObject {
     Q_OBJECT
 
 public:
-    // The device's own buffer asked for, s. Heuristic: 0.5 s, fifty 10 ms WASAPI periods, so that the GUI's thread, which hears the
-    // device, may be busy that long without a loss; the latency it adds is at most that, small beside the decoder's (section 9).
-    static constexpr double kDeviceBufferS = 0.5;
+    // The device's own buffer aimed at, s (the one granted is read back: Opened::buffer_s). Heuristic: 1 s. Qt's Windows source reads
+    // the device only when its buffer is half full (qwindowsaudiosource.cpp, 6.8.3, lines 167-171), so the GUI's thread, which hears the
+    // device, may stall for about half the buffer without a loss; the latency it adds is about as much, beside the decoder's second
+    // (section 9).
+    static constexpr double kDeviceBufferS = 1.0;
 
     // backends: makes this input's own backend, once, now.
     explicit SoundCardInput(const AudioInputBackendFactory& backends, QObject* parent = nullptr);
@@ -99,6 +106,7 @@ public:
         std::shared_ptr<AudioCapture> capture;
         CaptureFormat format;
         std::string device;  // its name as picked (device_pick_names)
+        double buffer_s = 0.0;  // the device's own buffer as granted, s (0 when not known)
     };
     // Opens the device picked by `name` (pick_audio_device: exactly that name; " #k" for one of several of a name) for `channel`
     // (kAllChannels: the mean of all). The capture's audio then comes as the device delivers it. Returns why it could not.

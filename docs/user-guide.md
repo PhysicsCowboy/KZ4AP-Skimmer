@@ -146,7 +146,11 @@ It also runs one receiver-audio input at a time: a second **Start receiver
 audio**, in another window, is refused. Another program using the radio is not
 seen, nor is a second copy of this program (one started with `--plain` apart
 from the skimmer, for example). Closing the skimmer's window closes the plain
-decoders it opened. If the sound card delivers nothing for 5 s, the line says so.
+decoders it opened. The line also gives the sound card's buffer as Windows granted it
+(about 1 s), and says so if the sound card delivers nothing for 5 s, sends only
+zeros for 5 s (muted, or blocked in Windows' privacy settings: Settings,
+Privacy, Microphone), or has delivered less audio than the clock says it should
+(audio lost).
 
 Levels and SNRs on receiver audio are the receiver's, after its gain, filter and
 AGC: they are not comparable with the SDR's, even in the same bandwidth. dBFS is

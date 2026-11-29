@@ -8,6 +8,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace kz4ap {
 
@@ -33,7 +34,12 @@ AudioCapture::AudioCapture(int audio_rate)
     : rate_(checked_rate(audio_rate)), ring_(static_cast<std::size_t>(std::ceil(kRingS * audio_rate))) {}
 
 void AudioCapture::push(std::span<const float> mono) {
-    received_.fetch_add(mono.size(), std::memory_order_relaxed);
+    const std::uint64_t before = received_.fetch_add(mono.size(), std::memory_order_relaxed);
+    for (std::size_t i = mono.size(); i > 0; --i)
+        if (mono[i - 1] != 0.0f) {
+            nonzero_end_.store(before + i, std::memory_order_relaxed);
+            break;
+        }
     start_.on_block(mono.size(), rate_, system_unix_ms);
     const std::size_t taken = ring_.push(mono);
     if (taken < mono.size()) {
@@ -90,6 +96,7 @@ IqRead ReceiverAudioSource::read(std::span<Sample> out, std::chrono::millisecond
         // The failure is looked at before the ring: the device pushes its last audio before it fails, so a failure seen here means
         // that audio is in the ring for the pop below, and an empty pop after it means everything delivered has been read.
         const std::optional<std::string> failed = capture_->failure();
+        if (race_hook_) std::exchange(race_hook_, nullptr)();
         const std::size_t got = capture_->pop(audio_);
         if (got > 0) {
             analytic_.push(std::span<const float>(audio_).first(got), ready_);

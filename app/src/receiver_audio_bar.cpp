@@ -152,6 +152,8 @@ void ReceiverAudioBar::set_status(const QString& text, bool problem) {
     status_->setToolTip(text);
 }
 
+QString ReceiverAudioBar::status_text() const { return status_->toolTip(); }
+
 void ReceiverAudioBar::list_devices() {
     const QString was = device_->currentText();
     const std::vector<AudioInputDevice> devices = list_();

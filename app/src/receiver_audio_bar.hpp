@@ -45,6 +45,7 @@ public:
     void set_running(bool running);
     // The status beside the button: what runs, or why it does not (problem: shown bold).
     void set_status(const QString& text, bool problem = false);
+    QString status_text() const;
     // Fills the device box from the system's list now (List devices does this).
     void list_devices();
 

@@ -117,6 +117,8 @@ public:
     void set_radio_factory(RadioFactory factory) { radio_factory_ = std::move(factory); }
     bool radio_running() const { return radio_on_; }
     bool receiver_audio_running() const { return rx_on_; }
+    // The receiver-audio line as shown now (refreshed about once a second).
+    QString receiver_audio_status() const;
     // Opens a plain decoder's window, closed with this one (the Plain decoder... button).
     PlainWindow* open_plain_window();
     ~MainWindow() override;
@@ -322,6 +324,8 @@ private:
     std::vector<QPointer<QWidget>> plain_windows_;  // the plain decoders this window opened
     std::unique_ptr<SoundCardInput> sound_input_;
     std::shared_ptr<AudioCapture> rx_capture_;
+    double rx_buffer_s_ = 0.0;  // the sound card's own buffer as granted, s
+    QElapsedTimer rx_clock_;     // since receiver audio started: the clock check's
     std::optional<ReceiverTuning> stream_tuning_;
     // Receiver audio's waterfall: the passband's part of the span, in the engine's order (RF rising to the right); none for I/Q.
     std::optional<PassbandView> rx_view_;

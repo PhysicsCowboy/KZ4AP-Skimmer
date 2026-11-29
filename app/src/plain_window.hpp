@@ -19,6 +19,7 @@
 
 #include "kz4ap/stream_runner.hpp"
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QString>
 
@@ -64,6 +65,8 @@ public:
     // The sound device the controls name. False, having said why, if it cannot (the SDR running in this program, among others).
     bool start_sound_card();
     bool sound_card_running() const { return live_; }
+    // The status line as shown now (refreshed about once a second).
+    QString status_text() const;
 
 private:
     struct Pane {
@@ -97,7 +100,9 @@ private:
     PlainAutomation automation_;
     Startup startup_;
     AudioInputBackendFactory backends_;
-    DeliveryWatch delivery_;  // the sound card's deliveries, as the radio's (core/delivery_watch.hpp)
+    DeliveryWatch delivery_;
+    QElapsedTimer clock_;     // since the sound card started: the clock check's
+    double buffer_s_ = 0.0;   // the sound card's own buffer as granted, s  // the sound card's deliveries, as the radio's (core/delivery_watch.hpp)
     QString channel_note_;    // a file's channel, when it is not the one the Channel box names
     std::unique_ptr<SoundCardInput> input_;
     std::shared_ptr<AudioCapture> capture_;
