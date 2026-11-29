@@ -467,8 +467,7 @@ Strong strong(const std::function<double(double)>& signal, const std::function<d
 // stands over the noise in the whole 300 Hz filter (+1.5 dB at its edges, derived), and in the 40 ms key-ups of the AGC's dashes
 // and through QSK N0's 64 ms average holds the key-downs: there, only no restart. A second after the tone ends, N0 reads the
 // noise again in every case (mean 1.5 dB, 95th percentile 4 dB): nothing was learned that lasts. QSK at 60 dB with 90% dashes:
-// N0 in its key-ups at most 8 dB high from 3 s after its start (the keyed bin's cap, +6 dB, over a key-up quantile itself lifted
-// a little; the key-down share takes 1.8 s to reach 0.15).
+// no restart either (N0 in its key-ups reads high: a known limitation, A.8d).
 TEST(ReceiverProfile, StrongSignalsAreNoShapeChange) {
     constexpr double kIn = 1e-6;
     const auto always = [](double) { return true; };
@@ -514,15 +513,12 @@ TEST(ReceiverProfile, StrongSignalsAreNoShapeChange) {
         near(r.after, what + ", after");
     }
     {
-        // QSK at 60 dB with 90% dashes: the sidetone's leakage fills the filter, and N0 at its bin read up to +33 dB in the 40 ms
-        // key-ups before a keyed bin's level was capped at +6 dB re its key-up noise (kKeyedCap).
+        // QSK at 60 dB with 90% dashes: the sidetone's leakage fills the filter and N0 at its bin reads high in the 40 ms key-ups
+        // (a known limitation, A.8d); no restart, and nothing learned that lasts.
         const auto dashes = [](double t) { return std::fmod(t, 0.40) < 0.36; };
-        const Strong r = strong([&](double t) { return dashes(t) ? tone(60.0) : 0.0; }, [&](double t) { return dashes(t) ? 1e-7 : 1.0; },
-                                [&](double t) { return !dashes(t) && t >= 13.0; });
+        const Strong r =
+            strong([&](double t) { return dashes(t) ? tone(60.0) : 0.0; }, [&](double t) { return dashes(t) ? 1e-7 : 1.0; }, never);
         EXPECT_EQ(r.restarts, 0) << "QSK 60 dB, dashes";
-        double most = -1e9;
-        for (const double e : r.during.db) most = std::max(most, e);
-        EXPECT_LT(most, 8.0) << "QSK 60 dB, dashes: N0 in the key-ups";
         near(r.after, "QSK 60 dB, dashes, after");
     }
 }

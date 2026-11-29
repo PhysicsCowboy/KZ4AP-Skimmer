@@ -61,7 +61,6 @@ constexpr double kSkirt = 0.05;  // a lift of a twentieth of the noise: half the
 // Stage 4: R(k) leaves out a tonal bin and those a tonal bin's leakage lifts by a quarter of their noise or more (1 dB: a bin
 // lifted less reads its a / S_n at most 1 dB high): heuristic.
 constexpr double kRegionLift = 0.25;
-constexpr double kKeyedCap = 4.0;  // a keyed bin's level at most +6 dB re its key-up noise (profile_level): heuristic
 
 bool positive_and_finite(double x) { return x > 0.0 && std::isfinite(x); }
 
@@ -504,12 +503,7 @@ double HissEstimator::profile_level(int index, std::vector<double>& scratch, boo
     const std::size_t rank = rank_of(count) - 1;
     std::nth_element(scratch.begin(), scratch.begin() + static_cast<std::ptrdiff_t>(rank), scratch.end());
     const std::vector<double>& bias = fast ? rank_bias_fast_ : rank_bias_;
-    const double level = center * scratch[rank] / (count < bias.size() ? bias[count] : 1.0);
-    // A keyed bin's level is at most kKeyedCap x its key-up noise (S_n / xi): where a strong station's leakage fills the region (a
-    // QSK sidetone 60 dB over the noise, its 90% dashes: +33 dB at the sidetone's bin before), its own key-ups still say what the
-    // noise is. kKeyedCap = 4 (+6 dB): heuristic.
-    const auto u = static_cast<std::size_t>(index);
-    return keyed_[u] > kKeyedBin ? std::min(level, kKeyedCap * profile_noise_[u] / profile_xi_) : level;
+    return center * scratch[rank] / (count < bias.size() ? bias[count] : 1.0);
 }
 
 std::size_t HissEstimator::rank_of(std::size_t count) const {
