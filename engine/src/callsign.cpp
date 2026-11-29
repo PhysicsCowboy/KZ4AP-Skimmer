@@ -1237,23 +1237,38 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             direct = true;
             // A longer copy of it right beside it, past stray E, T, I (ReadOptions::pair_copies): one call sent twice, this copy short.
             // The word is also read as that call at its own times, a stripped reading; its role and marks those of the two copies' run.
-            const auto here = parse_call(w);
-            if (options.pair_copies != 0 && here && out.size() > before_emit) {
-                // One over: the pause between the two copies at most pair_max_gap_spaces word spaces (7 dits each, the dit this word's
-                // duration over its length in dits, as cq_max_gap_spaces); an untimed word sets no bound.
-                const double dits = morse_dits(w);
-                const double space_s = dits > 0.0 ? 7.0 * (words[i].end_s - words[i].start_s) / dits : 0.0;
-                const auto one_over = [&](std::size_t j) {
+            if (options.pair_copies != 0 && out.size() > before_emit) {
+                // Whether the whole word f and the word l are a short copy and a longer one in one over: l a call that starts with f's
+                // and adds a tail, no sign-off glued on (KA1RXK: the K or KN off, a call; is_sign_off, the strip of a last K), the pause
+                // between them at most pair_max_gap_spaces word spaces (7 dits each, the dit f's duration over its length in dits; an
+                // untimed word sets no bound).
+                const auto pairable = [&](std::size_t f, std::size_t l) {
+                    if (f == none || l == none) return false;
+                    const auto short_copy = parse_call(words[f].text);
+                    const auto long_copy = parse_call(words[l].text);
+                    if (!short_copy || !long_copy || long_copy->base == short_copy->base) return false;
+                    const std::string& lt = words[l].text;
+                    for (std::size_t n = 1; n <= 2 && n < lt.size(); ++n)
+                        if (is_sign_off(std::string_view(lt).substr(lt.size() - n)) && parse_call(lt.substr(0, lt.size() - n))) return false;
+                    if (!adds_tail(long_copy->base, short_copy->base) &&
+                        !(options.pair_copies >= 2 && adds_tiny_tail(long_copy->base, short_copy->base)))
+                        return false;
+                    const double dits = morse_dits(words[f].text);
+                    const double space_s = dits > 0.0 ? 7.0 * (words[f].end_s - words[f].start_s) / dits : 0.0;
                     if (!(space_s > 0.0) || !std::isfinite(space_s) || options.pair_max_gap_spaces <= 0.0) return true;
-                    const double gap_s = j < i ? words[i].start_s - words[j].end_s : words[j].start_s - words[i].end_s;
+                    const double gap_s = f < l ? words[l].start_s - words[f].end_s : words[f].start_s - words[l].end_s;
                     return gap_s <= options.pair_max_gap_spaces * space_s;
                 };
+                // The longer copy's one partner: the short copy before it, else the one after it; none when the same short copy stands
+                // on both sides of it (K3XY K3XYN K3XY: the longer is the junk). A longer word takes one paired reading at most.
+                const auto partner = [&](std::size_t l) {
+                    const std::size_t before_l = prev_index(l), after_l = next_index(l + 1);
+                    const bool pb = pairable(before_l, l), pa = pairable(after_l, l);
+                    if (pb && pa && words[before_l].text == words[after_l].text) return none;
+                    return pb ? before_l : (pa ? after_l : none);
+                };
                 for (const std::size_t j : {prev_index(i), next_index(i + 1)}) {
-                    if (j == none || !one_over(j)) continue;
-                    const auto there = parse_call(words[j].text);
-                    if (!there || there->base == here->base) continue;
-                    const bool tail = adds_tail(there->base, here->base) || (options.pair_copies >= 2 && adds_tiny_tail(there->base, here->base));
-                    if (!tail) continue;
+                    if (j == none || partner(j) != i) continue;
                     const std::size_t lo = std::min(i, j), hi = std::max(i, j) + 1;
                     const std::size_t at = out.size();
                     emit(words[j].text, Reading::Stripped, i, i + 1, role_with(before(lo), after(hi), true, lo), false);
@@ -1665,7 +1680,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_lookback_gap_spaces = std::max(0.0, config_.cq_lookback_gap_spaces);
     options.join_longest = static_cast<int>(config_.join_longest);
     options.pair_copies = config_.pair_copies == 0.0 ? 0 : (config_.extension_tiny_tail != 0.0 ? 2 : 1);
-    options.pair_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
+    options.pair_max_gap_spaces = std::max(0.0, config_.pair_max_gap_spaces);
     // The joins of the five words before, which may reach into the words now read (CallSearchConfig::join_reread): a join takes at
     // most five words after its first.
     std::size_t read_from = from;

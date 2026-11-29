@@ -5239,6 +5239,88 @@ TEST(CqFalse2, NoPairWithAnotherCallASignOffOrAWordBetween) {
     EXPECT_EQ(seen, 1);
 }
 
+TEST(CqFalse2, ALongerCopyTakesOnePairedReadingAtMost) {
+    // (a) A longer word between two different short copies of it in one over (K3X K3XYN K3XY, each a call it extends) takes one
+    // paired reading, the one before it; (b) with the same short copy on both sides (K3XY K3XYN K3XY) it takes none: the call sent
+    // twice around a junk word; (c) a sign-off glued on the longer copy (KA1RXK: KA1RX and K) gives none.
+    const auto pairs = [](const std::string& text, const std::string& base) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.pair_copies = 2;
+        std::vector<CallReading> out;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.paired && r.base == base) out.push_back(r);
+        return out;
+    };
+    const auto a = pairs("DE K3X K3XYN K3XY K ", "K3XYN");
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_NEAR(a[0].start_s, 0.3, 1e-9);  // K3X's times
+    EXPECT_TRUE(pairs("DE K3XY K3XYN K3XY K ", "K3XYN").empty());
+    EXPECT_TRUE(pairs("DE KA1R KA1RXK ", "KA1RXK").empty());
+    EXPECT_TRUE(pairs("DE KA1R KA1RXKN ", "KA1RXKN").empty());
+    EXPECT_EQ(pairs("DE KA1R KA1RX ", "KA1RX").size(), 1u);  // without the sign-off, a pair
+}
+
+TEST(CqFalse2, AJunkWordBetweenTwoCopiesDoesNotTakeTheRow) {
+    // The review's case: DE K3XY K3XYN K3XY K, then DE K3XY K3XY K. Off, K3XY is listed and K3XYN not; with pair_copies, before the
+    // guards, K3XYN took two paired readings (1 + 0.5 + 0.5 = 2 points) and the row. Now it takes none.
+    const auto run = [](double pair) {
+        CallSearchConfig config;
+        config.pair_copies = pair;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE K3XY K3XYN K3XY K ", 0.0);
+        s->text(1, 1000.0, "DE K3XY K3XY K ", 30.0);
+        s->search.advance(300.0);
+        return s;
+    };
+    for (const double pair : {0.0, 1.0}) {
+        EXPECT_NE(run(pair)->row("K3XY"), nullptr) << pair;
+        EXPECT_EQ(run(pair)->row("K3XYN"), nullptr) << pair;
+    }
+    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0), "K3XYN"), 1.0);
+}
+
+TEST(CqFalse2, AShortCopyBesideAJunkWordCostsTheCallItsRow) {
+    // The option's known cost (W4AG on the 25, OH5F and JA3MO on D1b): DE K3XY K3XYN K, then DE K3XY K once. Off, K3XY is listed (2
+    // points). With pair_copies, K3XYN's 1 + 0.5 on the carrier reach covers_own_points and K3XY's 1 of its own: K3XY is held, and
+    // neither is listed. Read clean twice more, K3XY keeps its row.
+    const auto run = [](double pair, int clean) {
+        CallSearchConfig config;
+        config.pair_copies = pair;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE K3XY K3XYN K ", 0.0);
+        for (int i = 0; i < clean; ++i) s->text(1, 1000.0, "DE K3XY K ", 30.0 + 30.0 * i);
+        s->search.advance(300.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0, 1)->row("K3XY"), nullptr);
+    EXPECT_EQ(run(1.0, 1)->row("K3XY"), nullptr);
+    EXPECT_EQ(run(1.0, 1)->row("K3XYN"), nullptr);
+    EXPECT_NE(run(1.0, 3)->row("K3XY"), nullptr);
+}
+
+TEST(CqFalse2, OneTailIsTheExtensionRulesNotThePools) {
+    // tails_hold needs two tails: one alone is the extension rule's, at its own ratio. K3XYN signs three times on track 1 and K3XY is
+    // read in the same transmissions on track 2 (shared, so not its own) and once alone: by points K3XY 4 beats K3XYN 3. With
+    // extension_ratio 4 the extension rule holds nothing (3 < 4 x 1); a pool of the one tail would (3 >= 1.5 x 1): K3XY keeps its row.
+    CallSearchConfig config;
+    config.tail_pool = 1.0;
+    config.extension_ratio = 4.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 1002.0);
+    for (int i = 0; i < 3; ++i) {
+        s.text(1, 1000.0, "CQ K3XYN CQ ", 30.0 * i);
+        s.text(2, 1002.0, "CQ K3XY CQ ", 30.0 * i);
+    }
+    s.text(2, 1002.0, "CQ K3XY CQ ", 100.0);
+    s.search.advance(400.0);
+    EXPECT_NE(s.row("K3XY"), nullptr);
+}
+
 TEST(CqFalse2, OneLetterTailsTogetherHoldTheShorterCall) {
     // K3XYT's last letter read three ways, N, M and T, one over each (CQ K3XYN CQ ...), and twice lost (CQ K3XY CQ). Off, K3XY has 2
     // whole words and K3XYT's stripped reading (2.5, signed) and is listed; no single tail reaches covers_own_points. With tail_pool
@@ -5348,6 +5430,7 @@ TEST(CqFalse2, TheDefaults) {
     EXPECT_EQ(c.head_ratio, 0.0);
     EXPECT_EQ(c.cq_place_points, 0.0);
     EXPECT_EQ(c.cq_place_repeats, 0.0);
+    EXPECT_EQ(c.pair_max_gap_spaces, 10.0);
     EXPECT_EQ(ReadOptions{}.pair_copies, 0);
 }
 
