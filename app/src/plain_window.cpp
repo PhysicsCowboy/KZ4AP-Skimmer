@@ -5,6 +5,7 @@
 #include "kz4ap/file_iq_source.hpp"
 #include "kz4ap/receiver_audio_source.hpp"
 #include "kz4ap/spectrum.hpp"
+#include "kz4ap/wav_reader.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -55,12 +56,12 @@ constexpr int kWaterfallPx = 150;
 }  // namespace
 
 PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation automation, Startup startup,
-                         std::shared_ptr<AudioInputBackend> backend)
+                         AudioInputBackendFactory backends)
     : decoder_name_(std::move(decoder_name)),
       threads_(threads),
       automation_(std::move(automation)),
       startup_(std::move(startup)),
-      backend_(std::move(backend)) {
+      backends_(std::move(backends)) {
     setWindowTitle(tr("KZ4AP plain decoder"));
     resize(1000, 600);
 
@@ -81,7 +82,7 @@ PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation 
     files->addWidget(count_box_);
     connect(count_box_, &QComboBox::currentIndexChanged, this, [this] { set_pane_count(count_box_->currentData().toInt()); });
 
-    bar_ = new ReceiverAudioBar(this, [this] { return backend_->devices(); }, false);
+    bar_ = new ReceiverAudioBar(this, [this] { return backends_()->devices(); }, false);
     bar_->set_choices(startup_.start);
     connect(bar_, &ReceiverAudioBar::startStopPressed, this, [this] {
         if (live_) {
@@ -206,9 +207,18 @@ bool PlainWindow::open_file(const QString& path) {
     const ReceiverTuning tuning = bar_->tuning();
     try {
         check_receiver_tuning(tuning);
+        // The channel the box names; Both reads the left; a file without that channel (Right on a mono file) its first, said below.
+        const std::filesystem::path file(path.toStdWString());
+        const int channels = wav_channels(file);
+        int channel = std::max(0, bar_->channel());
+        channel_note_.clear();
+        if (bar_->channel() == kAllChannels && channels > 1) channel_note_ = tr("the left channel (Both reads the left of a file)");
+        if (channel >= channels) {
+            channel_note_ = tr("its only channel (the file has %1, the Channel box says %2)").arg(channels).arg(QString::fromStdString(channel_name(bar_->channel())));
+            channel = 0;
+        }
         auto source = std::make_unique<FileIqSource>(
-            std::filesystem::path(path.toStdWString()), 0.0, receiver_center_hz(tuning),
-            RecordingOptions{.mirror = tuning.lower_sideband, .input = RecordingInput::Audio, .audio_channel = std::max(0, bar_->channel())});
+            file, 0.0, receiver_center_hz(tuning), RecordingOptions{.mirror = tuning.lower_sideband, .input = RecordingInput::Audio, .audio_channel = channel});
         source->set_speed(automation_.speed);
         stop_all();
         capture_.reset();
@@ -216,7 +226,8 @@ bool PlainWindow::open_file(const QString& path) {
         file_ = path;
         startup_.start.recording_folder = QFileInfo(path).absolutePath().toStdString();
         start_stream(std::move(source), tuning, false);
-        bar_->set_status(tr("Playing %1").arg(QFileInfo(path).fileName()));
+        bar_->set_status(channel_note_.isEmpty() ? tr("Playing %1").arg(QFileInfo(path).fileName())
+                                                 : tr("Playing %1, %2").arg(QFileInfo(path).fileName(), channel_note_));
         return true;
     } catch (const std::exception& e) {
         report_problem(tr("Cannot open %1: %2").arg(path, QString::fromStdString(e.what())));
@@ -225,7 +236,7 @@ bool PlainWindow::open_file(const QString& path) {
 }
 
 bool PlainWindow::start_sound_card() {
-    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio)) {
+    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio, this)) {
         report_problem(tr("Receiver audio did not start: %1").arg(QString::fromStdString(*why)));
         return false;
     }
@@ -238,7 +249,7 @@ bool PlainWindow::start_sound_card() {
     }
     stop_all();
     if (!input_) {
-        input_ = std::make_unique<SoundCardInput>(backend_);
+        input_ = std::make_unique<SoundCardInput>(backends_);
         connect(input_.get(), &SoundCardInput::failed, this, [this](const QString& why) { problem_ = why; });
     }
     auto opened = input_->start(bar_->device_name(), bar_->channel());
@@ -249,6 +260,7 @@ bool PlainWindow::start_sound_card() {
     const SoundCardInput::Opened& o = std::get<SoundCardInput::Opened>(opened);
     capture_ = o.capture;
     file_.clear();
+    channel_note_.clear();
     device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(bar_->channel())).toLower())
                   .arg(o.format.rate / 1000.0);
     live_ = true;
@@ -296,6 +308,7 @@ void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverT
                                                                               : tr("Audio frequency (kHz)"));
     ended_ = false;
     problem_.clear();
+    delivery_ = DeliveryWatch{};
     setWindowTitle(tr("KZ4AP plain decoder - %1").arg(QString::fromStdString(source->description())));
     const double hop_s = (fft_size / 2.0) / rate;
     feed_ = std::make_unique<DisplayFeed>(frames_per_row_for(kRowPeriodS, hop_s));
@@ -342,6 +355,7 @@ void PlainWindow::on_tick() {
     for (const WaterfallRow& row : batch.rows) rows.push_back(view_.cut(row));
     waterfall_->add_rows(std::move(rows));
     table_.advance(status.stream_s);
+    if (live_ && capture_) delivery_.update(capture_->received(), status.wall_s);
     for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { table_.apply(event); }, update);
     const bool ended = status.state == StreamStatus::State::Finished || status.state == StreamStatus::State::Failed;
     if (ended && !ended_) {
@@ -419,6 +433,7 @@ void PlainWindow::update_markers() {
 void PlainWindow::update_status(const StreamStatus& status) {
     QString line = tr("Stream %1 s").arg(status.stream_s, 0, 'f', 1);
     if (live_ && capture_) {
+        if (delivery_.stalled()) line += tr("; THE SOUND CARD HAS DELIVERED NOTHING FOR %1 s").arg(delivery_.silent_s(), 0, 'f', 0);
         line += tr("; from %1").arg(device_);
         if (capture_->overruns() > 0)
             line += tr("; lost %1 s in %2 gaps (the pipeline fell behind)")
@@ -426,6 +441,7 @@ void PlainWindow::update_status(const StreamStatus& status) {
                         .arg(capture_->overruns());
     } else if (!file_.isEmpty()) {
         line += tr("; %1").arg(QFileInfo(file_).fileName());
+        if (!channel_note_.isEmpty()) line += tr(", %1").arg(channel_note_);
     }
     line += tr("; SNRs and levels are receiver-audio values");
     stream_label_->setText(line);
@@ -479,6 +495,7 @@ void PlainWindow::write_report(const StreamStatus& status) {
         out << "receiver_audio_received_samples: " << capture_->received() << "\n";
         out << "receiver_audio_lost_samples: " << capture_->dropped() << "\n";
         out << "receiver_audio_overruns: " << capture_->overruns() << "\n";
+        out << "receiver_audio_silent_s: " << delivery_.silent_s() << "\n";
     }
     out << "problem: " << problem_ << "\n";
     for (int i = 0; i < pane_count_; ++i) {

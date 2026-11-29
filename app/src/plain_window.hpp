@@ -6,6 +6,7 @@
 #pragma once
 
 #include "app_settings.hpp"
+#include "delivery_watch.hpp"
 #include "display_feed.hpp"
 #include "main_window.hpp"
 #include "plain_decoder.hpp"
@@ -53,13 +54,16 @@ class PlainWindow : public QMainWindow {
 public:
     // decoder_name: front_end_from_name's (checked by the caller); threads: EngineConfig::worker_threads. startup.start's receiver-audio
     // choices set the controls; with startup.store enabled they are saved when the window closes (the run started as --plain).
-    PlainWindow(std::string decoder_name, int threads, PlainAutomation automation, Startup startup, std::shared_ptr<AudioInputBackend> backend);
+    // backends: makes this window's sound-card backends, its own (sound_card_input.hpp).
+    PlainWindow(std::string decoder_name, int threads, PlainAutomation automation, Startup startup, AudioInputBackendFactory backends);
     ~PlainWindow() override;
 
-    // A WAV file of receiver audio (its channel as the Channel box says; Both reads the left one). False, having said why, if it cannot.
+    // A WAV file of receiver audio (its channel as the Channel box says; Both reads the left one, and a file of one channel that one,
+    // the status line saying so). False, having said why, if it cannot.
     bool open_file(const QString& path);
     // The sound device the controls name. False, having said why, if it cannot (the SDR running in this program, among others).
     bool start_sound_card();
+    bool sound_card_running() const { return live_; }
 
 private:
     struct Pane {
@@ -92,7 +96,9 @@ private:
     int threads_;
     PlainAutomation automation_;
     Startup startup_;
-    std::shared_ptr<AudioInputBackend> backend_;
+    AudioInputBackendFactory backends_;
+    DeliveryWatch delivery_;  // the sound card's deliveries, as the radio's (core/delivery_watch.hpp)
+    QString channel_note_;    // a file's channel, when it is not the one the Channel box names
     std::unique_ptr<SoundCardInput> input_;
     std::shared_ptr<AudioCapture> capture_;
     QString device_;      // the device's name and format while it runs

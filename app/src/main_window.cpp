@@ -78,7 +78,7 @@ constexpr double kCallLabelRecentS = 16.0;
 }  // namespace
 
 MainWindow::MainWindow(std::string decoder_name, int threads, Automation automation, Startup startup,
-                       std::shared_ptr<AudioInputBackend> audio_backend)
+                       AudioInputBackendFactory audio_backends)
     : decoder_name_(std::move(decoder_name)),
       speed_(startup.start.speed),
       threads_(threads),
@@ -86,7 +86,8 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
       startup_(std::move(startup)),
       recording_folder_(QString::fromStdString(startup_.start.recording_folder)),
       decoder_only_(startup_.start.decoder_only),
-      audio_backend_(std::move(audio_backend)) {
+      audio_backends_(std::move(audio_backends)),
+      radio_factory_([](const SdrplaySettings& s) { return std::unique_ptr<IqSource>(std::make_unique<SdrplaySource>(s)); }) {
     const UserChoices& start = startup_.start;
     setWindowTitle(tr("KZ4AP Skimmer"));
     resize(1360, 900);
@@ -173,7 +174,7 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     if_gain_box_->setValue(start.if_gain_reduction_db);
     lna_box_->setValue(start.lna_state);
     // Receiver audio's rows under the radio's: the sound devices listed only when the user asks, one opened only when started.
-    rx_bar_ = new ReceiverAudioBar(this, [this] { return audio_backend_->devices(); }, true);
+    rx_bar_ = new ReceiverAudioBar(this, [this] { return audio_backends_()->devices(); }, true);
     rx_bar_->set_choices(start);
     connect(rx_bar_, &ReceiverAudioBar::startStopPressed, this, [this] {
         if (rx_on_) {
@@ -909,7 +910,7 @@ void MainWindow::download_known_calls() {
 
 bool MainWindow::start_radio() {
     // Not while receiver audio runs, in this window or another (owner, 2026-11-28: one antenna): what runs goes on.
-    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::Sdr)) {
+    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::Sdr, this)) {
         report_failure(tr("The radio did not start: %1").arg(QString::fromStdString(*why)));
         return false;
     }
@@ -922,7 +923,7 @@ bool MainWindow::start_radio() {
         settings.sample_rate = rate_box_->currentData().toInt();
         settings.if_gain_reduction_db = if_gain_box_->value();
         settings.lna_state = lna_box_->value();
-        auto source = std::make_unique<SdrplaySource>(settings);
+        std::unique_ptr<IqSource> source = radio_factory_(settings);
         current_path_.clear();
         origin_s_ = 0.0;
         radio_on_ = true;
@@ -961,7 +962,7 @@ void MainWindow::sync_live_inputs() {
 bool MainWindow::start_receiver_audio() {
     // Not while the SDR runs, in this window or another (owner, 2026-11-28: "We can't do receiver audio while you use the SDR, I only
     // have the one antenna."): what runs goes on.
-    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio)) {
+    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio, this)) {
         rx_problem_ = QString::fromStdString(*why);
         update_rx_status();
         report_failure(tr("Receiver audio did not start: %1").arg(rx_problem_));
@@ -979,7 +980,7 @@ bool MainWindow::start_receiver_audio() {
     stop_stream();
     radio_on_ = false;
     if (!sound_input_) {
-        sound_input_ = std::make_unique<SoundCardInput>(audio_backend_);
+        sound_input_ = std::make_unique<SoundCardInput>(audio_backends_);
         connect(sound_input_.get(), &SoundCardInput::failed, this, [this](const QString& why) {
             rx_problem_ = why;
             transport_log_ << QStringLiteral("receiver audio: failed: %1").arg(why);
@@ -1035,25 +1036,30 @@ void MainWindow::update_rx_status() {
         return;
     }
     QString line = tr("From %1").arg(rx_device_);
+    // As the radio's: a device can stop without a word (unplugged in a way the system does not report, a driver's stall).
+    const bool silent = delivery_.stalled();
+    if (silent) line = tr("THE SOUND CARD HAS DELIVERED NOTHING FOR %1 s; ").arg(delivery_.silent_s(), 0, 'f', 0) + line;
     if (rx_capture_) {
         const double rate = rx_capture_->audio_rate();
         if (rx_capture_->overruns() > 0)
             line += tr("; lost %1 s in %2 gaps (the pipeline fell behind)").arg(static_cast<double>(rx_capture_->dropped()) / rate, 0, 'f', 2).arg(rx_capture_->overruns());
     }
     if (!rx_problem_.isEmpty()) line += tr("; %1").arg(rx_problem_);
-    rx_bar_->set_status(line, !rx_problem_.isEmpty() || (rx_capture_ && rx_capture_->overruns() > 0));
+    rx_bar_->set_status(line, silent || !rx_problem_.isEmpty() || (rx_capture_ && rx_capture_->overruns() > 0));
 }
 
-void MainWindow::open_plain_window() {
+PlainWindow* MainWindow::open_plain_window() {
     UserChoices c = startup_.start;
     rx_bar_->write_choices(c);
     // Its own choices start from this window's and are not saved: this window saves the receiver audio's.
     Startup startup;
     startup.saved = c;
     startup.start = c;
-    auto* plain = new PlainWindow(decoder_name_, threads_, PlainAutomation{}, std::move(startup), audio_backend_);
+    auto* plain = new PlainWindow(decoder_name_, threads_, PlainAutomation{}, std::move(startup), audio_backends_);
     plain->setAttribute(Qt::WA_DeleteOnClose);
     plain->show();
+    plain_windows_.emplace_back(plain);
+    return plain;
 }
 
 void MainWindow::toggle_recording() {
@@ -1110,6 +1116,10 @@ bool MainWindow::may_end_recording(const QString& what) {
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (may_end_recording(tr("Closing the window"))) {
         event->accept();
+        // The plain decoders this window opened close with it; with no window left the program quits, and everything stops.
+        for (const QPointer<QWidget>& plain : plain_windows_)
+            if (plain) plain->close();
+        plain_windows_.clear();
     } else {
         event->ignore();
     }
@@ -1149,6 +1159,8 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
         if (r.overload) parts << tr("<b>ADC OVERLOAD: more gain reduction</b>");
         if (r.resets > 0) parts << tr("stream restarted %1 times").arg(r.resets);
     }
+    // Receiver audio: the same watch on the sound card's deliveries (its message on the receiver-audio row, update_rx_status).
+    if (rx_on_ && rx_capture_) delivery_.update(rx_capture_->received(), status.wall_s);
     if (const std::uint64_t lost = source.dropped_samples(); lost > 0)
         parts << tr("pipeline lost %1 s").arg(static_cast<double>(lost) / source.sample_rate(), 0, 'f', 2);
     if (const RecordControl* recorder = source.recorder()) {
@@ -1521,7 +1533,7 @@ void MainWindow::update_status(const StreamStatus& status) {
     }
     PlaybackControl* playback = runner_->source().playback();
     if (playback && playback->paused() && status.state == StreamStatus::State::Running) state = tr(" (paused)");
-    if (delivery_.stalled()) state = tr(" (the radio is silent)");
+    if (delivery_.stalled()) state = rx_on_ ? tr(" (the sound card is silent)") : tr(" (the radio is silent)");
     stream_label_->setText(stream + state);
 
     const CpuRates recent = meter_.recent();
@@ -1866,6 +1878,7 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "receiver_audio_received_samples: " << rx_capture_->received() << "\n";
         out << "receiver_audio_lost_samples: " << rx_capture_->dropped() << "\n";
         out << "receiver_audio_overruns: " << rx_capture_->overruns() << "\n";
+        out << "receiver_audio_silent_s: " << delivery_.silent_s() << "\n";
         out << "receiver_audio_problem: " << rx_problem_ << "\n";
     }
     // The call stage: its mode, the list's filter and its known-call list, what it found, and the GUI thread's CPU inside it and its

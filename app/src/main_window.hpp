@@ -19,15 +19,18 @@
 #include "waterfall_widget.hpp"
 
 #include "kz4ap/iq_source.hpp"
+#include "kz4ap/sdrplay_source.hpp"
 #include "kz4ap/stream_runner.hpp"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,6 +50,8 @@ class QTableView;
 class QTimer;
 
 namespace kz4ap::app {
+
+class PlainWindow;
 
 // For runs without an operator (--screenshot, --report, --quit-at-end, --transport): what to do at which point of the
 // stream. The transport steps press the same controls an operator does, and the report logs where the stream stood.
@@ -103,8 +108,17 @@ public:
     // decoder_name: front_end_from_name's names; the caller has checked it. threads: EngineConfig::worker_threads. The speed (stream
     // seconds per second of wall clock, kAsFastAsPossible for no pacing), the radio's controls and the call stage's mode, filter and
     // known-call list come from startup.start.
-    // audio_backend: where receiver audio's sound devices come from (make_system_audio_input_backend, or a WAV stand-in).
-    MainWindow(std::string decoder_name, int threads, Automation automation, Startup startup, std::shared_ptr<AudioInputBackend> audio_backend);
+    // audio_backends: makes receiver audio's backends, one for each input and each listing (system_audio_input_backends, or WAV stand-ins).
+    MainWindow(std::string decoder_name, int threads, Automation automation, Startup startup, AudioInputBackendFactory audio_backends);
+
+    // How the radio is made from the controls' settings: SdrplaySource unless replaced (tests give a stand-in, so that no test opens the
+    // SDRplay API).
+    using RadioFactory = std::function<std::unique_ptr<IqSource>(const SdrplaySettings&)>;
+    void set_radio_factory(RadioFactory factory) { radio_factory_ = std::move(factory); }
+    bool radio_running() const { return radio_on_; }
+    bool receiver_audio_running() const { return rx_on_; }
+    // Opens a plain decoder's window, closed with this one (the Plain decoder... button).
+    PlainWindow* open_plain_window();
     ~MainWindow() override;
 
     // Opens the recording and starts it, start_s into it. False (having told the operator) if it cannot be opened.
@@ -114,6 +128,8 @@ public:
     // Starts receiver audio from the sound device and channel the controls name, with the receiver's tuning they set. False (having told
     // the operator) if it cannot: the SDR running in this program (one antenna), no device of that name, none of its formats taken.
     bool start_receiver_audio();
+    // Stops receiver audio (the operator's Stop; why, if given, stays in its status line).
+    void stop_receiver_audio(const QString& why = {});
     // Runs the pipeline over the source, replacing any stream running. tuning: the source is receiver audio from a receiver so set
     // (the engine's passband from it).
     void start_stream(std::unique_ptr<IqSource> source, std::optional<ReceiverTuning> tuning = std::nullopt);
@@ -139,12 +155,9 @@ private:
     void publish_spots(double stream_s);
     void update_spot_status();
     void build_status_bar();
-    // Receiver audio (receiver_audio_bar.hpp, sound_card_input.hpp): stopped by the operator, by another input, or by the device.
-    void stop_receiver_audio(const QString& why = {});
     void update_rx_status();
     // The program's live inputs (core/receiver_audio.hpp, LiveInputs) as this window runs them now.
     void sync_live_inputs();
-    void open_plain_window();
     // Decoder-only mode on or off: the stage goes or comes (a new one, reading the tracks born from then on), with its controls and list.
     void set_decoder_only(bool on);
     void set_signed_only(bool on);
@@ -304,7 +317,9 @@ private:
     // The spot server. The server and its clients outlive every stream; each stream has its own spot source, fed what the call stage is.
     // Receiver audio: the controls, the devices' backend, the input (made on the first start), and the stream's tuning.
     ReceiverAudioBar* rx_bar_ = nullptr;
-    std::shared_ptr<AudioInputBackend> audio_backend_;
+    AudioInputBackendFactory audio_backends_;
+    RadioFactory radio_factory_;
+    std::vector<QPointer<QWidget>> plain_windows_;  // the plain decoders this window opened
     std::unique_ptr<SoundCardInput> sound_input_;
     std::shared_ptr<AudioCapture> rx_capture_;
     std::optional<ReceiverTuning> stream_tuning_;

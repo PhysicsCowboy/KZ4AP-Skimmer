@@ -81,8 +81,9 @@ else()
   message(STATUS "Qt Multimedia not found: listening writes only to a file (--listen-wav)")
 endif()
 
-add_executable(kz4ap-skimmer
-  src/main.cpp
+# The windows, as a library: the program links it, and so does a test of the windows' live inputs (offscreen, stand-ins for the sound
+# card and the radio).
+add_library(kz4ap_app_windows STATIC
   src/main_window.cpp
   src/main_window.hpp
   src/plain_window.cpp
@@ -96,8 +97,22 @@ add_executable(kz4ap-skimmer
   src/waterfall_widget.cpp
   src/waterfall_widget.hpp
 )
+set_target_properties(kz4ap_app_windows PROPERTIES AUTOMOC ON)
+target_include_directories(kz4ap_app_windows PUBLIC src)
+target_link_libraries(kz4ap_app_windows PUBLIC kz4ap_app_qt Qt6::Widgets)
+
+add_executable(kz4ap-skimmer src/main.cpp)
 set_target_properties(kz4ap-skimmer PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
-target_link_libraries(kz4ap-skimmer PRIVATE kz4ap_app_qt Qt6::Widgets)
+target_link_libraries(kz4ap-skimmer PRIVATE kz4ap_app_windows)
+
+# The windows' live inputs, offscreen: receiver audio and the SDR refused at once, with a WAV stand-in for the sound card and a stand-in
+# for the radio (no device or radio is opened).
+add_executable(kz4ap_app_window_tests tests/window_inputs_test.cpp)
+set_target_properties(kz4ap_app_window_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(kz4ap_app_window_tests PRIVATE kz4ap_app_windows GTest::gtest)
+target_include_directories(kz4ap_app_window_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/tests)
+add_dependencies(kz4ap_app_window_tests kz4ap-skimmer)
+gtest_discover_tests(kz4ap_app_window_tests DISCOVERY_MODE PRE_TEST)
 
 add_executable(kz4ap_app_qt_tests tests/known_call_downloader_test.cpp tests/settings_store_test.cpp tests/audio_output_test.cpp
                tests/spot_server_test.cpp tests/sound_card_input_test.cpp)
@@ -109,7 +124,7 @@ target_include_directories(kz4ap_app_qt_tests PRIVATE ${PROJECT_SOURCE_DIR}/engi
 add_dependencies(kz4ap_app_qt_tests kz4ap-skimmer)
 gtest_discover_tests(kz4ap_app_qt_tests DISCOVERY_MODE PRE_TEST)
 
-foreach(target kz4ap_app_qt kz4ap-skimmer kz4ap_app_qt_tests)
+foreach(target kz4ap_app_qt kz4ap_app_windows kz4ap-skimmer kz4ap_app_qt_tests kz4ap_app_window_tests)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
   else()

@@ -61,42 +61,61 @@ void PcmToMono::push(std::span<const unsigned char> bytes, std::vector<float>& o
     partial_.assign(bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.end());
 }
 
-DevicePick pick_audio_device(const std::vector<AudioInputDevice>& devices, const std::string& name) {
-    std::string names;
-    for (const AudioInputDevice& d : devices) names += (names.empty() ? "" : "; ") + d.name;
-    const std::string there = devices.empty() ? "no sound input device is there" : "the sound input devices are: " + names;
-    if (name.empty()) return {std::nullopt, "no sound device chosen: pick one by its name (" + there + ")"};
-    std::optional<std::size_t> found;
+std::vector<std::string> device_pick_names(const std::vector<AudioInputDevice>& devices) {
+    std::vector<std::string> out;
     for (std::size_t i = 0; i < devices.size(); ++i) {
-        if (devices[i].name != name) continue;
-        if (found) return {std::nullopt, "more than one sound input device is named " + name + ": none is opened (" + there + ")"};
-        found = i;
+        std::size_t same = 0, before = 0;
+        for (std::size_t j = 0; j < devices.size(); ++j) {
+            if (devices[j].name != devices[i].name) continue;
+            ++same;
+            if (j < i) ++before;
+        }
+        out.push_back(same > 1 ? devices[i].name + " #" + std::to_string(before + 1) : devices[i].name);
     }
-    if (!found) return {std::nullopt, "no sound input device is named " + name + " (" + there + ")"};
-    return {found, {}};
+    return out;
+}
+
+DevicePick pick_audio_device(const std::vector<AudioInputDevice>& devices, const std::string& name) {
+    const std::vector<std::string> names = device_pick_names(devices);
+    std::string listed;
+    for (const std::string& n : names) listed += (listed.empty() ? "" : "; ") + n;
+    const std::string there = devices.empty() ? "no sound input device is there" : "the sound input devices are: " + listed;
+    if (name.empty()) return {std::nullopt, "no sound device chosen: pick one by its name (" + there + ")"};
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (names[i] == name) return {i, {}};
+    return {std::nullopt, "no sound input device is named " + name + " (" + there + ")"};
 }
 
 std::optional<CaptureFormat> choose_capture_format(const AudioInputDevice& device, int channel,
                                                    const std::function<bool(const CaptureFormat&)>& supported) {
-    std::vector<CaptureFormat> candidates;
-    if (device.preferred_format && receiver_audio_rate_ok(device.preferred_rate))
-        candidates.push_back({device.preferred_rate, device.preferred_channels, *device.preferred_format});
+    std::vector<std::pair<int, PcmFormat>> bases;
+    if (device.preferred_format && receiver_audio_rate_ok(device.preferred_rate)) bases.emplace_back(device.preferred_rate, *device.preferred_format);
     for (const int rate : {48000, 44100})
-        for (const PcmFormat format : {PcmFormat::Int16, PcmFormat::Float})
-            for (const int channels : {device.preferred_channels, 1}) candidates.push_back({rate, channels, format});
-    for (const CaptureFormat& f : candidates) {
-        if (f.channels < 1 || (channel != kAllChannels && channel >= f.channels)) continue;
-        if (supported(f)) return f;
+        for (const PcmFormat format : {PcmFormat::Int16, PcmFormat::Float}) bases.emplace_back(rate, format);
+    std::vector<int> counts = {device.preferred_channels};
+    if (device.max_channels >= 2) counts.push_back(2);
+    counts.push_back(1);
+    for (const auto& [rate, format] : bases) {
+        std::vector<int> tried;
+        for (const int channels : counts) {
+            if (channels < 1 || std::find(tried.begin(), tried.end(), channels) != tried.end()) continue;
+            tried.push_back(channels);
+            if (channel != kAllChannels && channel >= channels) continue;
+            const CaptureFormat f{rate, channels, format};
+            if (supported(f)) return f;
+        }
     }
     return std::nullopt;
 }
 
-std::optional<std::string> LiveInputs::refusal(LiveInput wanted) const {
+std::optional<std::string> LiveInputs::refusal(LiveInput wanted, const void* owner) const {
     if (wanted == LiveInput::ReceiverAudio && running(LiveInput::Sdr))
         return "the SDR is running: receiver audio and the SDR share the one antenna, so they never run at once. Stop the radio first.";
     if (wanted == LiveInput::Sdr && running(LiveInput::ReceiverAudio))
         return "receiver audio is running: the SDR and receiver audio share the one antenna, so they never run at once. Stop the "
                "receiver audio first.";
+    if (wanted == LiveInput::ReceiverAudio && running_elsewhere(LiveInput::ReceiverAudio, owner))
+        return "receiver audio is running in another window: the program runs one receiver-audio input at a time. Stop it there first.";
     return std::nullopt;
 }
 
@@ -113,11 +132,14 @@ bool LiveInputs::running(LiveInput input) const {
     return std::any_of(held_.begin(), held_.end(), [input](const auto& e) { return e.first == input; });
 }
 
+bool LiveInputs::running_elsewhere(LiveInput input, const void* owner) const {
+    return std::any_of(held_.begin(), held_.end(), [input, owner](const auto& e) { return e.first == input && e.second != owner; });
+}
+
 LiveInputs& live_inputs() {
     static LiveInputs inputs;
     return inputs;
 }
-
 std::string channel_name(int channel) {
     if (channel == kAllChannels) return "Both (mean)";
     if (channel == 0) return "Left";

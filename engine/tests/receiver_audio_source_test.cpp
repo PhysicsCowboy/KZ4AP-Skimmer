@@ -191,6 +191,35 @@ TEST(ReceiverAudioSource, AFailedDeviceEndsTheStreamAfterItsAudio) {
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(1));
 }
 
+// The device's last audio, pushed just before it fails, is read before the failure ends the stream, however the reader's and the
+// device's threads interleave (the review's race, 2026-11-29: a reader that found the ring empty and then saw the failure dropped it).
+// 300 runs of a device thread pushing three blocks' worth and failing while the reader reads; each run must deliver every output the
+// audio completes.
+TEST(ReceiverAudioSource, ADevicesLastAudioIsReadBeforeItsFailure) {
+    const std::size_t block = 2857;  // the analytic filter's new samples a block at 48 kHz (A.1)
+    for (int run = 0; run < 300; ++run) {
+        auto capture = std::make_shared<AudioCapture>(48000);
+        ReceiverAudioSource live(capture, ReceiverTuning{}, "fake");
+        const std::size_t total = 3 * block + 619 + 1239;  // the delay taken out (619) and the filter's history (1 239): 3 blocks out
+        std::thread device([&] {
+            const std::vector<float> audio(total, 0.25f);
+            for (std::size_t i = 0; i < total; i += 1000) {
+                capture->push(std::span<const float>(audio).subspan(i, std::min<std::size_t>(1000, total - i)));
+                if (run % 3 == 0) std::this_thread::yield();
+            }
+            capture->fail("gone");
+        });
+        std::size_t got = 0;
+        std::vector<Sample> out(512);
+        try {
+            for (;;) got += live.read(out, std::chrono::milliseconds(20)).count;
+        } catch (const std::runtime_error&) {
+        }
+        device.join();
+        ASSERT_EQ(got, 3 * block - 619) << "run " << run;
+    }
+}
+
 TEST(ReceiverAudioSource, LostAudioIsCountedInTheEnginesSamples) {
     auto capture = std::make_shared<AudioCapture>(12000);
     ReceiverAudioSource live(capture, ReceiverTuning{}, "fake");

@@ -49,8 +49,13 @@ struct AudioInputDevice {
     int max_channels = 2;
 };
 
-// The device named exactly `name`, or why there is none to open: none named (the user must pick one: no device is ever opened by
-// default), none or more than one of that name. The message names the devices there are.
+// The names the user picks devices by, one per device in the system's order: its name, or, when two or more devices share a name, the
+// name and " #k", k = 1, 2, ... among those, in the system's order (coordinator's ruling, 2026-11-29: either of two same-named
+// devices can be picked). A saved " #k" stands for the k-th of that name as the system then lists them.
+std::vector<std::string> device_pick_names(const std::vector<AudioInputDevice>& devices);
+
+// The device picked by exactly `name` (device_pick_names), or why there is none to open: none named (the user must pick one: no device
+// is ever opened by default), or none of that name (a shared name without its " #k" among them). The message names the choices.
 struct DevicePick {
     std::optional<std::size_t> index;
     std::string problem;
@@ -65,8 +70,9 @@ struct CaptureFormat {
     bool operator==(const CaptureFormat&) const = default;
 };
 // The format to open the device in, the first that `supported` accepts and holds `channel` (kAllChannels: any): the device's own
-// preferred format if the engine takes its rate (receiver_audio_rate_ok) and its sample format is one PcmToMono reads, then 48 kHz,
-// then 44.1 kHz, each in 16-bit integers and then 32-bit floats, with the preferred number of channels and then one. None if none is.
+// preferred rate and sample format if the engine takes its rate (receiver_audio_rate_ok) and PcmToMono reads the format, then 48 kHz,
+// then 44.1 kHz, each in 16-bit integers and then 32-bit floats; for each, the preferred number of channels, then two if the device
+// has them (max_channels: the right channel of a device that prefers mono), then one. None if none is.
 std::optional<CaptureFormat> choose_capture_format(const AudioInputDevice& device, int channel,
                                                    const std::function<bool(const CaptureFormat&)>& supported);
 
@@ -75,12 +81,15 @@ std::optional<CaptureFormat> choose_capture_format(const AudioInputDevice& devic
 enum class LiveInput { Sdr, ReceiverAudio };
 class LiveInputs {
 public:
-    // Why `wanted` may not start now, for the user; none if it may.
-    std::optional<std::string> refusal(LiveInput wanted) const;
+    // Why `wanted` may not start now for `owner`, for the user; none if it may. Refused: receiver audio while the SDR runs and the
+    // reverse (one antenna), and a second receiver-audio input in another window (coordinator's ruling, 2026-11-29: one a program).
+    // What the owner itself runs (a restart with new settings) is no reason.
+    std::optional<std::string> refusal(LiveInput wanted, const void* owner) const;
     // `owner` runs it now / no longer (a window, any address that names it). Releasing what an owner does not hold does nothing.
     void claim(LiveInput input, const void* owner);
     void release(LiveInput input, const void* owner);
     bool running(LiveInput input) const;
+    bool running_elsewhere(LiveInput input, const void* owner) const;
 
 private:
     std::vector<std::pair<LiveInput, const void*>> held_;

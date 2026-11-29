@@ -67,6 +67,7 @@ TEST(PcmToMono, TakesOneChannelOrTheMeanOfAll) {
 }
 
 // No device is opened unless the user named it, exactly and alone: never the default by itself.
+// No device is opened unless the user named it exactly: never the default by itself. Two devices of one name are told apart by " #k".
 TEST(PickAudioDevice, OpensOnlyTheDeviceNamedExactly) {
     std::vector<AudioInputDevice> devices = {device("Line In (USB Audio CODEC)"), device("Microphone (Realtek)")};
     devices[1].is_default = true;
@@ -76,11 +77,17 @@ TEST(PickAudioDevice, OpensOnlyTheDeviceNamedExactly) {
     EXPECT_NE(none.problem.find("no sound device chosen"), std::string::npos);
     EXPECT_NE(none.problem.find("Microphone (Realtek)"), std::string::npos);  // the list, for the user
     EXPECT_FALSE(pick_audio_device(devices, "Line In").index);                // not a prefix
-    devices.push_back(device("Line In (USB Audio CODEC)"));
-    const DevicePick two = pick_audio_device(devices, "Line In (USB Audio CODEC)");
-    EXPECT_FALSE(two.index);
-    EXPECT_NE(two.problem.find("more than one"), std::string::npos);
     EXPECT_NE(pick_audio_device({}, "X").problem.find("no sound input device is there"), std::string::npos);
+    // The same name twice (two identical USB codecs): each by its number in the system's order; the bare name picks neither.
+    devices.push_back(device("Line In (USB Audio CODEC)"));
+    devices[2].id = "the second";
+    EXPECT_EQ(device_pick_names(devices),
+              (std::vector<std::string>{"Line In (USB Audio CODEC) #1", "Microphone (Realtek)", "Line In (USB Audio CODEC) #2"}));
+    EXPECT_EQ(pick_audio_device(devices, "Line In (USB Audio CODEC) #1").index, 0u);
+    EXPECT_EQ(pick_audio_device(devices, "Line In (USB Audio CODEC) #2").index, 2u);
+    const DevicePick bare = pick_audio_device(devices, "Line In (USB Audio CODEC)");
+    EXPECT_FALSE(bare.index);
+    EXPECT_NE(bare.problem.find("Line In (USB Audio CODEC) #2"), std::string::npos);
 }
 
 TEST(ChooseCaptureFormat, TheDevicesOwnFormatFirstThenStandardOnes) {
@@ -89,39 +96,47 @@ TEST(ChooseCaptureFormat, TheDevicesOwnFormatFirstThenStandardOnes) {
     // A rate the engine does not take, or a format not read: 48 kHz 16-bit.
     EXPECT_EQ(choose_capture_format(device("B", 7000, 2), 0, all), (CaptureFormat{48000, 2, PcmFormat::Int16}));
     EXPECT_EQ(choose_capture_format(device("C", 48000, 2, std::nullopt), 0, all), (CaptureFormat{48000, 2, PcmFormat::Int16}));
-    // A mono device cannot give the right channel.
+    // A device with one channel only cannot give the right one.
     EXPECT_FALSE(choose_capture_format(device("D", 48000, 1), 1, all));
     EXPECT_EQ(choose_capture_format(device("D", 48000, 1), kAllChannels, all), (CaptureFormat{48000, 1, PcmFormat::Int16}));
+    // One that prefers mono but has two channels gives the right one in stereo, at its own rate and format.
+    AudioInputDevice mono_pref = device("E", 44100, 1, PcmFormat::Float);
+    mono_pref.max_channels = 2;
+    EXPECT_EQ(choose_capture_format(mono_pref, 1, all), (CaptureFormat{44100, 2, PcmFormat::Float}));
+    EXPECT_EQ(choose_capture_format(mono_pref, 0, all), (CaptureFormat{44100, 1, PcmFormat::Float}));
     // What the device supports decides among the candidates, in order.
     const auto only_float_mono = [](const CaptureFormat& f) { return f.format == PcmFormat::Float && f.channels == 1 && f.rate == 44100; };
-    EXPECT_EQ(choose_capture_format(device("E", 96000, 2), 0, only_float_mono), (CaptureFormat{44100, 1, PcmFormat::Float}));
-    EXPECT_FALSE(choose_capture_format(device("E", 96000, 2), 0, [](const CaptureFormat&) { return false; }));
+    EXPECT_EQ(choose_capture_format(device("F", 96000, 2), 0, only_float_mono), (CaptureFormat{44100, 1, PcmFormat::Float}));
+    EXPECT_FALSE(choose_capture_format(device("F", 96000, 2), 0, [](const CaptureFormat&) { return false; }));
 }
 
-// The owner (2026-11-28): "We can't do receiver audio while you use the SDR, I only have the one antenna."
-TEST(LiveInputs, ReceiverAudioAndTheSdrNeverRunAtOnce) {
+// The owner (2026-11-28): "We can't do receiver audio while you use the SDR, I only have the one antenna." And one receiver-audio input
+// a program (coordinator's ruling, 2026-11-29).
+TEST(LiveInputs, ReceiverAudioAndTheSdrNeverRunAtOnceAndOneReceiverAudio) {
     LiveInputs inputs;
     int window_a = 0, window_b = 0;
-    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio));
+    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio, &window_a));
     inputs.claim(LiveInput::Sdr, &window_a);
-    const std::optional<std::string> why = inputs.refusal(LiveInput::ReceiverAudio);
+    const std::optional<std::string> why = inputs.refusal(LiveInput::ReceiverAudio, &window_b);
     ASSERT_TRUE(why);
     EXPECT_NE(why->find("one antenna"), std::string::npos);
-    EXPECT_FALSE(inputs.refusal(LiveInput::Sdr));  // the SDR's own restart
-    inputs.release(LiveInput::Sdr, &window_b);     // another window's release frees nothing
-    EXPECT_TRUE(inputs.refusal(LiveInput::ReceiverAudio));
+    EXPECT_TRUE(inputs.refusal(LiveInput::ReceiverAudio, &window_a));  // in the same window too
+    EXPECT_FALSE(inputs.refusal(LiveInput::Sdr, &window_a));            // the SDR's own restart
+    inputs.release(LiveInput::Sdr, &window_b);                          // another window's release frees nothing
+    EXPECT_TRUE(inputs.refusal(LiveInput::ReceiverAudio, &window_b));
     inputs.release(LiveInput::Sdr, &window_a);
-    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio));
+    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio, &window_b));
     inputs.claim(LiveInput::ReceiverAudio, &window_b);
-    inputs.claim(LiveInput::ReceiverAudio, &window_a);  // two windows on receiver audio: allowed
-    EXPECT_TRUE(inputs.refusal(LiveInput::Sdr));
+    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio, &window_b));  // its own restart with new settings
+    const std::optional<std::string> second = inputs.refusal(LiveInput::ReceiverAudio, &window_a);
+    ASSERT_TRUE(second);
+    EXPECT_NE(second->find("another window"), std::string::npos);
+    EXPECT_TRUE(inputs.refusal(LiveInput::Sdr, &window_a));
+    EXPECT_TRUE(inputs.refusal(LiveInput::Sdr, &window_b));
     inputs.release(LiveInput::ReceiverAudio, &window_b);
-    EXPECT_TRUE(inputs.refusal(LiveInput::Sdr));
-    inputs.release(LiveInput::ReceiverAudio, &window_a);
-    EXPECT_FALSE(inputs.refusal(LiveInput::Sdr));
+    EXPECT_FALSE(inputs.refusal(LiveInput::Sdr, &window_a));
     EXPECT_FALSE(inputs.running(LiveInput::ReceiverAudio));
 }
-
 namespace {
 
 TrackEvent born(std::uint32_t id, double freq_hz) {

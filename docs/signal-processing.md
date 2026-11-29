@@ -795,20 +795,22 @@ A receiver's audio output, as a sound card records it, decoded by the same chain
    and any AGC, not comparable with SDR I/Q's even in the same bandwidth. The bench tools say so (kz4ap-calls on stderr and as an
    `"input"` line in `--log`; kz4ap-bench as `"input"` in its result file), as do the app's report (`receiver_snr`) and the plain
    decoder's status line.
-9. **Live, from a sound card** (`AudioCapture`, `ReceiverAudioSource`; the app's `SoundCardInput`). The device's thread converts
-   each delivery of interleaved frames to mono, FS (`PcmToMono`: integers over 2^(b−1), 8-bit offset by 128, floats as they are; one
+9. **Live, from a sound card** (`AudioCapture`, `ReceiverAudioSource`; the app's `SoundCardInput`). The device's callback (on the GUI's
+   thread, where Qt's Windows source polls the device from a timer) converts each delivery of interleaved frames to mono, FS (`PcmToMono`: integers over 2^(b−1), 8-bit offset by 128, floats as they are; one
    channel, or the mean of all), and pushes it into a lock-free ring of at least **4 s** of audio (`AudioCapture::kRingS`; rounded
    up to a power of two: 2^18 samples, 5.46 s, at 48 kHz). Audio that does not fit is lost and counted; the reader then empties the
    ring, so the stream has one gap of about the ring's length and then clean audio (an overrun, counted once), as the SDR's ring
    does (A.9b). The pipeline's reads take at most 0.1 s of audio each, run steps 2–4 on it, and wait in steps of 2 ms when the
    ring is empty. Since AudioAnalytic's output does not depend on how its input is split, the live source gives the file reader's
    samples for the same audio, bit for bit (tested at 8, 44.1 and 48 kHz, both sidebands, 10.7 ms pieces). The stream's start is
-   the system clock at the first delivery, less its length (LiveStart, A.9b). The device: opened only by its exact name (none
-   by default), in its own preferred format if the engine takes its rate (8 to 192 kHz with a reduced ratio to 48 kHz of terms
-   at most 4 096: `receiver_audio_rate_ok`), else 48 or 44.1 kHz in 16-bit integers or 32-bit floats; its own buffer asked for
-   0.1 s (`SoundCardInput::kDeviceBufferS`). A device that stops ends the stream as failed, after its audio has been read, with
-   its reason. Receiver audio and the SDR never run at once in the program (the owner, 2026-11-28: "We can't do receiver audio
-   while you use the SDR, I only have the one antenna."; `LiveInputs`).
+   the system clock at the first delivery, less its length (LiveStart, A.9b). The device: opened only by its exact name (two of
+   one name told apart by " #k" in the system's order; none by default), in its own preferred format if the engine takes its rate (8 to 192 kHz with a reduced ratio to 48 kHz of terms
+   at most 4 096: `receiver_audio_rate_ok`), else 48 or 44.1 kHz in 16-bit integers or 32-bit floats, each with its preferred channels, then two if it has them, then one;
+   its own buffer asked for 0.5 s (`SoundCardInput::kDeviceBufferS`). A device that stops ends the stream as failed, after the
+   audio it delivered has been read (the failure is looked at before the ring), with its reason; one that delivers nothing for
+   5 s is reported, as the radio is (`DeliveryWatch`). Receiver audio and the SDR never run at once in the program (the owner,
+   2026-11-28: "We can't do receiver audio while you use the SDR, I only have the one antenna."; `LiveInputs`), and it runs one
+   receiver-audio input at a time (coordinator, 2026-11-29); each input has its own backend object.
 10. **The plain decoder's window** (`plain_decoder.hpp`): the engine as above; a waterfall of the passband ±100 Hz (`kPassbandMarginHz`),
    bins in audio order on either sideband (the skimmer's window shows the same on receiver audio, in the engine's order, so that RF
    rises to the right; display only); one to three text panes (`kMaxPlainPanes`), each a SignalFollow; the first, on
@@ -825,7 +827,9 @@ from 100 Hz to 2.9 kHz, the image at −f at most −84.1 dB re the tone at 100 
 300–3000 Hz: heuristic, a typical SSB receiver's audio (2.7 kHz); the median holds the in-band noise while the receiver's
 filter covers more than half of it (derived for a median). The pitch default 600 Hz: heuristic, a common CW pitch. Live
 (`rx-audio-1`, 2026-11-29): the 4 s ring and its emptying on overflow, heuristics as the SDR's (A.9b); 0.1 s a read and the
-0.1 s device buffer (ten 10 ms WASAPI periods: this thread only moves bytes), heuristics; the device's preferred format first,
+0.5 s device buffer (fifty 10 ms WASAPI periods, so that a busy GUI thread loses nothing), heuristics; the GUI's thread for the
+device, because Qt 6.8.3's Windows source polls IAudioCaptureClient from a QTimer on its own thread and its COM set-up belongs to
+the device list's thread, and nothing in Qt's documentation says it may be driven from another (decision log, 2026-11-29); the device's preferred format first,
 standard practice for a shared-mode device (no conversion by the system); the exact name and no default, the SDR's serial rule
 (A.9b) applied to sound devices. The plain decoder's 3 panes (the owner's "one or a very small number"), 250 Hz (half a 500 Hz
 CW filter's width), 50 Hz and 100 Hz: heuristics.
@@ -838,9 +842,13 @@ CW filter's width), 50 Hz and 100 Hz: heuristics.
 - AGC (gain changing within and between elements) is not modeled; nothing has been measured with it.
 - A carrier's sideband whose mirror falls outside the passband passes the sideband test (section 6).
 - Live: tried only with stand-ins for a sound card (a WAV file played by a timer, a device that fails); no sound device has been
-  opened or listed yet (that needs the owner's say). The sound card's own buffer overflowing, when the input's thread is late, is
-  not seen: only the ring's overruns are counted. Stream time counts samples, so after a gap a character's UTC is early by it.
-- The plain decoder on a file reads one channel: Both reads the left.
+  opened or listed yet (that needs the owner's say). The sound card's own buffer overflowing, when the GUI's thread is late by more
+  than its 0.5 s, is not seen: only the ring's overruns are counted. Stream time counts samples, so after a gap a character's UTC is early by it.
+- The plain decoder on a file reads one channel: Both reads the left; a channel the file lacks (Right on a mono file) its first,
+  the status line saying so.
+- A " #k" picks the k-th device of a shared name as the system lists them now: if the list's order changes, another one.
+- Another program's use of the radio, or a second copy of this program (`--plain` started apart), is not seen by the one-antenna
+  rule.
 - Resampling costs about 3.5 ms per s of stream at 8, 12 and 44.1 kHz (the resampler on complex samples with zero imaginary
   parts); at 48 kHz none. The analytic filter, with the file's reading, about 1.85 ms per s of stream (measured, the desktop,
   one thread, 60 s of noise). One channel's whole cost, against the bar (at most 40 ms per channel-second required, about 8 ms
@@ -854,7 +862,8 @@ CW filter's width), 50 Hz and 100 Hz: heuristics.
   and 44.1 kHz and 1.7 ms at 48 kHz (best of 3, 60 s of noise); the whole pipeline over the stream runner on 60 s receiver-audio
   clips at 12 kHz (`kz4ap-listen --filter-center-hz`, from a real 40 m recording) 10.7 ms per s of stream with 2 tracks (9.7 ms per
   channel-second) and 36.0 ms with 7 tracks (11.3 ms per channel-second), on generated audio with one station 13.0 ms; one run
-  each. The plain decoder in the app on the WAV stand-in at real time, 4 worker threads: 16.4 ms per s of stream (15.2 ms per
+  each. The plain decoder in the app on the WAV stand-in playing the 2-track clip (`rx-audio-7026kHz-12k.wav`, the
+  `kz4ap-listen` clip of 7 026.015 kHz above) at real time, 4 worker threads: 16.4 ms per s of stream (15.2 ms per
   channel-second) over 58 s, the first seconds' replays included. Within the bar's requirement (40 ms per channel-second), above
   its goal (about 8 ms).
 
@@ -5248,7 +5257,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Receiver's passband | 300–3000 Hz unless `--passband-hz`; bounds the detector's floor, peaks and local floor and the hiss estimator's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
 | Receiver audio live: ring | at least 4 s of audio, a power of two (5.46 s at 12 and 48 kHz); emptied on overflow (one gap, counted) | `AudioCapture::kRingS` | heuristic, as the SDR's |
 | Receiver audio live: reads | at most 0.1 s of audio each; 2 ms waits on an empty ring | `ReceiverAudioSource::read` | heuristic |
-| Sound device's buffer | 0.1 s asked of the device | `SoundCardInput::kDeviceBufferS` | heuristic |
+| Sound device's buffer | 0.5 s asked of the device | `SoundCardInput::kDeviceBufferS` | heuristic |
 | Receiver audio's waterfall | the passband and 100 Hz beyond each edge (display only) | `kPassbandMarginHz` | heuristic |
 | Plain decoder: panes | 1 to 3 | `kMaxPlainPanes` | owner ("one or a very small number"); 3 heuristic |
 | Plain decoder: nearest the pitch | the first pane follows the live row nearest the pitch within 250 Hz; moves to one more than 50 Hz nearer | `kNearPitchHz`, `kSwitchMarginHz` | heuristic |

@@ -98,7 +98,9 @@ public:
         QObject::connect(source_, &QAudioSource::stateChanged, source_, [this](QAudio::State state) {
             if (state != QAudio::StoppedState || !source_) return;
             const std::string why = source_error_text(source_->error());
-            if (!why.empty() && on_failure_) on_failure_(why);
+            if (why.empty() || !on_failure_) return;
+            const Failure failure = on_failure_;  // the handler may close this backend
+            failure(why);
         });
         io_ = source_->start();
         if (io_ == nullptr || !source_error_text(source_->error()).empty()) {
@@ -121,13 +123,13 @@ public:
             source_ = nullptr;
             io_ = nullptr;
             source->stop();
-            delete source;
+            source->deleteLater();  // close() may run inside the source's own signal
         }
         on_bytes_ = nullptr;
         on_failure_ = nullptr;
     }
 
-    ~QtAudioInputBackend() override = default;  // closed by its input, on its thread
+    ~QtAudioInputBackend() override { close(); }
 
 private:
     static QAudioDevice find(const std::string& id) {
@@ -153,63 +155,17 @@ public:
 };
 #endif
 
-// The input's thread: the device's bytes to mono audio to the capture.
-class InputWorker final : public QObject {
-public:
-    explicit InputWorker(std::shared_ptr<AudioInputBackend> backend) : backend_(std::move(backend)) {}
-    ~InputWorker() override { close(); }
-
-    std::optional<std::string> open(const AudioInputDevice& device, const CaptureFormat& format, int channel,
-                                    std::shared_ptr<AudioCapture> capture, std::function<void(const std::string&)> failed) {
-        close();
-        decoder_.emplace(format.format, format.channels, channel);
-        capture_ = std::move(capture);
-        failed_ = std::move(failed);
-        std::optional<std::string> why = backend_->open(
-            device, format,
-            [this](std::span<const unsigned char> bytes) {
-                if (!capture_ || !decoder_) return;
-                mono_.clear();
-                decoder_->push(bytes, mono_);
-                capture_->push(mono_);
-            },
-            [this](const std::string& message) {
-                if (capture_) capture_->fail(message);
-                if (failed_) failed_(message);
-            });
-        if (why) {
-            capture_.reset();
-            decoder_.reset();
-        }
-        return why;
-    }
-
-    void close() {
-        backend_->close();
-        capture_.reset();
-        decoder_.reset();
-        failed_ = nullptr;
-    }
-
-private:
-    std::shared_ptr<AudioInputBackend> backend_;
-    std::optional<PcmToMono> decoder_;
-    std::shared_ptr<AudioCapture> capture_;
-    std::function<void(const std::string&)> failed_;
-    std::vector<float> mono_;
-};
-
 }  // namespace
 
-std::shared_ptr<AudioInputBackend> make_system_audio_input_backend() {
+AudioInputBackendFactory system_audio_input_backends() {
 #if defined(KZ4AP_HAVE_QT_MULTIMEDIA)
-    return std::make_shared<QtAudioInputBackend>();
+    return [] { return std::unique_ptr<AudioInputBackend>(std::make_unique<QtAudioInputBackend>()); };
 #else
-    return std::make_shared<NoAudioInputBackend>();
+    return [] { return std::unique_ptr<AudioInputBackend>(std::make_unique<NoAudioInputBackend>()); };
 #endif
 }
 
-// The WAV stand-in: a timer on the input's thread delivers what the clock says is due, as 32-bit floats.
+// The WAV stand-in: a timer delivers what the clock says is due, as 32-bit floats.
 struct WavAudioInputBackend::Player {
     std::vector<WavAudioReader> channels;
     QTimer* timer = nullptr;
@@ -226,9 +182,7 @@ WavAudioInputBackend::WavAudioInputBackend(std::filesystem::path path, double sp
     channels_ = first.channels();
 }
 
-WavAudioInputBackend::~WavAudioInputBackend() {
-    if (player_ && player_->timer) delete player_->timer;
-}
+WavAudioInputBackend::~WavAudioInputBackend() { close(); }
 
 std::vector<AudioInputDevice> WavAudioInputBackend::devices() {
     return {AudioInputDevice{.id = "wav:" + path_.string(),
@@ -246,6 +200,7 @@ bool WavAudioInputBackend::supports(const AudioInputDevice&, const CaptureFormat
 std::optional<std::string> WavAudioInputBackend::open(const AudioInputDevice&, const CaptureFormat& format, Bytes on_bytes, Failure) {
     close();
     if (!supports({}, format)) return std::string("the WAV file plays only in its own format");
+    ++opens_;
     player_ = std::make_unique<Player>();
     try {
         player_->channels.reserve(static_cast<std::size_t>(channels_));
@@ -258,6 +213,7 @@ std::optional<std::string> WavAudioInputBackend::open(const AudioInputDevice&, c
     p->timer = new QTimer;
     p->timer->setTimerType(Qt::PreciseTimer);
     QObject::connect(p->timer, &QTimer::timeout, p->timer, [this, p, on_bytes = std::move(on_bytes)] {
+        if (quiet_after_ && played_ >= *quiet_after_) return;  // gone quiet: nothing more, no failure
         const auto due = static_cast<std::uint64_t>(static_cast<double>(p->clock.nsecsElapsed()) * 1e-9 * rate_ * speed_);
         if (due <= p->delivered) return;
         const auto frames = static_cast<std::size_t>(due - p->delivered);
@@ -272,7 +228,7 @@ std::optional<std::string> WavAudioInputBackend::open(const AudioInputDevice&, c
                 std::memcpy(p->bytes.data() + (i * static_cast<std::size_t>(channels_) + static_cast<std::size_t>(c)) * 4, &p->one[i], 4);
         }
         if (got < frames) p->ended = true;
-        played_.fetch_add(got, std::memory_order_relaxed);
+        played_ += got;
         p->delivered = due;
         on_bytes(p->bytes);
     });
@@ -285,27 +241,14 @@ void WavAudioInputBackend::close() {
     if (!player_) return;
     if (player_->timer) {
         player_->timer->stop();
-        delete player_->timer;
+        player_->timer->deleteLater();  // close() may run inside the timer's own signal
     }
     player_.reset();
 }
 
-std::uint64_t WavAudioInputBackend::played() const { return played_.load(std::memory_order_relaxed); }
+SoundCardInput::SoundCardInput(const AudioInputBackendFactory& backends, QObject* parent) : QObject(parent), backend_(backends()) {}
 
-SoundCardInput::SoundCardInput(std::shared_ptr<AudioInputBackend> backend, QObject* parent) : QObject(parent), backend_(std::move(backend)) {
-    auto* worker = new InputWorker(backend_);
-    worker_ = worker;
-    worker->moveToThread(&thread_);
-    connect(&thread_, &QThread::finished, worker, &QObject::deleteLater);
-    thread_.setObjectName(QStringLiteral("sound-card-input"));
-    thread_.start(QThread::HighPriority);
-}
-
-SoundCardInput::~SoundCardInput() {
-    stop();
-    thread_.quit();
-    thread_.wait();
-}
+SoundCardInput::~SoundCardInput() { stop(); }
 
 std::variant<SoundCardInput::Opened, std::string> SoundCardInput::start(const std::string& name, int channel) {
     stop();
@@ -318,29 +261,35 @@ std::variant<SoundCardInput::Opened, std::string> SoundCardInput::start(const st
     if (!format)
         return "the sound device " + name + " takes none of the formats tried (its own, 48 kHz and 44.1 kHz in 16-bit integers or "
                "32-bit floats" + (channel == kAllChannels ? std::string() : ", with its " + channel_name(channel) + " channel") + ")";
-    Opened opened{std::make_shared<AudioCapture>(format->rate), *format, device.name};
-    auto* worker = static_cast<InputWorker*>(worker_);
-    std::optional<std::string> why;
-    QPointer<SoundCardInput> self(this);
-    const auto failed = [self](const std::string& message) {
-        // From the input's thread: the GUI hears it in its own.
-        QMetaObject::invokeMethod(
-            qApp, [self, message] { if (self) emit self->failed(QString::fromStdString(message)); }, Qt::QueuedConnection);
-    };
-    QMetaObject::invokeMethod(
-        worker, [&] { why = worker->open(device, *format, channel, opened.capture, failed); }, Qt::BlockingQueuedConnection);
-    if (why) return *why;
+    decoder_.emplace(format->format, format->channels, channel);
+    capture_ = std::make_shared<AudioCapture>(format->rate);
+    Opened opened{capture_, *format, device_pick_names(devices)[*pick.index]};
+    std::optional<std::string> why = backend_->open(
+        device, *format,
+        [this](std::span<const unsigned char> bytes) {
+            if (!capture_ || !decoder_) return;
+            mono_.clear();
+            decoder_->push(bytes, mono_);
+            capture_->push(mono_);
+        },
+        [this](const std::string& message) {
+            if (capture_) capture_->fail(message);
+            // Not inside the backend's own signal: the window's answer may close the device.
+            QMetaObject::invokeMethod(this, [this, message] { emit failed(QString::fromStdString(message)); }, Qt::QueuedConnection);
+        });
+    if (why) {
+        capture_.reset();
+        decoder_.reset();
+        return *why;
+    }
     running_ = true;
     return opened;
 }
 
 void SoundCardInput::stop() {
-    if (!running_ || !thread_.isRunning()) {
-        running_ = false;
-        return;
-    }
-    auto* worker = static_cast<InputWorker*>(worker_);
-    QMetaObject::invokeMethod(worker, [worker] { worker->close(); }, Qt::BlockingQueuedConnection);
+    backend_->close();
+    capture_.reset();
+    decoder_.reset();
     running_ = false;
 }
 

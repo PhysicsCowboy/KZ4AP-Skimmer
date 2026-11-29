@@ -113,7 +113,8 @@ passband** set it up:
 
 - **Device**: the sound input, by its name exactly as Windows lists it. **List
   devices** reads the system's list into the box; nothing is opened by
-  listing. With no name, nothing is opened: the program never takes the
+  listing. Two inputs of one name are listed as "NAME #1" and "NAME #2", in
+  the system's order. With no name, nothing is opened: the program never takes the
   default device by itself. Only that device is opened, and only while receiver
   audio runs.
 - **Channel**: *Left*, *Right* or *Both* (their mean). A K3's line out, for
@@ -141,7 +142,11 @@ because the computer fell behind (each gap 4 to 6 s).
 Receiver audio and the SDR share the one antenna, so the program never runs
 both: **Start receiver audio** is refused while the radio runs, in any of the
 program's windows, and **Start radio** while receiver audio runs; each says so.
-Another program using the radio is not seen.
+It also runs one receiver-audio input at a time: a second **Start receiver
+audio**, in another window, is refused. Another program using the radio is not
+seen, nor is a second copy of this program (one started with `--plain` apart
+from the skimmer, for example). Closing the skimmer's window closes the plain
+decoders it opened. If the sound card delivers nothing for 5 s, the line says so.
 
 Levels and SNRs on receiver audio are the receiver's, after its gain, filter and
 AGC: they are not comparable with the SDR's, even in the same bandwidth. dBFS is
@@ -170,7 +175,7 @@ or 3).
 
 `kz4ap-skimmer --plain FILE.wav` decodes a WAV file of receiver audio as it
 plays in real time (its channel as the Channel box says; *Both* reads the left
-one); `--plain --sound-card --audio-device NAME` starts the sound card at once.
+one, and a mono file its one channel whatever the box says); `--plain --sound-card --audio-device NAME` starts the sound card at once.
 A change of passband or sideband starts the stream afresh; the pitch and dial
 only move the first pane's aim and the labels.
 

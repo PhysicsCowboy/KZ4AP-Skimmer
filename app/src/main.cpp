@@ -421,17 +421,19 @@ int main(int argc, char* argv[]) {
             return usage_error(QStringLiteral("the dial frequency must be 1 to 2 000 000 kHz, or 0 for unknown, not %1").arg(parser.value(dial_option)), quiet);
         given.rx_dial_khz = khz;
     }
-    std::shared_ptr<kz4ap::app::AudioInputBackend> audio_backend;
+    // Each receiver-audio input makes its own backend (sound_card_input.hpp): the system's, or with --fake-audio-input a WAV stand-in.
+    kz4ap::app::AudioInputBackendFactory audio_backends = kz4ap::app::system_audio_input_backends();
     if (parser.isSet(fake_audio_option)) {
+        const std::filesystem::path fake(parser.value(fake_audio_option).toStdWString());
+        const double fake_speed = given.speed && std::isfinite(*given.speed) ? *given.speed : 1.0;
         try {
-            const double fake_speed = given.speed && std::isfinite(*given.speed) ? *given.speed : 1.0;
-            audio_backend = std::make_shared<kz4ap::app::WavAudioInputBackend>(
-                std::filesystem::path(parser.value(fake_audio_option).toStdWString()), fake_speed);
+            kz4ap::app::WavAudioInputBackend check(fake, fake_speed);  // a file it cannot play is refused now
         } catch (const std::exception& e) {
             return usage_error(QStringLiteral("--fake-audio-input: %1").arg(QString::fromUtf8(e.what())), quiet);
         }
-    } else {
-        audio_backend = kz4ap::app::make_system_audio_input_backend();
+        audio_backends = [fake, fake_speed] {
+            return std::unique_ptr<kz4ap::app::AudioInputBackend>(std::make_unique<kz4ap::app::WavAudioInputBackend>(fake, fake_speed));
+        };
     }
 
     // The options set the start. --known-calls and --signed-only configure a call list that decoder-only mode does not have, so they
@@ -489,7 +491,7 @@ int main(int argc, char* argv[]) {
         plain_automation.quit_at_end = automation.quit_at_end;
         plain_automation.quit_at_s = automation.quit_at_s;
         plain_automation.speed = startup.start.speed;
-        kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backend);
+        kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backends);
         plain.show();
         if (!parser.positionalArguments().isEmpty()) {
             plain.open_file(parser.positionalArguments().front());
@@ -499,7 +501,7 @@ int main(int argc, char* argv[]) {
         return QApplication::exec();
     }
 
-    kz4ap::app::MainWindow window(decoder, threads, automation, std::move(startup), audio_backend);
+    kz4ap::app::MainWindow window(decoder, threads, automation, std::move(startup), audio_backends);
     window.show();
     if (parser.isSet(radio_option) && parser.isSet(sound_card_option)) {
         return usage_error(QStringLiteral("--radio and --sound-card exclude each other: the SDR and receiver audio share the one antenna"), quiet);

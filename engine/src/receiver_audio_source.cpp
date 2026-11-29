@@ -87,6 +87,9 @@ IqRead ReceiverAudioSource::read(std::span<Sample> out, std::chrono::millisecond
         }
         ready_.clear();
         ready_at_ = 0;
+        // The failure is looked at before the ring: the device pushes its last audio before it fails, so a failure seen here means
+        // that audio is in the ring for the pop below, and an empty pop after it means everything delivered has been read.
+        const std::optional<std::string> failed = capture_->failure();
         const std::size_t got = capture_->pop(audio_);
         if (got > 0) {
             analytic_.push(std::span<const float>(audio_).first(got), ready_);
@@ -94,8 +97,7 @@ IqRead ReceiverAudioSource::read(std::span<Sample> out, std::chrono::millisecond
                 for (Sample& z : ready_) z = std::conj(z);
             continue;
         }
-        // Everything the device delivered has been read: a failed device ends the stream here.
-        if (const std::optional<std::string> why = capture_->failure()) throw std::runtime_error(*why);
+        if (failed) throw std::runtime_error(*failed);
         if (interrupted_.load() || Clock::now() >= deadline) return {};
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }

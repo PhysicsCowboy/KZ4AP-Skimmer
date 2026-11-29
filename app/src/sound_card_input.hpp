@@ -1,8 +1,10 @@
 // Receiver audio from a sound card (design section 3.3), the device's side only, kept thin: list the input devices when asked, open
 // the one the user named, and move its bytes, as mono audio (core/receiver_audio.hpp, PcmToMono), into an AudioCapture that the
-// pipeline reads through a ReceiverAudioSource (kz4ap/receiver_audio_source.hpp). It runs on a thread of its own, so a busy GUI thread
-// never starves the device. The system's devices come through an AudioInputBackend, which tests replace by one that plays WAV files
-// (WavAudioInputBackend): nothing here is ever opened by a test.
+// pipeline reads through a ReceiverAudioSource (kz4ap/receiver_audio_source.hpp). Everything here runs on the GUI's thread, where Qt
+// Multimedia's device list lives and where its Windows source polls the device from a timer (docs/decision-log.md, 2026-11-29); the
+// callback only converts and pushes into the ring, and the device's own buffer (kDeviceBufferS) covers a busy GUI thread. The system's
+// devices come through an AudioInputBackend, made afresh for each input by a factory, so that no two inputs share one; tests give a
+// factory of stand-ins that play WAV files (WavAudioInputBackend): no test opens or lists a device.
 #pragma once
 
 #include "receiver_audio.hpp"
@@ -11,14 +13,12 @@
 
 #include <QObject>
 #include <QString>
-#include <QThread>
 
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -27,8 +27,7 @@
 
 namespace kz4ap::app {
 
-// Where the input devices come from. devices() and supports() may be called from any thread; open() and close() only from the input's
-// own thread (one with an event loop), which also delivers the bytes and the failures.
+// Where the input devices come from. Every member is called on the GUI's thread, which also hears the bytes and the failures.
 class AudioInputBackend {
 public:
     using Bytes = std::function<void(std::span<const unsigned char>)>;
@@ -43,9 +42,12 @@ public:
     virtual void close() = 0;
 };
 
-// The system's sound devices through Qt Multimedia (QMediaDevices, QAudioSource), or, in a build without it, a backend that lists
-// none and says why.
-std::shared_ptr<AudioInputBackend> make_system_audio_input_backend();
+// A new backend each call: one for each input and one for each listing (coordinator's ruling, 2026-11-29: nothing shared).
+using AudioInputBackendFactory = std::function<std::unique_ptr<AudioInputBackend>()>;
+
+// The system's sound devices through Qt Multimedia (QMediaDevices, QAudioSource), or, in a build without it, backends that list none
+// and say why. Making one touches no device and lists none.
+AudioInputBackendFactory system_audio_input_backends();
 
 // A stand-in for a sound card: plays a WAV file (any channels, any format WavAudioReader reads) as a device would, in real time, in
 // pieces of kPieceS by a timer, then silence (a device never ends). For tests and for runs that must not touch a device
@@ -62,7 +64,11 @@ public:
     std::optional<std::string> open(const AudioInputDevice& device, const CaptureFormat& format, Bytes on_bytes, Failure on_failure) override;
     void close() override;
     // The file's frames played so far (silence after it not counted).
-    std::uint64_t played() const;
+    std::uint64_t played() const { return played_; }
+    // Opens so far: tests check that a refused start opened nothing.
+    int opens() const { return opens_; }
+    // After `after` frames of the file, stop delivering anything, as a device that goes quiet does (none: never).
+    void go_quiet_after(std::optional<std::uint64_t> after) { quiet_after_ = after; }
 
 private:
     struct Player;
@@ -70,29 +76,32 @@ private:
     double speed_;
     int rate_ = 0, channels_ = 0;
     std::unique_ptr<Player> player_;
-    std::atomic<std::uint64_t> played_{0};
+    std::uint64_t played_ = 0;
+    int opens_ = 0;
+    std::optional<std::uint64_t> quiet_after_;
 };
 
 class SoundCardInput : public QObject {
     Q_OBJECT
 
 public:
-    // The device's own buffer asked for, s. Heuristic: 0.1 s, five WASAPI periods: this thread only moves bytes, so the margin is
-    // against a busy machine's scheduling; the latency it adds (at most 0.1 s) is small beside the decoder's (section 9).
-    static constexpr double kDeviceBufferS = 0.1;
+    // The device's own buffer asked for, s. Heuristic: 0.5 s, fifty 10 ms WASAPI periods, so that the GUI's thread, which hears the
+    // device, may be busy that long without a loss; the latency it adds is at most that, small beside the decoder's (section 9).
+    static constexpr double kDeviceBufferS = 0.5;
 
-    explicit SoundCardInput(std::shared_ptr<AudioInputBackend> backend, QObject* parent = nullptr);
-    ~SoundCardInput() override;  // closes and joins its thread
+    // backends: makes this input's own backend, once, now.
+    explicit SoundCardInput(const AudioInputBackendFactory& backends, QObject* parent = nullptr);
+    ~SoundCardInput() override;  // closes the device
 
     AudioInputBackend& backend() { return *backend_; }
 
     struct Opened {
         std::shared_ptr<AudioCapture> capture;
         CaptureFormat format;
-        std::string device;  // its name
+        std::string device;  // its name as picked (device_pick_names)
     };
-    // Opens the device named `name` (pick_audio_device: exactly that name, alone) for `channel` (kAllChannels: the mean of all), on
-    // the input's thread, and waits for that. The capture's audio then comes as the device delivers it. Returns why it could not.
+    // Opens the device picked by `name` (pick_audio_device: exactly that name; " #k" for one of several of a name) for `channel`
+    // (kAllChannels: the mean of all). The capture's audio then comes as the device delivers it. Returns why it could not.
     std::variant<Opened, std::string> start(const std::string& name, int channel);
     // Closes the device; the capture gets no more audio.
     void stop();
@@ -103,9 +112,10 @@ signals:
     void failed(QString message);
 
 private:
-    std::shared_ptr<AudioInputBackend> backend_;
-    QThread thread_;
-    QObject* worker_ = nullptr;  // lives on thread_
+    std::unique_ptr<AudioInputBackend> backend_;
+    std::optional<PcmToMono> decoder_;
+    std::shared_ptr<AudioCapture> capture_;
+    std::vector<float> mono_;
     bool running_ = false;
 };
 

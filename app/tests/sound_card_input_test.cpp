@@ -96,8 +96,13 @@ TEST(SoundCardInput, AStandInDeviceDecodesThroughTheEngine) {
     }
     write_float_wav(path, rate, 2, stereo);
 
-    auto backend = std::make_shared<WavAudioInputBackend>(path, 4.0);  // four times real time
-    SoundCardInput input(backend);
+    WavAudioInputBackend* backend = nullptr;
+    SoundCardInput input([&] {
+        auto made = std::make_unique<WavAudioInputBackend>(path, 4.0);  // four times real time
+        backend = made.get();
+        return std::unique_ptr<AudioInputBackend>(std::move(made));
+    });
+    ASSERT_NE(backend, nullptr);
     // Refused: no name, a name not there, a channel the device does not have.
     ASSERT_TRUE(std::holds_alternative<std::string>(input.start("", 0)));
     const auto wrong = input.start("Line In", 0);
@@ -181,7 +186,7 @@ private:
 }  // namespace
 
 TEST(SoundCardInput, ADeviceThatFailsEndsTheStreamAndSaysWhy) {
-    SoundCardInput input(std::make_shared<FailingBackend>());
+    SoundCardInput input([] { return std::unique_ptr<AudioInputBackend>(std::make_unique<FailingBackend>()); });
     QString heard;
     QObject::connect(&input, &SoundCardInput::failed, [&](const QString& why) { heard = why; });
     auto opened = input.start("USB Audio CODEC", kAllChannels);
@@ -194,4 +199,38 @@ TEST(SoundCardInput, ADeviceThatFailsEndsTheStreamAndSaysWhy) {
     EXPECT_EQ(runner.status().error, "the sound device stopped delivering audio");
     EXPECT_EQ(heard.toStdString(), "the sound device stopped delivering audio");
     input.stop();
+}
+
+// Each input has a backend of its own (the review's finding, 2026-11-29: two windows shared one, and the second's start closed the
+// first's device): a second input started and stopped beside a running one leaves it running and delivering.
+TEST(SoundCardInput, TwoInputsShareNoBackend) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::string path = dir.filePath(QStringLiteral("noise.wav")).toStdString();
+    std::vector<float> noise(48000 * 4);
+    std::mt19937 rng(9);
+    std::normal_distribution<float> gauss(0.0f, 0.05f);
+    for (float& v : noise) v = gauss(rng);
+    write_float_wav(path, 48000, 1, noise);
+    std::vector<WavAudioInputBackend*> made;
+    const AudioInputBackendFactory factory = [&] {
+        auto backend = std::make_unique<WavAudioInputBackend>(path, 1.0);
+        made.push_back(backend.get());
+        return std::unique_ptr<AudioInputBackend>(std::move(backend));
+    };
+    SoundCardInput first(factory), second(factory);
+    ASSERT_EQ(made.size(), 2u);
+    EXPECT_NE(&first.backend(), &second.backend());
+    auto a = first.start(WavAudioInputBackend::kDeviceName, 0);
+    ASSERT_TRUE(std::holds_alternative<SoundCardInput::Opened>(a));
+    auto b = second.start(WavAudioInputBackend::kDeviceName, 0);
+    ASSERT_TRUE(std::holds_alternative<SoundCardInput::Opened>(b));
+    second.stop();
+    EXPECT_TRUE(first.running());
+    const std::uint64_t before = std::get<SoundCardInput::Opened>(a).capture->received();
+    spin([&] { return std::get<SoundCardInput::Opened>(a).capture->received() > before + 4800; }, 5000);
+    EXPECT_GT(std::get<SoundCardInput::Opened>(a).capture->received(), before + 4800);  // still delivering: at least 0.1 s more
+    EXPECT_EQ(made[0]->opens(), 1);
+    EXPECT_EQ(made[1]->opens(), 1);
+    first.stop();
 }

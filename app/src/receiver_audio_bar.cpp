@@ -158,12 +158,14 @@ void ReceiverAudioBar::list_devices() {
     {
         const QSignalBlocker blocker(device_);
         device_->clear();
-        for (const AudioInputDevice& d : devices) device_->addItem(QString::fromStdString(d.name));
+        // By the names they are picked by: two devices of one name each with its " #k" (device_pick_names).
+        for (const std::string& name : device_pick_names(devices)) device_->addItem(QString::fromStdString(name));
         device_->setEditText(was);
     }
     QString default_name;
-    for (const AudioInputDevice& d : devices)
-        if (d.is_default) default_name = QString::fromStdString(d.name);
+    const std::vector<std::string> names = device_pick_names(devices);
+    for (std::size_t i = 0; i < devices.size(); ++i)
+        if (devices[i].is_default) default_name = QString::fromStdString(names[i]);
     set_status(devices.empty() ? tr("No sound input device listed")
                                : tr("%1 sound input devices listed: pick one%2")
                                      .arg(devices.size())
