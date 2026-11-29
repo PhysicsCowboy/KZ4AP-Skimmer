@@ -75,6 +75,11 @@ UserChoices SettingsStore::read_choices() const {
     c.listen_pitch_hz = read_double(s, QStringLiteral("listen/pitch_hz"), c.listen_pitch_hz);
     c.listen_width_hz = read_double(s, QStringLiteral("listen/width_hz"), c.listen_width_hz);
     c.listen_volume_db = read_double(s, QStringLiteral("listen/volume_db"), c.listen_volume_db);
+    c.spots_on = read_bool(s, QStringLiteral("spots/on"), c.spots_on);
+    c.spot_port = read_int(s, QStringLiteral("spots/port"), c.spot_port);
+    c.spot_all_interfaces = read_bool(s, QStringLiteral("spots/all_interfaces"), c.spot_all_interfaces);
+    c.spot_call = s.value(QStringLiteral("spots/call")).toString().toStdString();
+    c.spot_cq_only = read_bool(s, QStringLiteral("spots/cq_only"), c.spot_cq_only);
     return sanitized(std::move(c));
 }
 
@@ -114,6 +119,11 @@ void SettingsStore::write_choices(const UserChoices& c) const {
         s.remove(QStringLiteral("listen/width_hz"));
     }
     s.setValue(QStringLiteral("listen/volume_db"), QString::number(c.listen_volume_db, 'f', 0));
+    s.setValue(QStringLiteral("spots/on"), c.spots_on ? QStringLiteral("true") : QStringLiteral("false"));
+    s.setValue(QStringLiteral("spots/port"), c.spot_port);
+    s.setValue(QStringLiteral("spots/all_interfaces"), c.spot_all_interfaces ? QStringLiteral("true") : QStringLiteral("false"));
+    s.setValue(QStringLiteral("spots/call"), QString::fromStdString(c.spot_call));
+    s.setValue(QStringLiteral("spots/cq_only"), c.spot_cq_only ? QStringLiteral("true") : QStringLiteral("false"));
 }
 
 QByteArray SettingsStore::read_layout(const QString& name) const {

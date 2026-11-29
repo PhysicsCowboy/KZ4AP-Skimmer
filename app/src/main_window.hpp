@@ -11,6 +11,7 @@
 #include "known_call_downloader.hpp"
 #include "settings_store.hpp"
 #include "signal_follow.hpp"
+#include "spot_server.hpp"
 #include "track_list_model.hpp"
 #include "waterfall_widget.hpp"
 
@@ -120,6 +121,14 @@ private:
     void listen_settings_changed();
     void update_listen_target();
     void update_listen_status();
+    // The spot server (spot_server.hpp): the toolbar, on or off (it needs the skimmer's call: off asks for it), its settings' dialog,
+    // the spots due from the call list to its clients, and the line that says how it goes.
+    void build_spot_controls();
+    // ask: with no call set, ask for one (the box ticked by the user; never in a run without an operator).
+    void set_spot_server(bool on, bool ask = false);
+    void edit_spot_settings();
+    void publish_spots(double stream_s);
+    void update_spot_status();
     void build_status_bar();
     // Decoder-only mode on or off: the stage goes or comes (a new one, reading the tracks born from then on), with its controls and list.
     void set_decoder_only(bool on);
@@ -277,6 +286,16 @@ private:
     QSlider* volume_slider_ = nullptr;
     QLabel* volume_label_ = nullptr;
     QLabel* listen_label_ = nullptr;
+    // The spot server. The server and its clients outlive every stream; each stream has its own spot source, fed what the call stage is.
+    SpotServer* spot_server_ = nullptr;
+    std::unique_ptr<spots::SpotSource> spot_source_;
+    int spot_port_ = 7300;
+    bool spot_all_interfaces_ = false;
+    std::string spot_call_;
+    bool spot_cq_only_ = false;
+    QString spot_problem_;  // why the server last failed to start
+    QCheckBox* spots_box_ = nullptr;
+    QLabel* spots_label_ = nullptr;
 };
 
 }  // namespace kz4ap::app

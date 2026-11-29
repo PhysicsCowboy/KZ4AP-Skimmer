@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,6 +29,10 @@ struct DecodedTextEvent {
     float wpm;
     float confidence;
     std::vector<TextCorrection> corrections = {};  // applied after chars, in order (DecodeUpdate); bank and segmental decoders
+    // The detector's level for the track as the text goes out (Track::snr_db; the level at birth on the Envelope path and in oracle
+    // mode, where nothing updates it), as dB SNR in 500 Hz of its averaged power (spots::snr_in_500_hz_db, the detector bin's noise
+    // bandwidth); NaN when it stands at or below the floor. The spots' SNR (spots.hpp); nothing else reads it.
+    float snr_500_db = std::numeric_limits<float>::quiet_NaN();
 };
 
 using Event = std::variant<SpectrumFrame, TrackEvent, DecodedTextEvent>;

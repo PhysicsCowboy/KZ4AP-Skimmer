@@ -46,6 +46,11 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     c.listen_pitch_hz = 450.0;
     c.listen_width_hz = 1000.0;
     c.listen_volume_db = -33.0;
+    c.spots_on = true;
+    c.spot_port = 7373;
+    c.spot_all_interfaces = true;
+    c.spot_call = "N0CALL/P";
+    c.spot_cq_only = true;
     store.write_choices(c);
     store.write_layout(QStringLiteral("geometry"), QByteArray("\x01\x02\x00\xff", 4));
     const SettingsStore again(store.path());
@@ -98,7 +103,7 @@ TEST(SettingsStore, AFileEditedBadlyGivesTheDefaults) {
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("settings.ini"));
     write_file(path, "[calls]\nmode=sideways\nknown=file\n[transport]\nspeed=3\n[radio]\nrate_hz=250000\nif_gain_reduction_db=x\n"
-                     "[waterfall]\nauto_floor=maybe\nrange_db=500\n");
+                     "[waterfall]\nauto_floor=maybe\nrange_db=500\n[spots]\non=yes\nport=99999\ncall=-#\n");
     const UserChoices c = SettingsStore(path).read_choices();
     EXPECT_EQ(c, UserChoices{});
 }

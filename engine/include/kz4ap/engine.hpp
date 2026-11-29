@@ -357,6 +357,9 @@ private:
     SignalDetector detector_;
     // The detector's own, finer spectrum (DetectorConfig::fft_factor above 1, not in oracle mode); else it reads spectrum_'s frames.
     std::optional<SpectrumAnalyzer> detector_spectrum_;
+    // The noise bandwidth of one of the detector's bins, Hz: a Hann window's 1.5 bins (Track::snr_db's reference;
+    // DecodedTextEvent::snr_500_db).
+    double detector_noise_bandwidth_hz_ = 0.0;
     Channelizer channelizer_;
     // The DC blocker (EngineConfig::dc_block_s): its average, FS, its weight per sample, and the hop it writes.
     std::complex<double> dc_ = 0.0;

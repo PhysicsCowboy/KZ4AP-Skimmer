@@ -7,6 +7,7 @@
 #include "kz4ap/file_iq_source.hpp"
 #include "kz4ap/live_listen.hpp"
 #include "kz4ap/sdrplay_source.hpp"
+#include "kz4ap/spots.hpp"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -224,6 +225,17 @@ int main(int argc, char* argv[]) {
         QStringLiteral("volume"), QStringLiteral("The listening volume, -60 to 0 dB re the AGC's level (default: the saved one, else -10)."),
         QStringLiteral("dB"));
     parser.addOptions({listen_option, listen_wav_option, pitch_option, listen_width_option, volume_option});
+    const QCommandLineOption spot_server_option(
+        QStringLiteral("spot-server"),
+        QStringLiteral("Start with the spot server on: logging programs connect to it by telnet for the call list's spots (needs a "
+                       "call: --spot-call, or the saved one)."));
+    const QCommandLineOption spot_port_option(QStringLiteral("spot-port"),
+                                              QStringLiteral("The spot server's TCP port, 1 to 65535 (default: the saved one, else 7300)."),
+                                              QStringLiteral("port"));
+    const QCommandLineOption spot_call_option(QStringLiteral("spot-call"),
+                                              QStringLiteral("The call the spots carry as the skimmer's, DX de CALL-# (default: the saved one)."),
+                                              QStringLiteral("call"));
+    parser.addOptions({spot_server_option, spot_port_option, spot_call_option});
     parser.addOptions({decoder_option, speed_option, screenshot_option, screenshot_at_option, report_option,
                        quit_at_end_option, quit_at_option, transport_option, threads_option, decoded_option, calls_option, known_calls_option,
                        decoder_only_option, signed_only_option, radio_option,
@@ -314,6 +326,21 @@ int main(int argc, char* argv[]) {
     if (parser.isSet(volume_option)) {
         given.listen_volume_db = listen_number(volume_option, kz4ap::LiveListener::kMinVolumeDb, 0.0);
         if (!given.listen_volume_db) return usage_error(QStringLiteral("the volume must be -60 to 0 dB re the AGC's level, not %1").arg(parser.value(volume_option)), quiet);
+    }
+
+    // The spot server: refused outside what its settings take.
+    if (parser.isSet(spot_server_option)) given.spots_on = true;
+    if (parser.isSet(spot_port_option)) {
+        bool ok = false;
+        const int port = parser.value(spot_port_option).toInt(&ok);
+        if (!ok || port < 1 || port > 65535)
+            return usage_error(QStringLiteral("the spot server's port must be 1 to 65535, not %1").arg(parser.value(spot_port_option)), quiet);
+        given.spot_port = port;
+    }
+    if (parser.isSet(spot_call_option)) {
+        given.spot_call = kz4ap::spots::normalized_call(parser.value(spot_call_option).toStdString());
+        if (const std::optional<std::string> problem = kz4ap::spots::call_problem(*given.spot_call))
+            return usage_error(QStringLiteral("the spot server's call %1: %2").arg(parser.value(spot_call_option), QString::fromStdString(*problem)), quiet);
     }
 
     // The options set the start. --known-calls and --signed-only configure a call list that decoder-only mode does not have, so they

@@ -20,6 +20,11 @@ an I/Q recording or a live SDRplay radio (receive only).
 - **Listening:** the signal you click plays through the sound card, as a CW
   receiver's audio: at a pitch you set, through a CW filter (200 Hz wide by
   default), with automatic gain control (tick **Listen**).
+- **Spot server:** the call list's spots served by telnet as DX-cluster lines,
+  so that logging and contest programs (N1MM Logger+, DXLog, Log4OM and the
+  like) show them; point the program's telnet cluster at `127.0.0.1`, port
+  7300 (tick **Spot server**; see the
+  [user guide](docs/user-guide.md#spot-server)).
 - Playback of I/Q recordings in WAV files.
 
 ## Building

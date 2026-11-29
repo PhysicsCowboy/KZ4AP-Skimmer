@@ -145,3 +145,45 @@ TEST(AppSettings, ListeningChoicesFollowTheSameRules) {
     EXPECT_DOUBLE_EQ(sanitized(c).listen_width_hz, d.listen_width_hz);
     EXPECT_DOUBLE_EQ(sanitized(c).listen_pitch_hz, 300.0);
 }
+
+// The spot server's choices: off, port 7300 and no call by default; given on the command line for a run, saved only if changed in it;
+// a port outside 1 to 65535 back to the default, the call as its lines carry it.
+TEST(AppSettings, SpotServerChoicesFollowTheSameRules) {
+    const UserChoices d;
+    EXPECT_FALSE(d.spots_on);
+    EXPECT_EQ(d.spot_port, 7300);
+    EXPECT_FALSE(d.spot_all_interfaces);
+    EXPECT_EQ(d.spot_call, "");
+    EXPECT_FALSE(d.spot_cq_only);
+    UserChoices saved = saved_choices();
+    saved.spots_on = true;
+    saved.spot_port = 7373;
+    saved.spot_call = "N0CALL";
+    GivenChoices given;
+    given.spots_on = false;
+    given.spot_port = 7399;
+    const UserChoices start = start_choices(saved, given);
+    EXPECT_FALSE(start.spots_on);
+    EXPECT_EQ(start.spot_port, 7399);
+    EXPECT_EQ(start.spot_call, "N0CALL");
+    UserChoices now = start;
+    now.spot_call = "N0CALL/P";
+    const UserChoices out = choices_to_save(saved, start, now, given);
+    EXPECT_TRUE(out.spots_on);         // given, unchanged: the saved value
+    EXPECT_EQ(out.spot_port, 7373);    // the same
+    EXPECT_EQ(out.spot_call, "N0CALL/P");  // not given: as now
+
+    UserChoices c;
+    c.spot_port = 0;
+    c.spot_call = " n0call-2 ";
+    EXPECT_EQ(sanitized(c).spot_port, 7300);
+    EXPECT_EQ(sanitized(c).spot_call, "N0CALL-2");  // trimmed, upper case, the SSID kept
+    c.spot_call = "N0CALL-#";
+    EXPECT_EQ(sanitized(c).spot_call, "");  // refused, not cut
+    c.spot_call = "ABCDEFGHIJK12";
+    EXPECT_EQ(sanitized(c).spot_call, "");
+    c.spot_port = 65536;
+    EXPECT_EQ(sanitized(c).spot_port, 7300);
+    c.spot_port = 65535;
+    EXPECT_EQ(sanitized(c).spot_port, 65535);
+}

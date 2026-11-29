@@ -1,6 +1,7 @@
 #include "app_settings.hpp"
 
 #include "kz4ap/live_listen.hpp"
+#include "kz4ap/spots.hpp"
 
 #include <cmath>
 
@@ -42,6 +43,10 @@ UserChoices sanitized(UserChoices c) {
         if (c.listen_width_hz > LiveListener::max_bandwidth_hz(c.listen_pitch_hz)) c.listen_pitch_hz = d.listen_pitch_hz;
     }
     if (!(c.listen_volume_db >= LiveListener::kMinVolumeDb && c.listen_volume_db <= 0.0)) c.listen_volume_db = d.listen_volume_db;
+    if (c.spot_port < 1 || c.spot_port > 65535) c.spot_port = d.spot_port;
+    // A saved call the spots cannot carry is dropped, not cut: the server then asks for one.
+    c.spot_call = spots::normalized_call(c.spot_call);
+    if (spots::call_problem(c.spot_call)) c.spot_call.clear();
     return c;
 }
 
@@ -60,6 +65,9 @@ UserChoices start_choices(const UserChoices& saved, const GivenChoices& given) {
     take(c.listen_pitch_hz, given.listen_pitch_hz);
     take(c.listen_width_hz, given.listen_width_hz);
     take(c.listen_volume_db, given.listen_volume_db);
+    take(c.spots_on, given.spots_on);
+    take(c.spot_port, given.spot_port);
+    take(c.spot_call, given.spot_call);
     return c;
 }
 
@@ -79,6 +87,9 @@ UserChoices choices_to_save(const UserChoices& saved, const UserChoices& start, 
     keep_given(out.listen_pitch_hz, saved.listen_pitch_hz, start.listen_pitch_hz, now.listen_pitch_hz, given.listen_pitch_hz.has_value());
     keep_given(out.listen_width_hz, saved.listen_width_hz, start.listen_width_hz, now.listen_width_hz, given.listen_width_hz.has_value());
     keep_given(out.listen_volume_db, saved.listen_volume_db, start.listen_volume_db, now.listen_volume_db, given.listen_volume_db.has_value());
+    keep_given(out.spots_on, saved.spots_on, start.spots_on, now.spots_on, given.spots_on.has_value());
+    keep_given(out.spot_port, saved.spot_port, start.spot_port, now.spot_port, given.spot_port.has_value());
+    keep_given(out.spot_call, saved.spot_call, start.spot_call, now.spot_call, given.spot_call.has_value());
     return out;
 }
 

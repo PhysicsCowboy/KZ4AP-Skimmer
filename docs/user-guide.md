@@ -88,6 +88,87 @@ Options: `--listen` starts with listening on; `--pitch HZ`,
 writes what would play to a WAV file (mono, 16-bit, 48 000 samples/s) instead of
 the sound device.
 
+## Spot server
+
+The spot server sends the call list's calls as spots to logging and contest
+programs (N1MM Logger+, DXLog, Log4OM and others that take a DX cluster by
+telnet), so that they appear in the program's band map and spot window. It is
+not a feed to the Reverse Beacon Network: it serves programs on your own
+computer (or your own network, if you allow it).
+
+1. Press **Settings...** on the Spot server row and enter your call (the spots
+   carry it as `DX de YOURCALL-#`): up to 12 letters, digits, `/` or `-`,
+   kept as you type it (`KZ4AP-2` stays `KZ4AP-2`); one the spots cannot carry
+   is refused with the reason. The port is 7300 unless you change it.
+2. Tick **Spot server**. The line beside it shows the port, how many programs
+   are connected and logged in, and how many spots have been sent. If the port
+   is taken by another program, it says so and the box stays clear: choose
+   another port in Settings. If only the IPv6 address (::1) has the port
+   taken, the server listens on 127.0.0.1 alone and the line says so.
+3. In the logging program, add a telnet cluster (a "DX cluster" or "telnet"
+   node) with host `127.0.0.1` (or `localhost`) and port `7300`, and connect.
+   When it asks for a call, it sends yours. Most programs do this by
+   themselves once the cluster is set up; with a plain telnet client, type
+   your call at `Please enter your call:`.
+
+To look at the feed by hand, connect any telnet client to `127.0.0.1` port
+7300 (PuTTY with connection type Telnet, for example), and type your call.
+
+**A spot** is one line, in the 75 columns a local skimmer program's telnet
+lines use (measured on such a program's output):
+
+    DX de N0CALL-#:  14025.0  K1ABC          12 dB  25 WPM  CQ            1234Z
+
+the skimmer's call, the frequency in kHz to 0.1 kHz, the call, the
+signal-to-noise ratio, the speed, CQ (or DE, or nothing) and the time in UTC
+(hhmm). The SNR is in dB in a 500 Hz bandwidth, an estimate of the key-down
+signal's power over the noise in 500 Hz, the convention the Reverse Beacon
+Network uses: the program measures the signal's average power over the noise,
+which reads lower than the key-down power by about the keying's duty cycle,
+and adds 4.05 dB for it. Measured on clean computer-generated CW (the carrier
+anywhere within the detector's 5.9 Hz frequency bins, 15 to 35 WPM, 10 to 30
+dB SNR in 500 Hz): the estimate lies within 0.9 dB of the true value in 90% of cases and
+within 1.0 dB in all; it reads high for slow keying and for a carrier at a
+bin's center, low for fast keying and for a carrier between bins. Fading moves
+it more. The speed is the decoder's, in
+words per minute. For a recording, the time is the recording's own (from its
+header) when it is known.
+
+**Which calls.** By default every call the call list reports, as the list
+shows them; **Spot only calls read calling CQ** in Settings sends only those
+the list marks CQ (read after CQ or TEST). A call is spotted once when it is
+reported, and again only when it is heard again 10 minutes or more after the
+reading it was spotted on (the Reverse Beacon Network's skimmers wait 10
+minutes too), or sooner when it moves more than 500 Hz or is first read as DE
+or calling CQ. A call that the list later takes back stays spotted: a DX
+cluster has no way to withdraw a spot. No spots are sent in decoder-only mode,
+or while the stream's center frequency is unknown (give `--center-khz` for a
+recording without one).
+
+**Who can connect.** By default only programs on this computer (the loopback
+addresses 127.0.0.1 and ::1). **Accept connections from other computers** in
+Settings listens on every network interface instead; the computer's firewall
+may then ask whether to allow it. At most 32 programs at once. A program that
+stops reading falls behind by at most 256 KiB of spot lines (about 3 400
+spots) and is then disconnected, so it never holds up the others or the
+decoders; a program that sends commands faster than it reads the answers is
+answered only as it reads. A connection that has not given a call within 60 s
+is closed; a logged-in program may stay silent as long as it likes.
+
+**What a program can send.** After the call, the server answers these
+commands; anything else gets a short reply and changes nothing:
+
+| Command | Meaning |
+|---|---|
+| `sh/dx [n] [call]` | The latest n spots (10, at most 100), oldest first; only calls beginning with `call` if given. `show/dx`, `sh dx 20` and `sh/dx/20` work too. |
+| `set/skimmer`, `set/noskimmer` | Spots on (the default) or off for this connection. |
+| `sh/version` | The program's version. |
+| `help` | The commands. |
+| `bye` | Close the connection (also `quit`). |
+
+Options: `--spot-server` starts with the server on, `--spot-port PORT` and
+`--spot-call CALL` set its port and call.
+
 ## Known-call lists
 
 **Known calls** takes an optional list of calls in MASTER.SCP's format: a
@@ -125,6 +206,7 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--list-sdrplay` | List the SDRplay radios' serial numbers and models, open none, and quit. |
 | `--listen`, `--listen-wav FILE` | Start with listening on, to the sound device or to a WAV file. |
 | `--pitch HZ`, `--listen-width HZ`, `--volume DB` | Listening's pitch, filter width and volume. |
+| `--spot-server`, `--spot-port PORT`, `--spot-call CALL` | Start with the spot server on; its port and the call its spots carry. |
 | `--no-settings`, `--settings FILE` | Use no saved settings, or keep them in FILE. |
 
 ## Settings kept between runs
@@ -134,7 +216,8 @@ on Windows (`~/.config/kz4ap-skimmer/settings.ini` on Linux; `--help` prints
 the path): the Mode, the List filter, the known-call list (your file's path, or
 the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
-floor and range, Listen and its pitch, filter and volume, the window's size and
+floor and range, Listen and its pitch, filter and volume, the spot server (on or
+off, its call, port, who may connect and which calls), the window's size and
 layout, the tables' columns and sort, and the last recording folder. A saved list that is gone or refused leaves no
 list, and the Known calls line says why. The decoder and the threads are not
 saved.
@@ -220,6 +303,8 @@ beside the buttons) leaves no gap in the file.
 - The radio's DC offset at its center frequency is notched out (about 0.03 Hz
   wide), but the raised noise near the center can open short tracks.
 - The app has no audio, no tuning and no receiver-audio input.
+- The spot server's SNR is estimated from the signal's average power and has
+  not yet been compared with the Reverse Beacon Network's on the air.
 
 The full list, with causes, is in [signal-processing.md](signal-processing.md)
 (the appendix's Limitations sections).

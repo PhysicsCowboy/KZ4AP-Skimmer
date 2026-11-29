@@ -15,12 +15,15 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -175,6 +178,11 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     pitch_box_->setValue(static_cast<int>(std::lround(start.listen_pitch_hz)));
     width_box_->setValue(static_cast<int>(std::lround(start.listen_width_hz)));
     volume_slider_->setValue(static_cast<int>(std::lround(start.listen_volume_db)));
+    build_spot_controls();
+    spot_port_ = start.spot_port;
+    spot_all_interfaces_ = start.spot_all_interfaces;
+    spot_call_ = start.spot_call;
+    spot_cq_only_ = start.spot_cq_only;
     build_status_bar();
     update_transport();
     update_radio_controls();
@@ -196,6 +204,7 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     restore_layout();
     // Listening last: the sound device (or --listen-wav's file) is opened here only if the run starts with listening on.
     set_listening(start.listen_on);
+    set_spot_server(start.spots_on);
     // On quit, however it comes: the window closed, or a script's quit.
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { save_settings(); });
 
@@ -205,7 +214,14 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     automation_clock_.start();
 }
 
-MainWindow::~MainWindow() { stop_stream(); }
+MainWindow::~MainWindow() {
+    // The server is a child, deleted after the window's members: closed now, its signal no longer heard, while they still exist.
+    if (spot_server_) {
+        QObject::disconnect(spot_server_, nullptr, this, nullptr);
+        spot_server_->stop();
+    }
+    stop_stream();
+}
 
 void MainWindow::build_transport() {
     auto* bar = addToolBar(tr("Transport"));
@@ -541,6 +557,143 @@ void MainWindow::update_listen_status() {
     listen_label_->setToolTip(listen_output_.isEmpty() ? QString() : tr("Playing to %1").arg(listen_output_));
 }
 
+void MainWindow::build_spot_controls() {
+    addToolBarBreak();
+    auto* bar = addToolBar(tr("Spot server"));
+    bar->setMovable(false);
+    spots_box_ = new QCheckBox(tr("Spot server"));
+    spots_box_->setToolTip(tr("Send the call list's spots by telnet, as a DX cluster does, to logging and contest programs on this "
+                              "computer (or on your network, if Settings allows it): one DX line a spot, with the frequency, the call, "
+                              "the SNR, the speed and CQ."));
+    bar->addWidget(spots_box_);
+    QAction* settings = bar->addAction(tr("Settings..."));
+    settings->setToolTip(tr("Your call for the spots, the port, who may connect, and which calls are spotted"));
+    connect(settings, &QAction::triggered, this, [this] { edit_spot_settings(); });
+    bar->addSeparator();
+    // Last on the row, as the other status lines.
+    spots_label_ = new QLabel;
+    spots_label_->setTextFormat(Qt::RichText);
+    bar->addWidget(spots_label_);
+    spot_server_ = new SpotServer(this);
+    connect(spot_server_, &SpotServer::clients_changed, this, [this] { update_spot_status(); });
+    connect(spots_box_, &QCheckBox::toggled, this, [this](bool on) { set_spot_server(on, true); });
+}
+
+void MainWindow::set_spot_server(bool on, bool ask) {
+    if (on) {
+        if (spot_call_.empty() && ask && !automation_.active()) edit_spot_settings();
+        // The server refuses a missing or bad call itself, and then listens on nothing: whatever listened before stops.
+        SpotServer::Options options;
+        options.port = static_cast<quint16>(spot_port_);
+        options.all_interfaces = spot_all_interfaces_;
+        options.node_call = spot_call_;
+        if (spot_server_->start(options)) {
+            spot_problem_.clear();
+            transport_log_ << QStringLiteral("spots: listening on port %1, %2")
+                                  .arg(spot_server_->port())
+                                  .arg(spot_all_interfaces_ ? QStringLiteral("all interfaces") : QStringLiteral("localhost"));
+        } else {
+            spot_problem_ = spot_server_->error();
+            on = false;
+        }
+        if (!spot_problem_.isEmpty()) transport_log_ << QStringLiteral("spots: not started: %1").arg(spot_problem_);
+    } else if (spot_server_->listening()) {
+        spot_server_->stop();
+        transport_log_ << QStringLiteral("spots: stopped");
+    }
+    if (spots_box_->isChecked() != on) {
+        const QSignalBlocker blocker(spots_box_);
+        spots_box_->setChecked(on);
+    }
+    update_spot_status();
+}
+
+void MainWindow::edit_spot_settings() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Spot server"));
+    auto* form = new QFormLayout;
+    auto* call = new QLineEdit(QString::fromStdString(spot_call_));
+    call->setPlaceholderText(tr("your call"));
+    call->setToolTip(tr("The spots carry it as the skimmer's: DX de CALL-#"));
+    auto* port = new QSpinBox;
+    port->setRange(1, 65535);
+    port->setValue(spot_port_);
+    port->setToolTip(tr("The TCP port logging programs connect to; 7300 by default"));
+    auto* everywhere = new QCheckBox(tr("Accept connections from other computers"));
+    everywhere->setChecked(spot_all_interfaces_);
+    everywhere->setToolTip(tr("Off: only programs on this computer can connect (localhost). On: any computer that can reach this one's "
+                              "network interfaces, which may need a firewall rule"));
+    auto* cq_only = new QCheckBox(tr("Spot only calls read calling CQ"));
+    cq_only->setChecked(spot_cq_only_);
+    cq_only->setToolTip(tr("Off: every call the list reports, as the list shows them. On: only those read after CQ or TEST (the list's CQ)"));
+    form->addRow(tr("Your call:"), call);
+    form->addRow(tr("Port:"), port);
+    form->addRow(everywhere);
+    form->addRow(cq_only);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    // A call the spots cannot carry is refused with its reason, never cut or changed; an empty one is no call (the server stops).
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&dialog, call] {
+        const std::string typed = spots::normalized_call(call->text().toStdString());
+        if (const std::optional<std::string> problem = spots::call_problem(typed); problem && !typed.empty()) {
+            QMessageBox::warning(&dialog, tr("Spot server"), tr("%1 cannot sign the spots: %2.").arg(QString::fromStdString(typed), QString::fromStdString(*problem)));
+            return;
+        }
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addLayout(form);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const std::string new_call = spots::normalized_call(call->text().toStdString());
+    const bool restart = new_call != spot_call_ || port->value() != spot_port_ || everywhere->isChecked() != spot_all_interfaces_;
+    spot_call_ = new_call;
+    spot_port_ = port->value();
+    spot_all_interfaces_ = everywhere->isChecked();
+    spot_cq_only_ = cq_only->isChecked();
+    if (spot_source_) spot_source_->set_cq_only(spot_cq_only_);
+    // Listening on another port or call: the clients connect again (a logging program does so by itself). No call: the server stops.
+    if (spot_server_->listening() && restart) set_spot_server(true);
+    update_spot_status();
+}
+
+void MainWindow::publish_spots(double stream_s) {
+    callsign::CallSearch* calls = calls_->search();
+    if (!calls || !spot_source_ || !spot_server_->listening() || !stream_center_hz_) return;
+    take_stream_start();
+    // The spots' time: the stream's own, when its start is known (a recording's header, a live radio), else the system clock.
+    const std::int64_t at_ms =
+        stream_start_unix_ms_ ? *stream_start_unix_ms_ + static_cast<std::int64_t>(std::llround(1000.0 * stream_s)) : system_unix_ms();
+    const std::vector<spots::Spot> due = spot_source_->update(calls->calls(), stream_s, *stream_center_hz_, at_ms);
+    if (!due.empty()) {
+        spot_server_->publish(due);
+        update_spot_status();
+    }
+}
+
+void MainWindow::update_spot_status() {
+    if (spots_label_ == nullptr) return;
+    if (!spot_server_->listening()) {
+        spots_label_->setText(spot_problem_.isEmpty() ? tr("Off") : tr("<b>Not started: %1</b>").arg(spot_problem_.toHtmlEscaped()));
+        return;
+    }
+    const int in = spot_server_->logged_in();
+    QString line = tr("Port %1, %2: %3 connected (%4 logged in), %5 spots sent")
+                       .arg(spot_server_->port())
+                       .arg(spot_all_interfaces_ ? tr("all network interfaces") : tr("this computer only"))
+                       .arg(spot_server_->clients())
+                       .arg(in)
+                       .arg(spot_server_->spots_published());
+    if (spot_server_->dropped_slow() > 0) line += tr(", %1 dropped for falling behind").arg(spot_server_->dropped_slow());
+    if (!spot_server_->note().isEmpty()) line += tr("; <b>%1</b>").arg(spot_server_->note().toHtmlEscaped());
+    if (!calls_->search()) {
+        line += tr("; <b>no spots in decoder-only mode</b>");
+    } else if (runner_ && !stream_center_hz_) {
+        line += tr("; <b>no spots: the stream's center frequency is not known</b>");
+    }
+    spots_label_->setText(line);
+}
+
 void MainWindow::set_decoder_only(bool on) {
     decoder_only_ = on;
     for (QAction* action : skimmer_controls_) action->setVisible(!on);
@@ -655,6 +808,11 @@ UserChoices MainWindow::choices_now() const {
     c.listen_pitch_hz = pitch_box_->value();
     c.listen_width_hz = width_box_->value();
     c.listen_volume_db = volume_slider_->value();
+    c.spots_on = spots_box_->isChecked();
+    c.spot_port = spot_port_;
+    c.spot_all_interfaces = spot_all_interfaces_;
+    c.spot_call = spot_call_;
+    c.spot_cq_only = spot_cq_only_;
     return c;
 }
 
@@ -1021,6 +1179,8 @@ void MainWindow::start_stream(std::unique_ptr<IqSource> source) {
         calls_->start(known_calls_, source->center_frequency_hz());
     }
     call_stage_cpu_s_ = 0.0;
+    // A new stream's calls are spotted afresh (the server and its clients stay).
+    spot_source_ = std::make_unique<spots::SpotSource>(spots::SpotConfig{.cq_only = spot_cq_only_});
     stream_center_hz_ = source->center_frequency_hz();
     stream_start_unix_ms_ = source->start_unix_ms();
     // A new stream has new tracks: the pane starts empty.
@@ -1095,6 +1255,9 @@ void MainWindow::on_tick() {
     const double stage_from_s = calls ? thread_cpu_precise_seconds() : 0.0;
     if (calls) {
         for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { calls->apply(event); }, update);
+        // The spots take their levels and speeds from the same events (counted in the stage's CPU).
+        if (spot_source_)
+            for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { spot_source_->apply(event); }, update);
     }
     meter_.push(status);
     most_live_ = std::max(most_live_, table.live_count());
@@ -1119,6 +1282,7 @@ void MainWindow::on_tick() {
         if (calls_->search()) {
             const double from_s = thread_cpu_precise_seconds();
             calls_->refresh(status.stream_s);
+            publish_spots(status.stream_s);
             call_stage_cpu_s_ += thread_cpu_precise_seconds() - from_s;
         }
         update_radio_status(status);  // first: the markers and the status show a radio that has stopped delivering
@@ -1129,6 +1293,7 @@ void MainWindow::on_tick() {
         update_status(status);
         update_position(status);
         update_listen_status();
+        update_spot_status();
     }
     // Every tick: the followed signal's frequency as the track drifts (the pane's own follow, refreshed with the list above).
     update_listen_target();
@@ -1538,6 +1703,13 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "listen_underruns: " << ls.underruns << "\n";
         out << "listen_trims: " << ls.trims << "\n";
     }
+    // The spot server: listening or not, its clients now and the spots it has sent.
+    out << "spot_server: " << (spot_server_->listening() ? QStringLiteral("port %1").arg(spot_server_->port()) : QStringLiteral("off")) << "\n";
+    out << "spot_problem: " << spot_problem_ << "\n";
+    out << "spot_clients: " << spot_server_->clients() << "\n";
+    out << "spot_clients_logged_in: " << spot_server_->logged_in() << "\n";
+    out << "spots_published: " << spot_server_->spots_published() << "\n";
+    out << "spot_clients_dropped_slow: " << spot_server_->dropped_slow() << "\n";
     // The one-signal pane, when it follows one: where, how many rows it has followed there, and its text.
     if (follow_.active()) {
         out << "pane_freq_hz: " << QString::number(follow_.freq_hz(), 'f', 1) << "\n";
