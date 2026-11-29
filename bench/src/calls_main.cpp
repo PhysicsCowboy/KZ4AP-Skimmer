@@ -99,7 +99,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"pool_min_place", &c.pool_min_place}, {"element_max_lost", &c.element_max_lost}, {"element_short_ratio", &c.element_short_ratio},
         {"extension_tiny_tail", &c.extension_tiny_tail}, {"extension_tiny_ratio", &c.extension_tiny_ratio},{"prosign_split", &c.prosign_split}, {"cq_owner_hz", &c.cq_owner_hz},
         {"cq_owner_s", &c.cq_owner_s}, {"pair_copies", &c.pair_copies}, {"tail_pool", &c.tail_pool}, {"head_ratio", &c.head_ratio},
-        {"cq_place_points", &c.cq_place_points},
+        {"cq_place_points", &c.cq_place_points}, {"cq_place_repeats", &c.cq_place_repeats},
         {"cq_lookback_chars", &c.cq_lookback_chars}, {"cq_lookback_after", &c.cq_lookback_after}, {"cq_lookback_repeats", &c.cq_lookback_repeats},
         {"cq_lookback_gap_spaces", &c.cq_lookback_gap_spaces},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},

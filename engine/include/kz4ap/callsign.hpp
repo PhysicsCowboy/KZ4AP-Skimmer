@@ -797,6 +797,10 @@ struct CallSearchConfig {
     // Skimmer counts a call's repeats per decoder), so a CQ reading where the call has no repeats, its points pooled from other
     // places, flags nothing. It changes the column cq only.
     double cq_place_points = 0.0;
+    // A count: when above 0, likewise, once the call has this many occurrences (one per transmission) within same_place_hz of the
+    // reading and window_s, whatever their points (a letter-spaced call's joins at 0.75 each count as any): with 2, a CQ reading at a
+    // place where the call was read once flags nothing. Both bars apply when both are set.
+    double cq_place_repeats = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -996,7 +1000,7 @@ private:
     bool tails_hold(const Candidate& fragment, double freq_hz, double now_s) const;
     // Whether `reported`, with `other`'s last digit and suffix and another head, holds it at this place (CallSearchConfig::head_ratio).
     bool head_holds(const Candidate& reported, const Candidate& other, double freq_hz, double now_s) const;
-    // The row's CQ flag from the occurrences read calling CQ, each where the call has cq_place_points (CallSearchConfig::cq_place_points).
+    // The row's CQ flag from the occurrences read calling CQ, each where the call has its repeats (CallSearchConfig::cq_place_points, cq_place_repeats).
     void note_cq(Candidate& candidate, double now_s) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.

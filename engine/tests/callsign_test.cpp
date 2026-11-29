@@ -5312,5 +5312,31 @@ TEST(CqFalse2, TheDefaults) {
     EXPECT_EQ(c.tail_pool, 0.0);
     EXPECT_EQ(c.head_ratio, 0.0);
     EXPECT_EQ(c.cq_place_points, 0.0);
+    EXPECT_EQ(c.cq_place_repeats, 0.0);
     EXPECT_EQ(ReadOptions{}.pair_copies, 0);
+}
+
+TEST(CqFalse2, ACqFlagByRepeatsCountsJoinsAsAnyReading) {
+    // K 3 A B C letter-spaced after CQ twice at 1 000 Hz (two joins, 0.75 each, 1.5 points) and signed once at 3 000 Hz. With
+    // cq_place_points 2 the place's 1.5 points flag nothing; with cq_place_repeats 2 its two transmissions flag it. Read once at
+    // the CQ place, neither flags it.
+    const auto run = [](double points, double repeats, int at_place) {
+        CallSearchConfig config;
+        config.cq_place_points = points;
+        config.cq_place_repeats = repeats;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, 3000.0);
+        for (int i = 0; i < at_place; ++i) s->text(1, 1000.0, "CQ K 3 A B C K ", 30.0 * i);
+        s->text(2, 3000.0, "DE K3ABC K ", 100.0);
+        s->text(2, 3000.0, "DE K3ABC K ", 130.0);
+        s->search.advance(400.0);
+        return s;
+    };
+    ASSERT_NE(run(0.0, 0.0, 2)->row("K3ABC"), nullptr);
+    EXPECT_TRUE(run(0.0, 0.0, 2)->row("K3ABC")->cq);
+    EXPECT_FALSE(run(2.0, 0.0, 2)->row("K3ABC")->cq);
+    EXPECT_TRUE(run(0.0, 2.0, 2)->row("K3ABC")->cq);
+    EXPECT_FALSE(run(0.0, 2.0, 1)->row("K3ABC")->cq);
+    EXPECT_TRUE(run(0.0, 0.0, 1)->row("K3ABC")->cq);
 }

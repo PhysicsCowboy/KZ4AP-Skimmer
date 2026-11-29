@@ -1884,8 +1884,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     c.framed = c.framed || r.role == Role::Sender;
     // The CQ is another's when another reported call has called CQ at this place just before (CallSearchConfig::cq_owner_hz).
     const bool cq = r.cq && !(config_.cq_owner_hz > 0.0 && cq_owned_by_other(c, freq_hz, r.start_s));
-    // With cq_place_points, the row's flag waits for the call's repeats at the place (note_cq, once the occurrence is in).
-    const bool place_cq = config_.cq_place_points > 0.0;
+    // With cq_place_points or cq_place_repeats, the row's flag waits for the call's repeats at the place (note_cq, once the occurrence is in).
+    const bool place_cq = config_.cq_place_points > 0.0 || config_.cq_place_repeats > 0.0;
     if (!place_cq) c.cq = c.cq || cq;
     c.de = c.de || r.de;
     const double margin = word ? r.margin_nats : 0.0;
@@ -2480,10 +2480,14 @@ void CallSearch::note_cq(Candidate& c, double now_s) const {
     if (c.cq) return;
     for (const Occurrence& o : c.recent) {
         if (!o.cq) continue;
-        double points = 0.0;
-        for (const Occurrence& p : c.recent)
-            if (std::abs(p.freq_hz - o.freq_hz) <= config_.same_place_hz && std::abs(now_s - p.end_s) <= config_.window_s) points += p.points;
-        if (points >= config_.cq_place_points) {
+        double points = 0.0, repeats = 0.0;
+        for (const Occurrence& p : c.recent) {
+            if (std::abs(p.freq_hz - o.freq_hz) <= config_.same_place_hz && std::abs(now_s - p.end_s) <= config_.window_s) {
+                points += p.points;
+                repeats += 1.0;
+            }
+        }
+        if (points >= config_.cq_place_points && repeats >= config_.cq_place_repeats) {
             c.cq = true;
             return;
         }
