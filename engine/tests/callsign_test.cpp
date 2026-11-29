@@ -5303,8 +5303,9 @@ TEST(CqFalse2, AShortCopyBesideAJunkWordCostsTheCallItsRow) {
 }
 
 TEST(CqFalse2, TheReviewsSmallerCase) {
-    // The review's smaller case: DE K3XY K3XYN K, then the clean over DE K3XY K3XY K (K3XY sent twice), the clean over first or
-    // second. Main lists K3XY; the rows with pair_copies are printed and pinned as measured.
+    // The review's smaller case: DE K3XY K3XYN K and the clean over DE K3XY K3XY K (K3XY sent twice), in either order. K3XYN has its
+    // word and one paired reading (1.5 points) against K3XY's 2 of its own: no hold, and K3XY is listed, never withdrawn, as off.
+    // With one clean word only (DE K3XY K), K3XY is held: AShortCopyBesideAJunkWordCostsTheCallItsRow.
     const auto run = [](double pair, bool clean_first) {
         CallSearchConfig config;
         config.pair_copies = pair;
@@ -5316,11 +5317,13 @@ TEST(CqFalse2, TheReviewsSmallerCase) {
         return s;
     };
     for (const bool first : {false, true}) {
-        EXPECT_NE(run(0.0, first)->row("K3XY"), nullptr) << first;
-        const auto on = run(1.0, first);
-        std::cout << "smaller case, clean first " << first << ": K3XY " << (on->row("K3XY") != nullptr) << ", K3XYN "
-                  << (on->row("K3XYN") != nullptr) << ", K3XYN points " << candidate_points(*on, "K3XYN") << ", withdrawn "
-                  << on->search.withdrawn() << '\n';
+        for (const double pair : {0.0, 1.0}) {
+            const auto s = run(pair, first);
+            EXPECT_NE(s->row("K3XY"), nullptr) << first << ' ' << pair;
+            EXPECT_EQ(s->row("K3XYN"), nullptr) << first << ' ' << pair;
+            EXPECT_EQ(s->search.withdrawn(), 0u) << first << ' ' << pair;
+        }
+        EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, first), "K3XYN"), 1.5);
     }
 }
 
