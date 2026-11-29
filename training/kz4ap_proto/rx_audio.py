@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 PANE = re.compile(r"^pane 1: (?P<hz>[-\d.]+) Hz audio, (?P<wpm>[\d.]+) WPM: (?P<text>.*)$")
+ROW = re.compile(r"^row \d+ (?:\(ended\) )?(?P<hz>[-\d.]+) Hz audio(?:, [\d.]+ WPM)?: (?P<text>.*)$")
 
 
 def _report_value(lines, key: str):
@@ -68,8 +69,8 @@ def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args:
 
 
 def _first_over(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args: tuple, env: dict) -> dict:
-    """The first over alone: the app stopped 3 s after the first over's last key-up (--quit-at), before any turnover, and its pane
-    scored against the first over's text only, so that no later move of the pane can erase or add to it."""
+    """The first over alone: the app stopped 3 s after the first over's last key-up (--quit-at), before any turnover, and the text
+    of its row at the caller scored against the first over's text only: the decoder's text, which no move of the pane enters."""
     wav = suite / rec["wav"]
     lab = json.loads((suite / rec["labels"]).read_text(encoding="utf-8"))
     first = lab["signals"][0]["transmissions"][0]
@@ -79,13 +80,28 @@ def _first_over(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_a
     done = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if done.returncode != 0 or not report.exists():
         raise RuntimeError(f"{rec['name']}: the app failed on the first over ({done.returncode}):\n{done.stderr[-2000:]}")
-    pane = next((m for m in map(PANE.match, report.read_text(encoding="utf-8").splitlines()) if m), None)
+    return _score_first_over(rec, suite, bench, out)
+
+
+def _score_first_over(rec: dict, suite: Path, bench: Path, out: Path) -> dict:
+    """The first over's score from the first-over run's report (_first_over)."""
+    lab = json.loads((suite / rec["labels"]).read_text(encoding="utf-8"))
+    first = lab["signals"][0]["transmissions"][0]
+    report = out / f"{rec['name']}.first.report.txt"
+    # The decoder's own text at the caller, not the pane's: the row with the most text within 60 Hz of the caller's frequency
+    # (the pane can lag its rows by a refresh at --quit-at, and its rules are what this measure leaves out).
+    caller = lab["signals"][0]["freq_offset_hz"]
+    best = ""
+    for line in report.read_text(encoding="utf-8").splitlines():
+        m = ROW.match(line)
+        if m and abs(float(m["hz"]) - caller) <= 60.0 and len(m["text"]) > len(best):
+            best = m["text"]
     signal = {k: v for k, v in lab["signals"][0].items() if k != "transmissions"}
     signal["text"] = first["text"]
     labels = out / f"{rec['name']}.first.labels.json"
     labels.write_text(json.dumps({**lab, "signals": [signal]}) + "\n", encoding="utf-8")
     decoded = out / f"{rec['name']}.first.decoded.json"
-    decoded.write_text(json.dumps({"front_end": "plain-pane", "recording": rec["name"], "texts": [pane["text"] if pane else ""]})
+    decoded.write_text(json.dumps({"front_end": "plain-row", "recording": rec["name"], "texts": [best]})
                        + "\n", encoding="utf-8")
     scored = out / f"{rec['name']}.first.scored.json"
     done = subprocess.run([str(bench), "--labels", str(labels), "--score-decoded", str(decoded), "--json", str(scored)],
@@ -94,6 +110,18 @@ def _first_over(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_a
         raise RuntimeError(f"{rec['name']}: kz4ap-bench --score-decoded failed on the first over:\n{done.stderr[-2000:]}")
     sig = json.loads(scored.read_text(encoding="utf-8"))["score"]["signals"][0]
     return {"first_over_symbols": sig["symbols"], "first_over_edits": sig["edits"]}
+
+
+def rescore_first(suite: Path, bench: Path, out: Path) -> None:
+    """The first over scored again from the reports already made (after a change of _score_first_over's method)."""
+    manifest = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))
+    for rec in manifest["recordings"]:
+        path = out / f"{rec['name']}.result.json"
+        if not path.exists() or not (out / f"{rec['name']}.first.report.txt").exists():
+            continue
+        result = json.loads(path.read_text(encoding="utf-8"))
+        result.update(_score_first_over(rec, suite, bench, out))
+        path.write_text(json.dumps(result) + "\n", encoding="utf-8")
 
 
 def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str | None = None, app_args: tuple = ()) -> None:
@@ -221,11 +249,17 @@ def main(argv=None) -> None:
     t.add_argument("--csv", type=Path, required=True)
     t.add_argument("--build", default="", help="the build's name, written in the table's first column")
     t.add_argument("--append", action="store_true", help="add the rows to an existing table")
+    rf = sub.add_parser("rescore-first")
+    rf.add_argument("--suite", type=Path, required=True)
+    rf.add_argument("--bench", type=Path, required=True)
+    rf.add_argument("--out", type=Path, required=True)
     s = sub.add_parser("summary")
     s.add_argument("--csv", type=Path, action="append", required=True)
     args = parser.parse_args(argv)
     if args.command == "run":
         run(args.suite, args.app, args.bench, args.out, args.jobs, args.only, tuple(args.app_arg))
+    elif args.command == "rescore-first":
+        rescore_first(args.suite, args.bench, args.out)
     elif args.command == "table":
         table(args.suite, args.out, args.csv, args.build, args.append)
     else:
