@@ -1239,8 +1239,17 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             // The word is also read as that call at its own times, a stripped reading; its role and marks those of the two copies' run.
             const auto here = parse_call(w);
             if (options.pair_copies != 0 && here && out.size() > before_emit) {
+                // One over: the pause between the two copies at most pair_max_gap_spaces word spaces (7 dits each, the dit this word's
+                // duration over its length in dits, as cq_max_gap_spaces); an untimed word sets no bound.
+                const double dits = morse_dits(w);
+                const double space_s = dits > 0.0 ? 7.0 * (words[i].end_s - words[i].start_s) / dits : 0.0;
+                const auto one_over = [&](std::size_t j) {
+                    if (!(space_s > 0.0) || !std::isfinite(space_s) || options.pair_max_gap_spaces <= 0.0) return true;
+                    const double gap_s = j < i ? words[i].start_s - words[j].end_s : words[j].start_s - words[i].end_s;
+                    return gap_s <= options.pair_max_gap_spaces * space_s;
+                };
                 for (const std::size_t j : {prev_index(i), next_index(i + 1)}) {
-                    if (j == none) continue;
+                    if (j == none || !one_over(j)) continue;
                     const auto there = parse_call(words[j].text);
                     if (!there || there->base == here->base) continue;
                     const bool tail = adds_tail(there->base, here->base) || (options.pair_copies >= 2 && adds_tiny_tail(there->base, here->base));
@@ -1656,6 +1665,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_lookback_gap_spaces = std::max(0.0, config_.cq_lookback_gap_spaces);
     options.join_longest = static_cast<int>(config_.join_longest);
     options.pair_copies = config_.pair_copies == 0.0 ? 0 : (config_.extension_tiny_tail != 0.0 ? 2 : 1);
+    options.pair_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
     // The joins of the five words before, which may reach into the words now read (CallSearchConfig::join_reread): a join takes at
     // most five words after its first.
     std::size_t read_from = from;

@@ -324,8 +324,11 @@ struct ReadOptions {
     std::size_t join_reread_from = 0;
     // When not 0, a whole word right beside a longer copy of it (the word before or after it, past stray E, T, I), a call that starts
     // with it and adds a tail, is also read as that call at the word's own times, a stripped reading with CallReading::paired
-    // (CallSearchConfig::pair_copies). At 2 a tiny tail (E, T, I, EE...) counts as a tail too; at 1 only adds_tail's.
+    // (CallSearchConfig::pair_copies). At 2 a tiny tail (E, T, I, EE...) counts as a tail too; at 1 only adds_tail's. The two copies
+    // in one over: the pause between them at most pair_max_gap_spaces word spaces (7 dits each, the dit the shorter word's duration
+    // over its length in dits; 0 no bound), cq_max_gap_spaces's 10, reused.
     int pair_copies = 0;
+    double pair_max_gap_spaces = 10.0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -779,7 +782,8 @@ struct CallSearchConfig {
     // When not 0, a call read as a whole word right beside a longer copy of it (the word before or after it, past stray E, T, I: K3XY
     // K3XYZ, K3XYZ K3XY), that copy a call that starts with it and adds a tail (adds_tail, or a tiny word with extension_tiny_tail),
     // is also read as the longer call at its own times, a stripped reading (stripped_points) that counts as a word for the tiny tail's
-    // rule (Occurrence::word): one call sent twice, one copy short (CallReading::paired). The extension rule then weighs the two, the
+    // rule (Occurrence::word): one call sent twice in one over (a pause of at most cq_max_gap_spaces word spaces between the copies,
+    // ReadOptions::pair_max_gap_spaces), one copy short (CallReading::paired). The extension rule then weighs the two, the
     // shorter's copy one transmission with this reading (A.12). On by measurement over the 25 D1a recordings: our CQ-flagged false
     // calls 6 to 5, confirmed calls unchanged, D1b unchanged (A.12).
     double pair_copies = 1.0;

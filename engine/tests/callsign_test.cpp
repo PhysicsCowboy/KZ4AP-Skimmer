@@ -5203,6 +5203,21 @@ TEST(CqFalse2, NoPairWithAnotherCallASignOffOrAWordBetween) {
     EXPECT_FALSE(paired("DE K3XY W1AW K ", "W1AW"));
     EXPECT_FALSE(paired("DE K3XY K3XYK ", "K3XYK"));
     EXPECT_FALSE(paired("K3XY DE K3XYZ K ", "K3XYZ"));
+    // Two overs: the copies 20 s apart (the stage's text of one track, read in turn) are no pair; 0 sets no bound.
+    {
+        std::vector<DecodedSymbol> two = symbols("DE K3XY ", 0.0);
+        const std::vector<DecodedSymbol> later = symbols("K3XYZ K ", 20.0);
+        two.insert(two.end(), later.begin(), later.end());
+        const std::vector<Word> tw = words_of(two);
+        ReadOptions bounded;
+        bounded.pair_copies = 2;
+        bool any = false;
+        for (const CallReading& r : read_calls(tw, 0, tw.size(), two, bounded)) any = any || r.paired;
+        EXPECT_FALSE(any);
+        bounded.pair_max_gap_spaces = 0.0;
+        for (const CallReading& r : read_calls(tw, 0, tw.size(), two, bounded)) any = any || r.paired;
+        EXPECT_TRUE(any);
+    }
     // At 1 a tiny tail is none (the stage's 1 when extension_tiny_tail is 0).
     const std::vector<DecodedSymbol> s = symbols("DE K3XY K3XYT K ");
     const std::vector<Word> w = words_of(s);
