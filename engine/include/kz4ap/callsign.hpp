@@ -166,6 +166,9 @@ struct CallReading {
     // Read as the sender after DE (cq-flag-1; a heuristic, read only into CallRow::de): past its repeats and stray E, T, I, the word
     // before it is DE (K1ABC DE W1AW, DE W1AW, CQ DE W1AW). A garbled DE is none.
     bool de = false;
+    // A whole word read as the longer copy of it right beside it (ReadOptions::pair_copies: K3XY K3XYZ gives K3XYZ at K3XY's times),
+    // a stripped reading.
+    bool paired = false;
 };
 
 // The kinds of a frame tolerant of one garbled word (CallReading::loose_frame), each its own bit.
@@ -319,6 +322,14 @@ struct ReadOptions {
     // Words before this index (and from `from`) give only their joined readings that reach a word at or after it: the joins of words
     // already read, read again when later words arrive (CallSearchConfig::join_reread). 0: every word gives every reading.
     std::size_t join_reread_from = 0;
+    // When not 0, a whole word right beside a longer copy of it (the word before or after it, past stray E, T, I), a call that starts
+    // with it and adds a tail, is also read as that call at the word's own times, a stripped reading with CallReading::paired
+    // (CallSearchConfig::pair_copies). At 2 a tiny tail (E, T, I, EE...) counts as a tail too; at 1 only adds_tail's. The two copies
+    // in one over: the pause between them at most pair_max_gap_spaces word spaces (7 dits each, the dit the shorter word's duration
+    // over its length in dits; 0 no bound; CallSearchConfig::pair_max_gap_spaces). One partner per longer copy, none with the same
+    // short copy on both sides of it, none for a longer copy with a sign-off glued on.
+    int pair_copies = 0;
+    double pair_max_gap_spaces = 10.0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -767,6 +778,42 @@ struct CallSearchConfig {
     // WA3AER, real and not answering by the owner's label (A.12).
     double cq_owner_hz = 0.0;
     double cq_owner_s = 60.0;
+    // ---- The CQ stratum's busts, continued (cq-false-2). Each a setting; at 0 the rule before.
+    //
+    // When not 0, a call read as a whole word right beside a longer copy of it (the word before or after it, past stray E, T, I: K3XY
+    // K3XYZ, K3XYZ K3XY), that copy a call that starts with it and adds a tail (adds_tail, or a tiny word with extension_tiny_tail),
+    // is also read as the longer call at its own times, a stripped reading (stripped_points) that counts as a word for the tiny tail's
+    // rule (Occurrence::word): one call sent twice in one over (a pause of at most pair_max_gap_spaces word spaces between the
+    // copies), one copy short (CallReading::paired). A longer copy takes one paired reading at most (the short copy before it, else
+    // the one after it), none with the same short copy on both sides of it (K3XY K3XYN K3XY) or a sign-off glued on (KA1RXK). The extension rule then weighs the two, the
+    // shorter's copy one transmission with this reading (A.12). On by measurement over the 25 D1a recordings: our CQ-flagged false
+    // calls 6 to 5, confirmed calls unchanged, D1b unchanged (A.12).
+    double pair_copies = 1.0;
+    // Word spaces (7 dits each, the dit the shorter word's duration over its length in dits): the longest pause between the two copies
+    // for pair_copies, one over; 0 no bound. A heuristic, cq_max_gap_spaces's 10 reused (ReadOptions::pair_max_gap_spaces).
+    double pair_max_gap_spaces = 10.0;
+    // When not 0, the extension rule also weighs a call's one-letter tails together: when no single longer call holds F, the calls F
+    // plus one letter (adds_tail, or a tiny word with extension_tiny_tail; not K or R) hold F at a place when their whole and glued
+    // points on its carrier (truncation_hz, window_s) reach covers_own_points and extension_tiny_ratio times F's points over the band
+    // outside the transmissions they read: a last letter whose elements vary from over to over (K3XYN, K3XYM, K3XYT against K3XY).
+    // On by measurement over the 25 D1a recordings: our CQ-flagged false calls 6 to 5, no other row changed, D1b unchanged (A.12).
+    double tail_pool = 1.0;
+    // When above 0, a reported call R holds an unlisted call S with R's last digit and the letters after it (S's characters from its
+    // last digit on are R's) and another head (K1A at KD1A's place), S no longer than R, on S's carrier, when R's points there (truncation_hz, window_s)
+    // reach covers_own_points and head_ratio times S's points over the band outside the transmissions R's readings also read, as the
+    // extension rule weighs a tail: the head of a call garbled where the station is on the air. Then S does not hold R. Off, a
+    // variant (measured at 2, far_variant_ratio's value): the RBN part's corrected share unchanged (A.12).
+    double head_ratio = 0.0;
+    // Points: when above 0, a reading with the CQ flag flags its call (CallRow::cq) only once the call's occurrences within
+    // same_place_hz of that reading and window_s reach this many points: the station calling CQ repeats his call where he calls (CW
+    // Skimmer counts a call's repeats per decoder), so a CQ reading where the call has no repeats, its points pooled from other
+    // places, flags nothing. It changes the column cq only.
+    double cq_place_points = 0.0;
+    // A count: when above 0, likewise, once the call has this many occurrences (one per transmission) within same_place_hz of the
+    // reading and window_s, whatever their points (a letter-spaced call's joins at 0.75 each count as any): with 2, a CQ reading at a
+    // place where the call was read once flags nothing. Both bars apply when both are set. Both off, variants (each measured at 2):
+    // they unflag set A's AA2IA, real and not answering by the owner's ear, on set A's logs (A.12).
+    double cq_place_repeats = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -962,6 +1009,12 @@ private:
                        const ReadOptions& options);
     // Whether another reported call was read calling CQ at this place more often than this one just before (CallSearchConfig::cq_owner_hz).
     bool cq_owned_by_other(const Candidate& candidate, double freq_hz, double start_s) const;
+    // Whether the fragment's one-letter tails together hold it at this place (CallSearchConfig::tail_pool).
+    bool tails_hold(const Candidate& fragment, double freq_hz, double now_s) const;
+    // Whether `reported`, with `other`'s last digit and suffix and another head, holds it at this place (CallSearchConfig::head_ratio).
+    bool head_holds(const Candidate& reported, const Candidate& other, double freq_hz, double now_s) const;
+    // The row's CQ flag from the occurrences read calling CQ, each where the call has its repeats (CallSearchConfig::cq_place_points, cq_place_repeats).
+    void note_cq(Candidate& candidate, double now_s) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
     // With forms, an occurrence a reported longer call contains is weighed down in Support::truncation_points; without, none is (cheaper).
