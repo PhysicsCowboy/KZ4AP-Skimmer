@@ -44,6 +44,9 @@ RecordingOptions recording_options(const AudioOptions& o, bool mirror);
 // Checks the options against what the file turned out to be: throws std::runtime_error for audio options on an I/Q recording.
 void check_audio_options(const AudioOptions& o, const RecordingReader& reader);
 
+// The options as the engine's ReceiverTuning (audio_input.hpp).
+ReceiverTuning receiver_tuning(const AudioOptions& o);
+
 // The engine's passband for receiver audio: [lo, hi] Hz, or [-hi, -lo] on the lower sideband (the conjugated signal).
 void apply_audio_passband(EngineConfig& config, const AudioOptions& o);
 

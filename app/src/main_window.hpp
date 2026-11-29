@@ -9,8 +9,11 @@
 #include "display_feed.hpp"
 #include "call_list_model.hpp"
 #include "known_call_downloader.hpp"
+#include "plain_decoder.hpp"
+#include "receiver_audio_bar.hpp"
 #include "settings_store.hpp"
 #include "signal_follow.hpp"
+#include "sound_card_input.hpp"
 #include "spot_server.hpp"
 #include "track_list_model.hpp"
 #include "waterfall_widget.hpp"
@@ -99,15 +102,20 @@ public:
     // decoder_name: front_end_from_name's names; the caller has checked it. threads: EngineConfig::worker_threads. The speed (stream
     // seconds per second of wall clock, kAsFastAsPossible for no pacing), the radio's controls and the call stage's mode, filter and
     // known-call list come from startup.start.
-    MainWindow(std::string decoder_name, int threads, Automation automation, Startup startup);
+    // audio_backend: where receiver audio's sound devices come from (make_system_audio_input_backend, or a WAV stand-in).
+    MainWindow(std::string decoder_name, int threads, Automation automation, Startup startup, std::shared_ptr<AudioInputBackend> audio_backend);
     ~MainWindow() override;
 
     // Opens the recording and starts it, start_s into it. False (having told the operator) if it cannot be opened.
     bool open_recording(const QString& path, double start_s = 0.0);
     // Starts the radio at the controls' settings. False (having told the operator) if it cannot start.
     bool start_radio();
-    // Runs the pipeline over the source, replacing any stream running.
-    void start_stream(std::unique_ptr<IqSource> source);
+    // Starts receiver audio from the sound device and channel the controls name, with the receiver's tuning they set. False (having told
+    // the operator) if it cannot: the SDR running in this program (one antenna), no device of that name, none of its formats taken.
+    bool start_receiver_audio();
+    // Runs the pipeline over the source, replacing any stream running. tuning: the source is receiver audio from a receiver so set
+    // (the engine's passband from it).
+    void start_stream(std::unique_ptr<IqSource> source, std::optional<ReceiverTuning> tuning = std::nullopt);
 
 private:
     void build_transport();
@@ -130,6 +138,12 @@ private:
     void publish_spots(double stream_s);
     void update_spot_status();
     void build_status_bar();
+    // Receiver audio (receiver_audio_bar.hpp, sound_card_input.hpp): stopped by the operator, by another input, or by the device.
+    void stop_receiver_audio(const QString& why = {});
+    void update_rx_status();
+    // The program's live inputs (core/receiver_audio.hpp, LiveInputs) as this window runs them now.
+    void sync_live_inputs();
+    void open_plain_window();
     // Decoder-only mode on or off: the stage goes or comes (a new one, reading the tracks born from then on), with its controls and list.
     void set_decoder_only(bool on);
     void set_signed_only(bool on);
@@ -287,6 +301,18 @@ private:
     QLabel* volume_label_ = nullptr;
     QLabel* listen_label_ = nullptr;
     // The spot server. The server and its clients outlive every stream; each stream has its own spot source, fed what the call stage is.
+    // Receiver audio: the controls, the devices' backend, the input (made on the first start), and the stream's tuning.
+    ReceiverAudioBar* rx_bar_ = nullptr;
+    std::shared_ptr<AudioInputBackend> audio_backend_;
+    std::unique_ptr<SoundCardInput> sound_input_;
+    std::shared_ptr<AudioCapture> rx_capture_;
+    std::optional<ReceiverTuning> stream_tuning_;
+    // Receiver audio's waterfall: the passband's part of the span, in the engine's order (RF rising to the right); none for I/Q.
+    std::optional<PassbandView> rx_view_;
+    double waterfall_hz(double freq_hz) const { return rx_view_ ? rx_view_->widget_hz(freq_hz) : freq_hz; }
+    bool rx_on_ = false;
+    QString rx_device_;    // the device's name and format, while it runs
+    QString rx_problem_;   // why receiver audio last stopped by itself or did not start
     SpotServer* spot_server_ = nullptr;
     std::unique_ptr<spots::SpotSource> spot_source_;
     int spot_port_ = 7300;

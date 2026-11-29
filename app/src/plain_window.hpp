@@ -1,0 +1,122 @@
+// The plain decoder: a small window of its own that decodes one to three signals of a receiver's audio, live from a sound card or from
+// a WAV file, with no call list (the owner, 2026-11-19: "far more spartan and would focus only on decoding one or a very small number
+// of signals"). Under the receiver-audio controls, a short waterfall of the receiver's passband, where a click picks a signal; under it
+// the text panes. The first pane, on automatic, follows the signal nearest the receiver's CW pitch, as a receiver's own decoder does.
+// The rules are core/plain_decoder.hpp; docs/user-guide.md, "The plain decoder".
+#pragma once
+
+#include "app_settings.hpp"
+#include "display_feed.hpp"
+#include "main_window.hpp"
+#include "plain_decoder.hpp"
+#include "receiver_audio_bar.hpp"
+#include "settings_store.hpp"
+#include "signal_follow.hpp"
+#include "sound_card_input.hpp"
+#include "track_table.hpp"
+#include "waterfall_widget.hpp"
+
+#include "kz4ap/stream_runner.hpp"
+
+#include <QMainWindow>
+#include <QString>
+
+#include <array>
+#include <memory>
+#include <optional>
+#include <string>
+
+class QCheckBox;
+class QComboBox;
+class QFrame;
+class QLabel;
+class QPlainTextEdit;
+class QRadioButton;
+class QTimer;
+
+namespace kz4ap::app {
+
+// For runs without an operator: a picture at a stream time, a report (every row's text, the panes', the CPU), quitting at the end.
+struct PlainAutomation {
+    QString screenshot_path;
+    double screenshot_at_s = 1e300;  // stream time, s (default: the end)
+    QString report_path;
+    bool quit_at_end = false;
+    std::optional<double> quit_at_s;  // stream time, s
+    double speed = 1.0;               // a file's: stream s per s of wall clock (kAsFastAsPossible for no pacing)
+    bool active() const { return !screenshot_path.isEmpty() || !report_path.isEmpty() || quit_at_end || quit_at_s; }
+};
+
+class PlainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    // decoder_name: front_end_from_name's (checked by the caller); threads: EngineConfig::worker_threads. startup.start's receiver-audio
+    // choices set the controls; with startup.store enabled they are saved when the window closes (the run started as --plain).
+    PlainWindow(std::string decoder_name, int threads, PlainAutomation automation, Startup startup, std::shared_ptr<AudioInputBackend> backend);
+    ~PlainWindow() override;
+
+    // A WAV file of receiver audio (its channel as the Channel box says; Both reads the left one). False, having said why, if it cannot.
+    bool open_file(const QString& path);
+    // The sound device the controls name. False, having said why, if it cannot (the SDR running in this program, among others).
+    bool start_sound_card();
+
+private:
+    struct Pane {
+        QFrame* frame = nullptr;
+        QRadioButton* pick = nullptr;  // clicks on the waterfall fill this pane
+        QCheckBox* automatic = nullptr;  // the first pane's: follows the signal nearest the pitch
+        QLabel* header = nullptr;
+        QPlainTextEdit* text = nullptr;
+        SignalFollow follow;
+        QString shown;
+    };
+
+    void start_stream(std::unique_ptr<IqSource> source, const ReceiverTuning& tuning, bool live);
+    void stop_all(const QString& why = {});
+    void restart();
+    void on_tick();
+    void update_panes();
+    void update_pane(Pane& pane, int index);
+    void update_markers();
+    void update_status(const StreamStatus& status);
+    void set_pane_count(int count);
+    void track_clicked(std::uint32_t id);
+    void report_problem(const QString& message);
+    void write_report(const StreamStatus& status);
+    void run_automation(const StreamStatus& status);
+    void closeEvent(QCloseEvent* event) override;
+    double pitch_engine_hz() const;
+
+    std::string decoder_name_;
+    int threads_;
+    PlainAutomation automation_;
+    Startup startup_;
+    std::shared_ptr<AudioInputBackend> backend_;
+    std::unique_ptr<SoundCardInput> input_;
+    std::shared_ptr<AudioCapture> capture_;
+    QString device_;      // the device's name and format while it runs
+    QString file_;        // the WAV file playing, if one is
+    QString problem_;
+    bool live_ = false;   // the sound card runs
+    bool ended_ = false;
+    bool saved_ = false;
+    bool screenshot_done_ = false, report_done_ = false;
+    ReceiverTuning tuning_;  // the stream's
+    PassbandView view_;
+    std::unique_ptr<DisplayFeed> feed_;
+    std::unique_ptr<StreamRunner> runner_;  // destroyed before the feed (declared after it)
+    TrackTable table_;
+    std::array<Pane, kMaxPlainPanes> panes_;
+    int pane_count_ = 1;
+    std::uint64_t ticks_ = 0;
+
+    ReceiverAudioBar* bar_ = nullptr;
+    WaterfallWidget* waterfall_ = nullptr;
+    QComboBox* count_box_ = nullptr;
+    QLabel* stream_label_ = nullptr;
+    QLabel* cpu_label_ = nullptr;
+    QTimer* timer_ = nullptr;
+};
+
+}  // namespace kz4ap::app

@@ -1,5 +1,7 @@
 #include "app_settings.hpp"
 
+#include "receiver_audio.hpp"
+
 #include "kz4ap/live_listen.hpp"
 #include "kz4ap/spots.hpp"
 
@@ -47,6 +49,14 @@ UserChoices sanitized(UserChoices c) {
     // A saved call the spots cannot carry is dropped, not cut: the server then asks for one.
     c.spot_call = spots::normalized_call(c.spot_call);
     if (spots::call_problem(c.spot_call)) c.spot_call.clear();
+    // Receiver audio: the controls' ranges (receiver_audio.hpp), a passband the engine takes (check_receiver_tuning).
+    if (c.rx_channel < kAllChannels || c.rx_channel > 7) c.rx_channel = d.rx_channel;
+    if (!(c.rx_passband_lo_hz >= 0.0 && c.rx_passband_hi_hz > c.rx_passband_lo_hz && c.rx_passband_hi_hz <= 24000.0)) {
+        c.rx_passband_lo_hz = d.rx_passband_lo_hz;
+        c.rx_passband_hi_hz = d.rx_passband_hi_hz;
+    }
+    if (!(c.rx_pitch_hz >= kMinRadioPitchHz && c.rx_pitch_hz <= kMaxRadioPitchHz)) c.rx_pitch_hz = d.rx_pitch_hz;
+    if (!(c.rx_dial_khz == 0.0 || (c.rx_dial_khz >= kMinDialKhz && c.rx_dial_khz <= kMaxDialKhz))) c.rx_dial_khz = d.rx_dial_khz;
     return c;
 }
 
@@ -68,6 +78,13 @@ UserChoices start_choices(const UserChoices& saved, const GivenChoices& given) {
     take(c.spots_on, given.spots_on);
     take(c.spot_port, given.spot_port);
     take(c.spot_call, given.spot_call);
+    take(c.rx_device, given.rx_device);
+    take(c.rx_channel, given.rx_channel);
+    take(c.rx_passband_lo_hz, given.rx_passband_lo_hz);
+    take(c.rx_passband_hi_hz, given.rx_passband_hi_hz);
+    take(c.rx_pitch_hz, given.rx_pitch_hz);
+    take(c.rx_lower_sideband, given.rx_lower_sideband);
+    take(c.rx_dial_khz, given.rx_dial_khz);
     return c;
 }
 
@@ -90,6 +107,13 @@ UserChoices choices_to_save(const UserChoices& saved, const UserChoices& start, 
     keep_given(out.spots_on, saved.spots_on, start.spots_on, now.spots_on, given.spots_on.has_value());
     keep_given(out.spot_port, saved.spot_port, start.spot_port, now.spot_port, given.spot_port.has_value());
     keep_given(out.spot_call, saved.spot_call, start.spot_call, now.spot_call, given.spot_call.has_value());
+    keep_given(out.rx_device, saved.rx_device, start.rx_device, now.rx_device, given.rx_device.has_value());
+    keep_given(out.rx_channel, saved.rx_channel, start.rx_channel, now.rx_channel, given.rx_channel.has_value());
+    keep_given(out.rx_passband_lo_hz, saved.rx_passband_lo_hz, start.rx_passband_lo_hz, now.rx_passband_lo_hz, given.rx_passband_lo_hz.has_value());
+    keep_given(out.rx_passband_hi_hz, saved.rx_passband_hi_hz, start.rx_passband_hi_hz, now.rx_passband_hi_hz, given.rx_passband_hi_hz.has_value());
+    keep_given(out.rx_pitch_hz, saved.rx_pitch_hz, start.rx_pitch_hz, now.rx_pitch_hz, given.rx_pitch_hz.has_value());
+    keep_given(out.rx_lower_sideband, saved.rx_lower_sideband, start.rx_lower_sideband, now.rx_lower_sideband, given.rx_lower_sideband.has_value());
+    keep_given(out.rx_dial_khz, saved.rx_dial_khz, start.rx_dial_khz, now.rx_dial_khz, given.rx_dial_khz.has_value());
     return out;
 }
 

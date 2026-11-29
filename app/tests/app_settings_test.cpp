@@ -113,6 +113,43 @@ TEST(AppSettings, ValuesTheControlsDoNotTakeGoBackToTheirDefaults) {
 }
 
 // The listening controls: given on the command line for a run, saved only if changed in it; outside their ranges back to the defaults.
+TEST(AppSettings, ReceiverAudioChoicesFollowTheSameRules) {
+    UserChoices saved;
+    saved.rx_device = "Line In";
+    saved.rx_pitch_hz = 700.0;
+    GivenChoices given;
+    given.rx_device = "USB Audio CODEC";
+    given.rx_dial_khz = 14050.0;
+    const UserChoices start = start_choices(saved, given);
+    EXPECT_EQ(start.rx_device, "USB Audio CODEC");
+    EXPECT_DOUBLE_EQ(start.rx_dial_khz, 14050.0);
+    EXPECT_DOUBLE_EQ(start.rx_pitch_hz, 700.0);
+    UserChoices now = start;
+    now.rx_dial_khz = 7030.0;  // changed in the run: saved as now
+    now.rx_lower_sideband = true;
+    const UserChoices out = choices_to_save(saved, start, now, given);
+    EXPECT_EQ(out.rx_device, "Line In");  // given, unchanged: the saved value
+    EXPECT_DOUBLE_EQ(out.rx_dial_khz, 7030.0);
+    EXPECT_TRUE(out.rx_lower_sideband);
+
+    UserChoices c;
+    c.rx_channel = 9;
+    c.rx_passband_lo_hz = 3000.0;
+    c.rx_passband_hi_hz = 300.0;
+    c.rx_pitch_hz = 50.0;
+    c.rx_dial_khz = -1.0;
+    const UserChoices d;
+    const UserChoices s = sanitized(c);
+    EXPECT_EQ(s.rx_channel, d.rx_channel);
+    EXPECT_DOUBLE_EQ(s.rx_passband_lo_hz, d.rx_passband_lo_hz);
+    EXPECT_DOUBLE_EQ(s.rx_passband_hi_hz, d.rx_passband_hi_hz);
+    EXPECT_DOUBLE_EQ(s.rx_pitch_hz, d.rx_pitch_hz);
+    EXPECT_DOUBLE_EQ(s.rx_dial_khz, 0.0);
+    c = UserChoices{};
+    c.rx_channel = -1;  // both
+    EXPECT_EQ(sanitized(c).rx_channel, -1);
+}
+
 TEST(AppSettings, ListeningChoicesFollowTheSameRules) {
     const UserChoices saved = saved_choices();
     GivenChoices given;

@@ -9,7 +9,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace kz4ap {
@@ -29,6 +31,31 @@ inline constexpr double kAnalyticAttenuationDb = 82.0;
 // a typical SSB receiver's 2.7 kHz audio passband (heuristic; a narrower CW filter needs its own edges).
 inline constexpr double kAudioPassbandLoHz = 300.0;
 inline constexpr double kAudioPassbandHiHz = 3000.0;
+// The CW pitch the tools assume unless told, Hz: the audio tone of a station on the dial frequency (heuristic, a common setting).
+inline constexpr double kAudioPitchHz = 600.0;
+
+// How the receiver the audio comes from is set: its audio passband, Hz (lo < hi, both of the audio, 0 Hz up), its dial frequency,
+// Hz (none when not known: frequencies are then audio tones), its CW pitch, Hz, and its sideband. docs/signal-processing.md,
+// section 1 and A.1, "Receiver audio".
+struct ReceiverTuning {
+    double passband_lo_hz = kAudioPassbandLoHz;
+    double passband_hi_hz = kAudioPassbandHiHz;
+    std::optional<double> dial_hz;
+    double pitch_hz = kAudioPitchHz;
+    bool lower_sideband = false;  // RF falls as the audio rises: the analytic signal is conjugated (RecordingOptions::mirror)
+
+    bool operator==(const ReceiverTuning&) const = default;
+};
+
+// Throws std::invalid_argument, saying what is wrong: a passband not within 0 <= lo < hi <= kAudioEngineRate / 2 Hz, a pitch not
+// in (0, kAudioEngineRate / 2) Hz, a dial frequency not positive and finite.
+void check_receiver_tuning(const ReceiverTuning& tuning);
+// The engine's passband (EngineConfig::passband_lo_hz, passband_hi_hz), Hz from the span's center: [lo, hi], or [-hi, -lo] on the
+// lower sideband (the conjugated signal).
+std::pair<double, double> engine_passband_hz(const ReceiverTuning& tuning);
+// The RF the engine's 0 Hz stands for, Hz: dial - pitch on the upper sideband (RF = dial + (audio - pitch)), dial + pitch on the
+// lower (RF = dial - (audio - pitch), the audio read at -audio). None without a dial frequency.
+std::optional<double> receiver_center_hz(const ReceiverTuning& tuning);
 
 // The analytic filter's taps at rate (samples/s), complex, oldest first: h[m] = w(t) (sinc(t) + j (1 - cos(pi t)) / (pi t)),
 // t = m - center, m = 0 ... 2D + 1, the ideal response 2 for 0 < f < rate / 2 and 0 for -rate / 2 < f < 0 (the real part a

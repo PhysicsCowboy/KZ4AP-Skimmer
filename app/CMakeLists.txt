@@ -7,6 +7,8 @@ add_library(kz4ap_app_core
   core/display_feed.cpp
   core/known_call_download.cpp
   core/listen_feed.cpp
+  core/plain_decoder.cpp
+  core/receiver_audio.cpp
   core/track_table.cpp
   core/recording_name.cpp
   core/signal_follow.cpp
@@ -34,6 +36,7 @@ add_executable(kz4ap_app_tests
   tests/app_settings_test.cpp
   tests/signal_follow_test.cpp
   tests/listen_feed_test.cpp
+  tests/receiver_audio_test.cpp
 )
 target_link_libraries(kz4ap_app_tests PRIVATE kz4ap_app_core nlohmann_json::nlohmann_json GTest::gtest_main)
 gtest_discover_tests(kz4ap_app_tests)
@@ -57,6 +60,8 @@ add_library(kz4ap_app_qt STATIC
   src/known_call_downloader.hpp
   src/settings_store.cpp
   src/settings_store.hpp
+  src/sound_card_input.cpp
+  src/sound_card_input.hpp
   src/spot_server.cpp
   src/spot_server.hpp
 )
@@ -80,6 +85,10 @@ add_executable(kz4ap-skimmer
   src/main.cpp
   src/main_window.cpp
   src/main_window.hpp
+  src/plain_window.cpp
+  src/plain_window.hpp
+  src/receiver_audio_bar.cpp
+  src/receiver_audio_bar.hpp
   src/call_list_model.cpp
   src/call_list_model.hpp
   src/track_list_model.cpp
@@ -91,7 +100,7 @@ set_target_properties(kz4ap-skimmer PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
 target_link_libraries(kz4ap-skimmer PRIVATE kz4ap_app_qt Qt6::Widgets)
 
 add_executable(kz4ap_app_qt_tests tests/known_call_downloader_test.cpp tests/settings_store_test.cpp tests/audio_output_test.cpp
-               tests/spot_server_test.cpp)
+               tests/spot_server_test.cpp tests/sound_card_input_test.cpp)
 set_target_properties(kz4ap_app_qt_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(kz4ap_app_qt_tests PRIVATE kz4ap_app_qt GTest::gtest)
 # spot_server_test.cpp replays a recording made with the engine tests' keyed signals.

@@ -200,7 +200,7 @@ TEST(RecordingReaderAudio, AMonoFileIsReceiverAudioAndAStereoOneNeedsToBeSaid) {
     EXPECT_FALSE(RecordingReader(stereo).is_audio());  // a stereo file is I/Q unless said
     RecordingReader lower(mono, RecordingOptions{.mirror = true});  // a lower sideband: the 700 Hz tone at -700 Hz
     EXPECT_THROW(RecordingReader(mono, RecordingOptions{.input = RecordingInput::Iq}), std::runtime_error);
-    // The app's form (I/Q only) refuses a one-channel file, as before receiver audio.
+    // Read as I/Q (RecordingInput::Iq), a one-channel file is refused.
     EXPECT_THROW(FileIqSource(mono, 0.0, std::nullopt, RecordingOptions{.input = RecordingInput::Iq}), std::runtime_error);
     EXPECT_THROW(RecordingReader(stereo, RecordingOptions{.input = RecordingInput::Audio, .audio_channel = 2}), std::runtime_error);
 

@@ -13,6 +13,24 @@ namespace kz4ap {
 
 using detail::bessel_i0;
 
+void check_receiver_tuning(const ReceiverTuning& t) {
+    constexpr double nyquist = kAudioEngineRate / 2.0;
+    if (!(t.passband_lo_hz >= 0.0 && t.passband_hi_hz > t.passband_lo_hz && t.passband_hi_hz <= nyquist))
+        throw std::invalid_argument("receiver audio: the passband must be 0 <= low < high <= 24000 Hz");
+    if (!(t.pitch_hz > 0.0 && t.pitch_hz < nyquist)) throw std::invalid_argument("receiver audio: the pitch must be above 0 and below 24000 Hz");
+    if (t.dial_hz && !(std::isfinite(*t.dial_hz) && *t.dial_hz > 0.0))
+        throw std::invalid_argument("receiver audio: the dial frequency must be positive");
+}
+
+std::pair<double, double> engine_passband_hz(const ReceiverTuning& t) {
+    return t.lower_sideband ? std::pair{-t.passband_hi_hz, -t.passband_lo_hz} : std::pair{t.passband_lo_hz, t.passband_hi_hz};
+}
+
+std::optional<double> receiver_center_hz(const ReceiverTuning& t) {
+    if (!t.dial_hz) return std::nullopt;
+    return t.lower_sideband ? *t.dial_hz + t.pitch_hz : *t.dial_hz - t.pitch_hz;
+}
+
 std::vector<Sample> analytic_filter_taps(int rate, double center_fraction, double transition_hz, double attenuation_db) {
     if (rate < 1 || !(transition_hz > 0.0 && transition_hz < rate / 4.0) || !(attenuation_db >= 50.0) ||
         !(center_fraction >= 0.0 && center_fraction < 1.0))
