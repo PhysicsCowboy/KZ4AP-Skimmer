@@ -5277,21 +5277,24 @@ TEST(CqFalse2, AGarbledHeadAtTheStationsPlaceIsHeld) {
     EXPECT_NE(run(2.0, "N1A", 1050.0, 2)->row("N1A"), nullptr);
     EXPECT_NE(run(2.0, "N1A", 1002.0, 5)->row("N1A"), nullptr);
     EXPECT_NE(run(2.0, "N1B", 1002.0, 2)->row("N1B"), nullptr);
-    // A longer call with the runner's digit and suffix (WKD1A, the runner's call with a letter before) is no garbled head: kept.
-    EXPECT_NE(run(2.0, "WKD1A", 1002.0, 2)->row("WKD1A"), nullptr);
 }
 
-TEST(CqFalse2, AHeadLostHoldsNoLongerCall) {
-    // D0XYZ (K0XYZ with its head lost, read often, reported) and KD0XYZ on its carrier: the shorter, a truncation, does not hold the
-    // longer by the head rule (truncation_all weighs the other way).
-    CallSearchConfig config;
-    config.head_ratio = 2.0;
-    Stage s(config);
-    s.born(1, 1000.0);
-    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ D0XYZ D0XYZ ", 20.0 * i);
-    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE KD0XYZ K ", 100.0 + 20.0 * i);
-    s.search.advance(500.0);
-    EXPECT_NE(s.row("KD0XYZ"), nullptr);
+TEST(CqFalse2, AShorterReportedCallHoldsNoLongerOne) {
+    // K1A runs (CQ K1A K1A, four times, reported) and WB1A signs twice on its carrier: the same digit and suffix, two edits away (no
+    // variant of a 1x1's), but longer than K1A: no garble of its head, so not held (on the first replay, F0UVL held KF0UVL so).
+    const auto run = [](double ratio) {
+        CallSearchConfig config;
+        config.head_ratio = ratio;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "CQ K1A K1A ", 20.0 * i);
+        for (int i = 0; i < 2; ++i) s->text(1, 1000.0, "DE WB1A K ", 100.0 + 20.0 * i);
+        s->search.advance(500.0);
+        return s;
+    };
+    ASSERT_NE(run(0.0)->row("K1A"), nullptr);
+    EXPECT_NE(run(0.0)->row("WB1A"), nullptr);
+    EXPECT_NE(run(2.0)->row("WB1A"), nullptr);
 }
 
 TEST(CqFalse2, ACqFlagNeedsTheCallsRepeatsAtItsPlace) {
