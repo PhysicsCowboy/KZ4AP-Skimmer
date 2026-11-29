@@ -60,11 +60,9 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"points_bare", &c.points_bare},     {"points_known", &c.points_known}, {"points_known_bare", &c.points_known_bare},
         {"stripped_points", &c.stripped_points}, {"joined_points", &c.joined_points}, {"points_named", &c.points_named},
         {"tiny_points", &c.tiny_points}, {"far_variant_ratio", &c.far_variant_ratio},
-        {"prefix_held", &c.prefix_held}, {"withdraw_own_place", &c.withdraw_own_place},
-        {"doubled_is_framed", &c.doubled_is_framed},
-        {"known_rival_factor", &c.known_rival_factor},
+        {"prefix_held", &c.prefix_held}, {"known_rival_factor", &c.known_rival_factor},
         {"reread_corrected", &c.reread_corrected}, {"history_s", &c.history_s},
-        {"named_listed_only", &c.named_listed_only}, {"short_variant_ratio", &c.short_variant_ratio},
+        {"short_variant_ratio", &c.short_variant_ratio},
         {"pool_places", &c.pool_places}, {"glued_pieces_timed", &c.glued_pieces_timed},
         {"segment_joined", &c.segment_joined}, {"segment_min_chars", &c.segment_min_chars},
         {"segment_alternatives", &c.segment_alternatives},
@@ -77,12 +75,11 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"cq_event_signed", &c.cq_event_signed},
         // The names before calls-list-1: 1 from a list only, 0 as any call, as the *_form settings take them.
         {"unusual_listed_only", &c.unusual_form}, {"prefix_digit_listed_only", &c.prefix_digit_form},
-        {"joined_periodic", &c.joined_periodic}, {"x_as_tu", &c.x_as_tu}, {"joined_covers", &c.joined_covers}, {"covers_own_points", &c.covers_own_points}, {"flat_stripped", &c.flat_stripped},
+        {"joined_periodic", &c.joined_periodic}, {"x_as_tu", &c.x_as_tu}, {"joined_covers", &c.joined_covers}, {"covers_own_points", &c.covers_own_points},
         {"short_points", &c.short_points}, {"short_points_signed", &c.short_points_signed}, {"cut_number_form", &c.cut_number_form},
         {"cut_number_points", &c.cut_number_points}, {"cut_number_points_signed", &c.cut_number_points_signed},
         {"truncation_evidence", &c.truncation_evidence}, {"truncation_hz", &c.truncation_hz}, {"truncation_s", &c.truncation_s},
-        {"contained_weight", &c.contained_weight}, {"cw_word_evidence", &c.cw_word_evidence},
-        {"cw_word_frame_overs", &c.cw_word_frame_overs}, {"over_gap_s", &c.over_gap_s},
+        {"contained_weight", &c.contained_weight},
         {"pool_min_nats", &c.pool_min_nats}, {"truncation_all", &c.truncation_all},
         {"dit_run_form", &c.dit_run_form}, {"dit_run_points", &c.dit_run_points}, {"dit_run_points_signed", &c.dit_run_points_signed},
         {"cq_max_gap_spaces", &c.cq_max_gap_spaces},
@@ -93,7 +90,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},
-        {"segment_sign_off_nats", &c.segmentation.sign_off_nats}, {"segment_ambiguous_sign_off", &c.segmentation.ambiguous_sign_off}, {"segment_ambiguous_repeat", &c.segmentation.ambiguous_repeat}, {"segment_believe_nats", &c.segmentation.believe_nats},
+        {"segment_sign_off_nats", &c.segmentation.sign_off_nats}, {"segment_ambiguous_repeat", &c.segmentation.ambiguous_repeat}, {"segment_believe_nats", &c.segmentation.believe_nats},
     };
     const auto it = fields.find(name);
     if (it == fields.end()) throw std::runtime_error("no such setting: " + name);
