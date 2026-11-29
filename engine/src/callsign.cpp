@@ -631,7 +631,12 @@ std::vector<Segment> segment_word(std::string_view w, const SegmentationCosts& c
             out.back().text += text;  // strays in a row are one segment
             continue;
         }
-        const double evidence = b.kind == Segment::Kind::Call ? b.evidence : 0.0;
+        double evidence = b.kind == Segment::Kind::Call ? b.evidence : 0.0;
+        // A copy right after a keyword with which it is a longer call (W7Q K W7Q, or W7Q KW7Q): its repeat is no evidence
+        // (costs.ambiguous_repeat). A keyword other than DE before a call adds nothing else to its evidence, so all of it goes.
+        if (b.kind == Segment::Kind::Call && costs.ambiguous_repeat == 0.0 && !out.empty() && out.back().kind == Segment::Kind::Keyword &&
+            out.back().text != "DE" && parse_call(out.back().text + text).has_value())
+            evidence = 0.0;
         out.push_back({text, b.kind, false, evidence});
         // A DE or sign-off right after a call: its gain is that call's evidence.
         if (b.to_previous != 0.0 && out.size() >= 2) out[out.size() - 2].evidence_nats += b.to_previous;

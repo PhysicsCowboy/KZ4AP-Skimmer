@@ -524,7 +524,7 @@ on its carrier, read there as often as it alone (derived, q = s; variant pairs: 
 (within 1 s the later). Listed calls weigh triple; five forms hold nothing
 unreported. A word joined to the next (K4VR T) counts for the longer given 1.5 points besides (variants: always,
 neither). Failing rows leave. Variant: `$` also S X. The off variants were removed in `call-prune-1`,
-and so were two rules that were on: one-letter tails pooled and loose frames; `call-prune-2` removed seven more that changed
+and so were two rules that were on: one-letter tails pooled and loose frames; `call-prune-2` removed six more that changed
 no reported call (A.12).
 
 **List.** A row per base call, where last signed, else bare, else named; *signed*, *CQ*, *DE* if a reading was so (CQ or
@@ -5508,6 +5508,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Callsign stage: CQ and an event word | a call whose role is unknown, after CQ and one contest or event word (CQ CWT K5NN; 20 words, exact), is signed (0: bare) | `cq_event_signed` 1, `is_cq_event_word` | heuristic, chosen by measurement (A.12) |
 | Callsign stage: BK run together | the decoder's one symbol -...-.-, the abbreviation BK (never a prosign), written BK in every text, is its own word, the keyword BK | `words_of`, `kz4ap::morse` | the owner's rulings (2026-11-21, 2026-11-23); measured: no list changed (A.12) |
 | Callsign stage: joined periodic text | a joined reading whose text, run on through the next words, repeats with a period shorter than the call over max(n, 2p) characters is refused (0: read) | `joined_periodic` 1 | heuristic, chosen by measurement (A.12) |
+| Callsign stage: a repeat after a joinable keyword | no evidence in the segmentation (1: a repeat as any) | `SegmentationCosts::ambiguous_repeat` 0 | heuristic, the ambiguous K's rule turned around; chosen on one case (W7Q) and measured (A.12) |
 | Callsign stage: an X in front | also read as TU run onto the call, a stripped reading (XW3RJ: W3RJ at 0.5 point; 0: not) | `x_as_tu` 1 | X = T + U with the letter space lost, derived; the half point heuristic (`stripped_points`); on by measurement (A.12) |
 | Callsign stage: a fragment a joined reading covers | in the variants' comparison, a transmission read as a whole-word call and as a joined reading starting with it (K4VR T) counts for the longer only, when the longer has `covers_own_points` of its own at the place; else for both; no cover when the words added are only K and R (3; variants 1: for the longer always, 2: for neither, 0: for both) | `joined_covers` 3 | heuristic, chosen by measurement (A.12) |
 | Callsign stage: the longer call's own points for a cover | 1.5 points outside the covered transmissions (more than one reading, two joined at least) | `covers_own_points` | heuristic; 1.0 let one whole word take a real call's transmissions (review of `call-arb-1`, A.12) |
@@ -6251,11 +6252,11 @@ review 10). Nothing the stage decides reads it; the reading log (`kz4ap-calls --
    copies apart in garbled text are no repeat. Only a string found twice without overlap has a cache state of its own: the states are
    (place, cache, last token DE, call or other). A call on the best path is *believed* when its evidence E, summed over its copies,
    reaches `believe_nats` (2.5): each copy after the first its gain, each DE before a copy 2.77, each DE after one 1.0, each K or KN
-   after one 1.5, and
+   after one 1.5 (`ambiguous_sign_off`, which gave no evidence to a K that would also make a longer call, was removed in
+   `call-prune-2`), a copy right after a keyword other than DE with which it is a call nothing (TTW7QKW7Q: W7Q K W7Q, or W7Q KW7Q;
+   `ambiguous_repeat` 0, since `call-form-1`), and
    the path's whole gain reaches `word_min_nats` (0: the word at least as likely the protocol's text as noise). A first copy's gain is
-   no evidence, since noise text holds many call forms. So a repeat is always enough, a DE before is, a DE after only with a K.
-   (`ambiguous_sign_off` and `ambiguous_repeat`, which gave no evidence to a K or a repeat that would also make a longer call, were
-   removed in `call-prune-2`.) Each copy of a believed call is a *glued* reading (1 point) with its own characters' times, as in rule 2, and
+   no evidence, since noise text holds many call forms. So a repeat is always enough, a DE before is, a DE after only with a K. Each copy of a believed call is a *glued* reading (1 point) with its own characters' times, as in rule 2, and
    the role (below) of the nearest path tokens outside it and its other copies, stray E, T, I skipped, and the words around at the
    word's ends. Examples (`JoinedWords` tests): DEK8DXK8DXK8DXK is DE K8DX K8DX K8DX K, E = 2.77 + 2 × 14.4 = 31.6 nats (K8DXK is
    a call); CQCQPOTADENA9M is CQ CQ POTA DE NA9M, E = 2.77; N5JJDEWA0QZK is N5JJ DE WA0QZ K, N5JJ 1.0 (not believed), WA0QZ 2.77;
@@ -6977,26 +6978,25 @@ measurements remain on `main` 48d00ae (this appendix there; `docs/decision-log.m
 
 **Rules removed (`call-prune-2`, 2026-11-29).** The owner's question again. `ablate-1` (`main` 1159317, `kz4ap-calls --replay`, each
 default-on rule off alone, no list, over D1a's 25 logs, the out-of-sample CQ WW log and D1b's 46 generated sets, judged by `oos-1`'s
-pipeline; `build/ablate-1/`, git-ignored) found ten that changed no reported call or verdict. Seven were removed with their code
+pipeline; `build/ablate-1/`, git-ignored) found ten that changed no reported call or verdict. Six were removed with their code
 paths, `--set` names and tests, the code left at each off value: `doubled_is_framed`, `flat_stripped`, `cw_word_evidence` (with
-`cw_word_frame_overs` and `over_gap_s`), `withdraw_own_place` (read only with `pool_places` 0), `named_listed_only`, and the
-segmentation's `ambiguous_sign_off` and `ambiguous_repeat`; `CallReading::doubled` and `qso_frame` stay for the reading log. Three
-stay, their premise failed (the coordinator's ruling): `joined_covers` (with MASTER.SCP, off lost KA1CPR, KB2SER, W4GDX and N0ANE,
-called real, to listed fragments), `x_as_tu` (off, the bust XW3RJ replaced W3RJ on the 2026-11-18 CWT) and `cq_event_signed` (it
-sets the signed flag). Measured (`call-prune-2`): `main` 1159317 with the seven off and the branch give byte-identical lists,
-withdrawal, candidate and reading logs on D1a (no list and MASTER.SCP), CQ WW, set A and D1b. Against `main`'s defaults:
-`doubled_is_framed` off reports 254 listed calls 1.5 to 9.7 s later (median 3.0 s) with MASTER.SCP (a listed call sent twice now
-needs its second copy: 2 points bare against 1 framed); `ambiguous_repeat` off adds R8AR (unconfirmed, real by the other judges
-only) on 40 m 2026-11-23 21:00Z, with the list or without, moves one withdrawal there by 5 s with the list, signs F4BHK on CQ WW,
-and on set A's log adds W7Q (never issued, KW7Q's misreading, the case the rule was made for); D1b unchanged. The code, tests,
+`cw_word_frame_overs` and `over_gap_s`), `withdraw_own_place` (read only with `pool_places` 0), `named_listed_only` and the
+segmentation's `ambiguous_sign_off`; `CallReading::doubled` and `qso_frame` stay for the reading log. Four stay, their premise
+failed (the coordinator's rulings): `joined_covers` (with MASTER.SCP, off lost KA1CPR, KB2SER, W4GDX and N0ANE, called real, to
+listed fragments), `x_as_tu` (off, the bust XW3RJ replaced W3RJ on the 2026-11-18 CWT), `cq_event_signed` (it sets the signed flag)
+and the segmentation's `ambiguous_repeat` (off, set A's log listed W7Q, never issued, the case it was made for). Measured
+(`call-prune-2`): `main` 1159317 with the six off and the branch give byte-identical lists, withdrawal, candidate and reading logs
+on D1a (no list and MASTER.SCP), CQ WW, set A and D1b. The one difference from `main`'s defaults: with MASTER.SCP 254 listed calls
+are reported 1.5 to 9.7 s later (median 3.0 s), a listed call sent twice now needing its second copy (2 points bare against 1
+framed). With `x_as_tu` on and `flat_stripped` gone, a listed twin stripped of an X weighs triple (limitations). The code, tests,
 exact forms and measurements remain on `main` 1159317.
 - A call read only once, anywhere in the band, is not reported without a list: that is the rule (since `rob-1` named or not; before it, named words passed alone). On W3OA, of the 13 calls CW Skimmer lists that the RBN confirms and `main` (d44c7d6) did not, 5 were read as one transmission (K5LN after a fragment 5LN, N4KGL and NZ9Z signing, VE3KP bare, KQ2M on two tracks at once), W0OPW twice as joined letters (1.5 points), K9BGL glued to itself (two readings since `rob-1`), and 5 were never read whole (weak or garbled text: N0AIS as N0AI and 0AIS); CW Skimmer read both repeats where our decoder read one. Reading a fragment beside a whole call (5LN K5LN) as a repeat was tried and dropped (A.12, `rob-1`). On the generated contest it is not the largest loss of callers: of the 78 lost before the rules below (review 5), 45 were never decoded, every one overlapped by a keying station within 150 Hz over at least 30% of its bursts, and 33 were read: 28 once, 1 at 1.5 points, 4 refused before the evidence (SM5NU; N9AZ, EA7UPZ, KB8AKK glued inside a word). The generator's callers key at random over the runner and each other, where a real caller waits his turn, so this overlap is likely overstated (conjecture).
 - Since `rob-1` a word named once does not pass without a list: a caller whose own signal is never read loses his row (the contest 221 to 210 true calls; on the four 2017 recordings 18 confirmed calls and 36 the RBN spotted elsewhere that day, nearly all real callers). With `points_named` 1, as before, a misread call before 5NN was listed: most of the false calls the rules gained on the contest (6 of 7), and about half the misreadings on the 2017 recordings without a list. A row reached by naming shows the namer's frequency. With a list an unlisted caller named once is lost, as is one not on the list at all (the contest with a list of none of its callers: 206 true calls against 216).
 - Withdrawal judged at a loser's last reading (stage-aging): a misreading reported early stays when its true call comes more than `window_s` after its last reading, and a reported call that survives a defeat once cannot leave later, since a rival's support at that time only falls as its old occurrences age out.
 - Pooled points let a misreading the decoder makes the same way at several places through, where only one place's points would not: on real30 (30 min of real 40 m) K0HBN and K6QO, misreadings of IK0HBN and IK6QOP that drop the I, come back to the list (the withdrawal at one place, `withdraw_own_place`, had taken them off), as do IK0I and K6T. Without a list the arbitration cannot tell which of two near calls is the station when both are read often (backlog: spellings of one station).
-- The segmentation (`segment_joined`, on by default): W7Q (never issued), KW7Q with its K read as a keyword (W7Q K W7Q), is
-  believed, its second copy a repeat (the rule against it, `ambiguous_repeat`, removed in `call-prune-2`, also cost a call sent
-  twice with a K between that joins it to a call, K8DXKK8DX: KK8DX, its repeat); the alternatives do not touch a K before a call. The RBN cannot judge the variant's
+- The segmentation (`segment_joined`, on by default): W7Q (never issued), KW7Q with its K read as a keyword (W7Q K W7Q), is gone
+  since `call-form-1` (`ambiguous_repeat`), at a cost: a call sent twice with a K between whose K joins it to a call (K8DXKK8DX:
+  KK8DX) gains nothing from its repeat; the alternatives do not touch a K before a call. The RBN cannot judge the variant's
   gains (it spots stations calling CQ), and an active license is weak evidence (38.1% of one-edit garbles of confirmed US calls are
   active). A call ending in K beside a sign-off is a choice the lengths' shares and the K's bigram
   make by fractions of a nat (K8DX K over K8DXK by 0.2 nats), and the RBN's skimmers split the same way (K9IHK and K9IH, WA5DTK and

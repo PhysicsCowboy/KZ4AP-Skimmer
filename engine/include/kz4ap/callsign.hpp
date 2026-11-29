@@ -193,6 +193,10 @@ struct SegmentationCosts {
     double de_before_nats = 2.7726;
     double de_after_nats = 1.0;
     double sign_off_nats = 1.5;
+    // When 0, a copy of a call right after a keyword that would also make it a longer call (TTW7QKW7Q: W7Q K W7Q, or W7Q KW7Q)
+    // gains no evidence as a repeat: which it is, the costs decide by a few nats, and the station is as likely the longer call
+    // (KW7Q, the K of its first copy garbled). 1 counts it as any repeat. Heuristic, the ambiguous K's rule turned around (call-form-1).
+    double ambiguous_repeat = 0.0;
     // nats: a call on the path is believed when its evidence (its copies after the first, the DE beside them, the K after them;
     // a call's first copy is none, since noise text has many call forms) reaches this, and the whole path's gain (the word against
     // noise) reaches word_min_nats. A DE before it is enough, a DE after it only with a K, a repeat always. Heuristic.

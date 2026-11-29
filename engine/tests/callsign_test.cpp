@@ -1757,15 +1757,18 @@ TEST(CallForms, JoinedWordsOfPeriodicTextGiveNoCall) {
     EXPECT_EQ(CallSearchConfig{}.joined_periodic, 1.0);
 }
 
-TEST(CallForms, ARepeatAfterAKeywordThatMakesItALongerCallIsEvidenceAsAnyRepeat) {
+TEST(CallForms, ARepeatAfterAKeywordThatMakesItALongerCallIsNoEvidence) {
     // TTW7QKW7Q (20 m, 2026-11-18, the CWT): W7Q K W7Q, or W7Q KW7Q with KW7Q's first K garbled to TT. KW7Q was the station (the
-    // RBN spotted it); W7Q was never issued. Its second copy's repeat counts as any repeat, so W7Q is believed (ambiguous_repeat,
-    // which gave it no evidence, removed: call-prune-2; over D1a's 25 recordings it removed one call, R8AR, that only judges other than the RBN's call real: ablate-1).
+    // RBN spotted it); W7Q was never issued. Its second copy's repeat is no evidence, so W7Q is not believed; with
+    // ambiguous_repeat 1 it is, as before.
+    EXPECT_EQ(cut("TTW7QKW7Q").find('*'), std::string::npos);
+    SegmentationCosts as_before;
+    as_before.ambiguous_repeat = 1.0;
     bool believed = false;
-    for (const Segment& s : segment_word("TTW7QKW7Q"))
+    for (const Segment& s : segment_word("TTW7QKW7Q", as_before))
         believed = believed || (s.kind == Segment::Kind::Call && s.text == "W7Q" && s.believed);
     EXPECT_TRUE(believed);
-    // A repeat with no keyword before it, or after one that makes no call with it, counts.
+    // A repeat with no keyword before it, or after one that makes no call with it, still counts.
     EXPECT_EQ(cut("DEK8DXK8DXK8DXK"), "DE K8DX* K8DX* K8DX* K");
     EXPECT_EQ(cut("W1AWW1AWK"), "W1AW* W1AW* K");
 }
