@@ -2,7 +2,7 @@
 
 ## 1. Citation
 
-Bernard Gold, "Machine Recognition of Hand-Sent Morse Code," *IRE Transactions on Information Theory*, vol. IT-5, no. 1, pp. 17–24, March 1959. Author affiliation: Lincoln Laboratory, M.I.T., Lexington, Mass. Manuscript received by the PGIT November 11, 1958; work supported jointly by the Army, Navy, and Air Force under contract with MIT. DOI/record: [IEEE Xplore document 1057478](https://ieeexplore.ieee.org/abstract/document/1057478/). Read in full from `C:\KZ4APSkimmer-papers\Gold - Machine_recognition_of_hand-sent_Morse_code.pdf` (8 pages, pp. 17–24 including the tail end of a preceding article on p. 17). This paper was previously known to the project only through its IEEE abstract; the full text is now available and this note supersedes the "[secondhand]" / "could not get the full paper" caveats in the existing docs.
+Bernard Gold, "Machine Recognition of Hand-Sent Morse Code," *IRE Transactions on Information Theory*, vol. IT-5, no. 1, pp. 17–24, March 1959. Author affiliation: Lincoln Laboratory, M.I.T., Lexington, Mass. Manuscript received by the PGIT November 11, 1958; work supported jointly by the Army, Navy, and Air Force under contract with MIT. DOI/record: [IEEE Xplore document 1057478](https://ieeexplore.ieee.org/abstract/document/1057478/). Read in full from `papers\Gold - Machine_recognition_of_hand-sent_Morse_code.pdf` (8 pages, pp. 17–24 including the tail end of a preceding article on p. 17). This paper was previously known to the project only through its IEEE abstract; the full text is now available and this note supersedes the "[secondhand]" / "could not get the full paper" caveats in the existing docs.
 
 ## 2. Method, data, evaluation, results
 

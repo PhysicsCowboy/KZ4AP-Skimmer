@@ -565,7 +565,7 @@ The design is derived and unmeasured. The fading diagnosis's own grid (f_D = 0.1
   CW_SAMPLERATE 8000). `decayavg`'s formula: recollection.
 - E. L. Bell, *Optimal Bayesian Estimation of the State of a Probabilistically Mapped Memory-Conditional Markov
   Process with Application to Manual Morse Decoding*, D.Eng. thesis, NPS, 1977: pp. 109–115 read in the local scan
-  (`C:\KZ4APSkimmer-papers\Bell1977-optimal-bayesian-estimation-morse.pdf`, PDF pages 221–233). Listing values and
+  (`papers\Bell1977-optimal-bayesian-estimation-morse.pdf`, PDF pages 221–233). Listing values and
   pp. 116, 142–143 are secondary, from `docs/research/bell-1977-notes.md`.
 - E. L. Bell, *Processing of the Manual Morse Signal Using Optimal Linear Filtering, Smoothing and Decoding*, NPS
   thesis, 1975, <https://archive.org/stream/processingofmanu00bellpdf/processingofmanu00bell_djvu.txt>: read through a

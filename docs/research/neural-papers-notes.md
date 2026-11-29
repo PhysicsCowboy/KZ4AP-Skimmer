@@ -1,6 +1,6 @@
 # Two neural-Morse documents — verification notes
 
-Read in full from the PDFs in `C:\KZ4APSkimmer-papers\` on 2026-09-27, per the
+Read in full from the PDFs in `papers\` on 2026-09-27, per the
 process in the project's paper-reading rules. Evidence labels follow the
 project convention: **[fact, p. N]** = stated in the document at that page;
 **[inference]** = reasoning from what the document states; **[uncertain]** =
@@ -18,7 +18,7 @@ Myanmar), "Morse Code Audio Recognition using LSTM-CTC Model," *2023 IEEE
 Conference on Computer Applications (ICCA)*, pp. 393-398.
 DOI: [10.1109/ICCA51723.2023.10181830](https://ieeexplore.ieee.org/document/10181830/).
 6 pages. Saved as
-`C:\KZ4APSkimmer-papers\Morse_Code_Audio_Recognition_using_LSTM-CTC_Model.pdf`.
+`papers\Morse_Code_Audio_Recognition_using_LSTM-CTC_Model.pdf`.
 
 ### Input features
 
@@ -165,7 +165,7 @@ literature already surveyed), not as new quantitative evidence.
 Mauri Niininen (call sign **AG1LE**), "CW Decoding Using Neural Networks,"
 *eHam.net*, article #28435, posted 2012-07-14.
 URL: [https://www.eham.net/article/28435](https://www.eham.net/article/28435).
-Saved as `C:\KZ4APSkimmer-papers\CW Decoding Using Neural Networks.pdf`
+Saved as `papers\CW Decoding Using Neural Networks.pdf`
 (a print of the live page, 35 numbered "pages" per the page's own footer
 counter — most of that length is a long reader-comment thread, not article
 body). Signed "73, Mauri AG1LE" at the end of the body text [fact].
