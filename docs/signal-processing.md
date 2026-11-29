@@ -523,8 +523,8 @@ whose Morse elements hold the call's cut inside a letter (W5E in W5WMQ; measured
 on its carrier, read there as often as it alone (derived, q = s; variant pairs: own ratio too), 1.5 points (heuristic); ties: the earlier
 (within 1 s the later). Listed calls weigh triple (not X-stripped); five forms hold nothing
 unreported. A word joined to the next (K4VR T) counts for the longer given 1.5 points besides (variants: always,
-neither). Failing rows leave. Variant: `$` also S X. The variants that were off, one-letter tails
-pooled and loose frames were removed in `call-prune-1` (A.12).
+neither). Failing rows leave. Variant: `$` also S X. The off variants were removed in `call-prune-1`,
+and so were two rules that were on: one-letter tails pooled and loose frames (A.12).
 
 **List.** A row per base call, where last signed, else bare, else named; *signed*, *CQ*, *DE* if a reading was so (CQ or
 TEST ≤ 10 word spaces before, no call just before; DE before).

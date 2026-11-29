@@ -93,10 +93,15 @@ def test_cws_spots_and_readings(tmp_path):
         ("W9XQZ", 113.6, 5500.0, "DE"), ("K8QQJ", 124.5, -2200.0, "CQ"), ("K8QQJ", 130.0, -2200.0, "")]
     rd = tmp_path / "r.csv"
     rd.write_text("call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,cq,de\n"
-                  "W9XQZ,whole,sender,1,9.5,11,5507,-1,1,0,1,1\nT5QQ,whole,unknown,0,1,2,6600,-1,0,0,0,0\n"
-                  "5NN,whole,unknown,0,3,4,1,-1,0,0,0,0\n", encoding="utf-8")
+                  "W9XQZ,whole,sender,1,9.5,11,5507,-1,1,1,1\nT5QQ,whole,unknown,0,1,2,6600,-1,0,0,0\n"
+                  "5NN,whole,unknown,0,3,4,1,-1,0,0,0\n", encoding="utf-8")
     r = F.read_readings(rd, from_s=10.0)
-    assert [(x.base, x.start_s, x.role) for x in r] == [("T5QQ", 11.0, "unknown"), ("W9XQZ", 19.5, "sender")]
+    assert [(x.base, x.start_s, x.role, x.cq) for x in r] == [("T5QQ", 11.0, "unknown", False), ("W9XQZ", 19.5, "sender", True)]
+    import csv
+    with rd.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert all(None not in row for row in rows)  # no value beyond the header's columns
+    assert (rows[0]["cq"], rows[0]["de"]) == ("1", "1")
 
 
 def _ev(**kw):

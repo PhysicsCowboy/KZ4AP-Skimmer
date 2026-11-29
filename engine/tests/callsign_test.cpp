@@ -1325,19 +1325,14 @@ TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
     EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z,0,0\n"), std::string::npos);
 }
 
-TEST(Words, ANeighborsSymbolsEndAWordAndBelongToNone) {
-    // KQ2RP's track: his call, then his runner's TU W1AW heard through the skirt, glued on (DecodedSymbol::heard_from).
+TEST(Words, ANeighborsSymbolsStayInTheWord) {
+    // KQ2RP's track: his call, then his runner's TU W1AW heard through the skirt, glued on (DecodedSymbol::heard_from): one word.
     std::vector<DecodedSymbol> s = symbols("KQ2RPTUW1AW CQ");
     for (std::size_t i = 5; i < 11; ++i) s[i].heard_from = 9;
     const auto all = words_of(s);
     ASSERT_EQ(all.size(), 2u);
     EXPECT_EQ(all[0].text, "KQ2RPTUW1AW");
-    const auto own = words_of(s, true);
-    ASSERT_EQ(own.size(), 2u);
-    EXPECT_EQ(own[0].text, "KQ2RP");
-    EXPECT_EQ(own[0].last, 5u);
-    EXPECT_EQ(own[1].text, "CQ");
-    EXPECT_EQ(own[1].first, 12u);
+    EXPECT_EQ(all[1].text, "CQ");
 }
 
 TEST(CallSearch, ANeighborsTextIsReadByDefault) {
@@ -4401,4 +4396,115 @@ TEST(CqFalse2, TheDefaults) {
     EXPECT_EQ(c.pair_copies, 1.0);
     EXPECT_EQ(c.pair_max_gap_spaces, 10.0);
     EXPECT_EQ(ReadOptions{}.pair_copies, 0);
+}
+
+// ---- The defaults the removed variants were measured against (call-prune-1). Made-up calls.
+
+TEST(CallPrune1, TheRbnKeywordsTheFrameDoesNotReadFlagNothing) {
+    // The frame reads only the words right before the call (A.12, limitations): keywords run together, a keyword further back, FD,
+    // SS or NA before the call and UP after it flag nothing.
+    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
+             {"TEST CWT N2YO ", "N2YO"}, {"CQ CQ CQDE NR1R ", "NR1R"}, {"QRL? CQCWT K3QP ", "K3QP"}, {"CQPOTADE KL7NL ", "KL7NL"},
+             {"TESTDE AD5A ", "AD5A"}, {"CQ AB CD EF GH W1AW ", "W1AW"}, {"SS N6TV N6TV ", "N6TV"}, {"FD W1AW ", "W1AW"},
+             {"P5DX P5DX UP ", "P5DX"}})
+        EXPECT_EQ(cq_flag(text, call), 0) << text;
+}
+
+TEST(CallPrune1, AnUnprovenTracksDeathKeepsItsRow) {
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K1ABC ", 0.0);
+    s.text(1, 1000.0, "K1ABC ", 20.0);
+    s.search.advance(45.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    TrackEvent e{};
+    e.kind = TrackEvent::Kind::Died;
+    e.track.id = 1;
+    e.proven = false;
+    s.search.apply(e);
+    s.search.advance(46.0);
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+}
+
+TEST(CallPrune1, AnElementAddedHoldsNothing) {
+    // A046: NE5A read B5A, a dot in NE's letter gap. B5A signed twice passes the 1x1's signed bar; no cut relates it to NE5A.
+    Stage s;
+    s.born(1, 1000.0);
+    double t = 0.0;
+    for (int i = 0; i < 4; ++i, t += 20.0) {
+        s.text(1, 1000.0, "CQ NE5A ", t);
+        s.search.advance(t + 15.0);
+    }
+    for (int i = 0; i < 2; ++i, t += 20.0) {
+        s.text(1, 1000.0, "DE B5A K ", t);
+        s.search.advance(t + 15.0);
+    }
+    s.search.advance(t + 60.0);
+    EXPECT_NE(s.row("B5A"), nullptr);
+    EXPECT_NE(s.row("NE5A"), nullptr);
+}
+
+TEST(CallPrune1, AnotherHeadWithTheSameDigitAndSuffixHoldsNothing) {
+    // KD1A runs at 1 000 Hz; N1A, two edits from it, signs twice 2 Hz away: both listed. K1A runs; WB1A signs twice on its
+    // carrier: both listed.
+    {
+        Stage s;
+        s.born(1, 1000.0);
+        s.born(2, 1002.0);
+        for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ KD1A KD1A ", 20.0 * i);
+        for (int i = 0; i < 2; ++i) s.text(2, 1002.0, "TEST N1A K ", 100.0 + 20.0 * i);
+        s.search.advance(500.0);
+        EXPECT_NE(s.row("KD1A"), nullptr);
+        EXPECT_NE(s.row("N1A"), nullptr);
+    }
+    Stage s;
+    s.born(1, 1000.0);
+    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ K1A K1A ", 20.0 * i);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE WB1A K ", 100.0 + 20.0 * i);
+    s.search.advance(500.0);
+    EXPECT_NE(s.row("K1A"), nullptr);
+    EXPECT_NE(s.row("WB1A"), nullptr);
+}
+
+TEST(CallPrune1, ACqAfterAnothersCqsAtThePlaceFlags) {
+    // K3ABC calls CQ on track 1 at 1 000 Hz; K9XYZ is read after TEST on track 2, 10 Hz away, just after: both flagged CQ.
+    Stage s;
+    s.born(1, 1000.0);
+    s.born(2, 1010.0);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "CQ TEST K3ABC K3ABC ", 20.0 * i);
+    s.search.advance(45.0);
+    s.text(2, 1010.0, "TEST K9XYZ ", 50.0);
+    s.text(2, 1010.0, "TEST K9XYZ ", 55.0);
+    s.search.advance(200.0);
+    ASSERT_NE(s.row("K3ABC"), nullptr);
+    ASSERT_NE(s.row("K9XYZ"), nullptr);
+    EXPECT_TRUE(s.row("K3ABC")->cq);
+    EXPECT_TRUE(s.row("K9XYZ")->cq);
+}
+
+TEST(CallPrune1, OneCqReadingAtAPlaceFlagsTheRow) {
+    // K3ABC read once after CQ at 1 000 Hz and once signed at 3 000 Hz: pooled it is listed, and the CQ reading flags it.
+    Stage s;
+    s.born(1, 1000.0);
+    s.born(2, 3000.0);
+    s.text(1, 1000.0, "CQ K3ABC ", 0.0);
+    s.text(2, 3000.0, "K3ABC K ", 30.0);
+    s.search.advance(200.0);
+    ASSERT_NE(s.row("K3ABC"), nullptr);
+    EXPECT_TRUE(s.row("K3ABC")->cq);
+}
+
+TEST(CallPrune1, AGarbleReadMoreOftenHereThanItsEstablishedCallIsReported) {
+    // W1ABC signs six times at 1 kHz; at 5 kHz it is read once, and M1ABC (its W's leading dit lost) twice: locally M1ABC wins.
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
+    s.search.advance(30.0);
+    ASSERT_NE(s.row("W1ABC"), nullptr);
+    s.born(2, 5000.0);
+    s.text(2, 5000.0, "W1ABC ", 40.0);
+    s.text(2, 5010.0, "M1ABC ", 60.0);
+    s.text(2, 5010.0, "M1ABC ", 80.0);
+    s.search.advance(120.0);
+    EXPECT_NE(s.row("M1ABC"), nullptr);
 }

@@ -106,10 +106,6 @@ struct Word {
 // 2026-11-21 and 2026-11-23: BK is an abbreviation, not a prosign, run together or not). The symbol "<BK>" of an event log written
 // before branch bk-text-1 reads as BK too.
 std::vector<Word> words_of(std::span<const DecodedSymbol> symbols);
-// As words_of; with skip_heard, a symbol heard from a neighbor (DecodedSymbol::heard_from) ends a word and belongs to none.
-std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, bool skip_heard);
-// As words_of; a symbol whose skip is not 0 ends a word and belongs to none (skip may be shorter than symbols: the rest are read).
-std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, std::span<const char> skip);
 
 // How a call came out of the words.
 enum class Reading {

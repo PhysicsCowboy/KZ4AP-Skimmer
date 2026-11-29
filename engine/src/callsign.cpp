@@ -733,15 +733,7 @@ double morse_dits(std::string_view text) {
 }
 }  // namespace
 
-std::vector<Word> words_of(std::span<const DecodedSymbol> symbols) { return words_of(symbols, std::span<const char>()); }
-
-std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, bool skip_heard) {
-    std::vector<char> skip(symbols.size(), 0);
-    for (std::size_t i = 0; i < symbols.size(); ++i) skip[i] = skip_heard && symbols[i].heard_from != 0 ? 1 : 0;
-    return words_of(symbols, std::span<const char>(skip));
-}
-
-std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, std::span<const char> skip) {
+std::vector<Word> words_of(std::span<const DecodedSymbol> symbols) {
     std::vector<Word> out;
     Word current;
     const auto flush = [&] {
@@ -750,10 +742,6 @@ std::vector<Word> words_of(std::span<const DecodedSymbol> symbols, std::span<con
     };
     for (std::size_t i = 0; i < symbols.size(); ++i) {
         const DecodedSymbol& s = symbols[i];
-        if (i < skip.size() && skip[i]) {
-            flush();
-            continue;
-        }
         const std::string& t = s.text;
         if (t.size() > 1) {  // a prosign, or BK run together: its own word
             flush();
@@ -1329,7 +1317,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.pair_max_gap_spaces = std::max(0.0, config_.pair_max_gap_spaces);
     for (CallReading& r : read_calls(words, from, to, timed_by, options)) {
         const std::size_t a = words[r.first_word].first, b = words[r.last_word - 1].last;
-        // The least margin; an unknown one (-1) wins the minimum, so that a reading is sure only if every symbol says so.
+        // The least margin; an unknown one (-1) wins the minimum, so that a reading's margin is known only if every symbol's is.
         double least = std::numeric_limits<double>::infinity();
         for (std::size_t i = a; i < b; ++i) least = std::min(least, margin_of(t.symbols[i].probability));
         r.margin_nats = std::isfinite(least) ? least : CallReading::kUnknownMargin;
