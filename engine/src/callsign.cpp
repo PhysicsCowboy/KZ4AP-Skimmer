@@ -167,6 +167,11 @@ bool adds_tail(std::string_view longer, std::string_view shorter) {
 bool adds_tiny_tail(std::string_view longer, std::string_view shorter) {
     return longer.size() > shorter.size() && longer.starts_with(shorter) && tiny_word(longer.substr(shorter.size()));
 }
+// A call's characters from its last digit on (K1A: 1A; KD1A: 1A); empty for none (CallSearchConfig::head_ratio).
+std::string_view digit_suffix(std::string_view base) {
+    const std::size_t d = base.find_last_of("0123456789");
+    return d == std::string_view::npos ? std::string_view() : base.substr(d);
+}
 
 // The piece of a word a keyword is glued to. Returned in order; empty when the word does not split that way.
 std::vector<std::string> split_glued(const std::string& w) {
@@ -1230,6 +1235,26 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 mark(out.back(), cq_of(w, i, i + 1));
             }
             direct = true;
+            // A longer copy of it right beside it, past stray E, T, I (ReadOptions::pair_copies): one call sent twice, this copy short.
+            // The word is also read as that call at its own times, a stripped reading; its role and marks those of the two copies' run.
+            const auto here = parse_call(w);
+            if (options.pair_copies != 0 && here && out.size() > before_emit) {
+                for (const std::size_t j : {prev_index(i), next_index(i + 1)}) {
+                    if (j == none) continue;
+                    const auto there = parse_call(words[j].text);
+                    if (!there || there->base == here->base) continue;
+                    const bool tail = adds_tail(there->base, here->base) || (options.pair_copies >= 2 && adds_tiny_tail(there->base, here->base));
+                    if (!tail) continue;
+                    const std::size_t lo = std::min(i, j), hi = std::max(i, j) + 1;
+                    const std::size_t at = out.size();
+                    emit(words[j].text, Reading::Stripped, i, i + 1, role_with(before(lo), after(hi), true, lo), false);
+                    if (out.size() > at) {
+                        out.back().paired = true;
+                        out.back().qso_frame = true;  // sent twice
+                        mark(out.back(), cq_of(words[j].text, lo, hi));
+                    }
+                }
+            }
         }
         // A joined word cut by segment_word (ReadOptions::segment_joined): the copies of each believed call, each with the role its
         // neighbors on the path give (past its other copies and stray E, T, I; the words around at the word's ends).
@@ -1630,6 +1655,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_lookback_repeats = static_cast<int>(std::max(0.0, config_.cq_lookback_repeats));
     options.cq_lookback_gap_spaces = std::max(0.0, config_.cq_lookback_gap_spaces);
     options.join_longest = static_cast<int>(config_.join_longest);
+    options.pair_copies = config_.pair_copies == 0.0 ? 0 : (config_.extension_tiny_tail != 0.0 ? 2 : 1);
     // The joins of the five words before, which may reach into the words now read (CallSearchConfig::join_reread): a join takes at
     // most five words after its first.
     std::size_t read_from = from;
@@ -1843,6 +1869,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     c.first_s = std::min(c.first_s, r.start_s);  // a correction can read something earlier than what came first
     const bool word = r.reading == Reading::Whole || r.reading == Reading::Glued;
     const double points = word ? 1.0 : (r.reading == Reading::Joined ? config_.joined_points : config_.stripped_points);
+    // A paired copy's reading counts as a word for the tiny tail's rule (CallSearchConfig::pair_copies), at its stripped points.
+    const bool in_word = word || r.paired;
     // A keyword beside it, or the call sent twice: either way the word is used as a call.
     const bool framed = r.role != Role::Unknown || (r.doubled && config_.doubled_is_framed != 0.0);
     // Its place: where it last signed, else where it was last read bare, else where another named it, and among those a whole word before
@@ -1856,7 +1884,9 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     c.framed = c.framed || r.role == Role::Sender;
     // The CQ is another's when another reported call has called CQ at this place just before (CallSearchConfig::cq_owner_hz).
     const bool cq = r.cq && !(config_.cq_owner_hz > 0.0 && cq_owned_by_other(c, freq_hz, r.start_s));
-    c.cq = c.cq || cq;
+    // With cq_place_points, the row's flag waits for the call's repeats at the place (note_cq, once the occurrence is in).
+    const bool place_cq = config_.cq_place_points > 0.0;
+    if (!place_cq) c.cq = c.cq || cq;
     c.de = c.de || r.de;
     const double margin = word ? r.margin_nats : 0.0;
     // A reading made by stripping a stray off the front gets no listed weight in the arbitration (CallSearchConfig::flat_stripped).
@@ -1883,8 +1913,9 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             o.cq = o.cq || cq;
             o.de = o.de || r.de;
             o.cq_read = o.cq_read || r.cq;
-            o.word = o.word || word;
+            o.word = o.word || in_word;
             c.covers = c.covers || !r.covers.empty();
+            if (place_cq) note_cq(c, r.end_s);
             const bool was_reported = c.reported;
             evaluate(c, freq_hz, r.end_s, &o);
             after_reading(c, was_reported ? &o : nullptr, r.end_s);
@@ -1908,16 +1939,17 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     o.cq = cq;
     o.de = r.de;
     o.cq_read = r.cq;
-    o.word = word;
+    o.word = in_word;
     o.track = track.id;
     if (std::find(track.bases.begin(), track.bases.end(), c.base) == track.bases.end()) track.bases.push_back(c.base);
     c.covers = c.covers || !r.covers.empty();
     c.recent.push_back(o);
     while (!c.recent.empty() && r.end_s - c.recent.front().end_s > config_.window_s) c.recent.pop_front();
-    if (config_.element_ratio > 0.0) carrier_add(c, freq_hz);
+    if (config_.element_ratio > 0.0 || config_.head_ratio > 0.0) carrier_add(c, freq_hz);
     ++c.count;
     ++c.forms[r.full];
     c.last_s = std::max(c.last_s, r.end_s);
+    if (place_cq) note_cq(c, r.end_s);
     const bool was_reported = c.reported;
     evaluate(c, freq_hz, r.end_s, &c.recent.back());
     after_reading(c, was_reported ? &c.recent.back() : nullptr, r.end_s);
@@ -2305,7 +2337,9 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         const bool elements = config_.element_ratio > 0.0 && (element_run(c.base, other.base, c.elements, other.elements, added) ||
                                                               element_run(other.base, c.base, other.elements, c.elements, added));
         const bool variant = distance <= limit || prefix;
-        if (!variant && !elements) continue;
+        // The same last digit and suffix with another head (CallSearchConfig::head_ratio): judged by that rule alone when not a variant.
+        const bool head = config_.head_ratio > 0.0 && !digit_suffix(c.base).empty() && digit_suffix(c.base) == digit_suffix(other.base);
+        if (!variant && !elements && !head) continue;
         // Its occurrences' span must come within variant_s of now, on either side (now is a loser's last reading when a withdrawal is
         // judged). Tested after the distance, which rules out nearly every candidate at less cost than this scan.
         const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
@@ -2349,6 +2383,8 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
         // For a pair that is also a variant, at no less than the variant's own need (a short pair's or a far variant's ratio).
         const double cut_ratio = variant ? std::max(need, config_.element_ratio) : config_.element_ratio;
         const auto cuts = [&](const Candidate& a, const Candidate& b) { return elements && element_holds(a, b, freq_hz, now_s, cut_ratio); };
+        // A reported call holding another's garbled head on its carrier (CallSearchConfig::head_ratio).
+        const auto heads = [&](const Candidate& a, const Candidate& b) { return head && head_holds(a, b, freq_hz, now_s); };
         const auto beats = [&](const Candidate& a, double pa, double fa, const Candidate& b, double pb, double fb) {
             if (variant && established(a, b)) return true;
             if (variant && established(b, a)) return false;
@@ -2356,6 +2392,8 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
             if (extends(b, a)) return false;
             if (cuts(a, b)) return true;
             if (cuts(b, a)) return false;
+            if (heads(a, b)) return true;
+            if (heads(b, a)) return false;
             if (!variant) return false;
             if (a.known && !b.known) return listed(pa, fa) >= pb;
             if (b.known && !a.known) return pa >= listed(pb, fb);
@@ -2384,10 +2422,72 @@ bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragm
     const bool tiny = config_.extension_tiny_tail != 0.0 && adds_tiny_tail(longer.base, fragment.base);
     if (!tiny && !adds_tail(longer.base, fragment.base)) return false;
     const auto [longer_points, fragment_own] = carrier_points(longer, fragment, freq_hz, now_s, true, tiny);
-    if (longer_points < config_.covers_own_points) return false;
     // A tiny tail at its own, stricter ratio (CallSearchConfig::extension_tiny_ratio): a stray glued on as often as the call is read
     // clean does not take its place.
-    return longer_points >= (tiny ? config_.extension_tiny_ratio : config_.extension_ratio) * fragment_own;
+    if (longer_points >= config_.covers_own_points &&
+        longer_points >= (tiny ? config_.extension_tiny_ratio : config_.extension_ratio) * fragment_own)
+        return true;
+    // One letter longer: its tails on the carrier together (CallSearchConfig::tail_pool).
+    return config_.tail_pool != 0.0 && longer.base.size() == fragment.base.size() + 1 && tails_hold(fragment, freq_hz, now_s);
+}
+
+bool CallSearch::tails_hold(const Candidate& fragment, double freq_hz, double now_s) const {
+    // The calls the fragment and one letter make, a tail each (adds_tail: not K or R; a tiny one with extension_tiny_tail), read here.
+    std::vector<const Candidate*> tails;
+    for (char ch = 'A'; ch <= 'Z'; ++ch) {
+        const std::string base = fragment.base + ch;
+        const bool tiny = config_.extension_tiny_tail != 0.0 && adds_tiny_tail(base, fragment.base);
+        if (!tiny && !adds_tail(base, fragment.base)) continue;
+        const auto it = candidates_.find(base);
+        if (it != candidates_.end()) tails.push_back(&it->second);
+    }
+    if (tails.size() < 2) return false;  // one tail alone is the extension rule's
+    // Their whole and glued occurrences on the carrier in the window, and the fragment's over the band outside their transmissions.
+    const auto counted = [&](const Occurrence& l) {
+        return std::abs(now_s - l.end_s) <= config_.window_s && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && l.word;
+    };
+    double tail_points = 0.0;
+    for (const Candidate* t : tails)
+        for (const Occurrence& l : t->recent)
+            if (counted(l)) tail_points += l.points;
+    if (tail_points < config_.covers_own_points) return false;
+    double fragment_own = 0.0;
+    for (const Occurrence& f : fragment.recent) {
+        if (std::abs(now_s - f.end_s) > config_.window_s) continue;
+        bool shared = false;
+        for (const Candidate* t : tails) {
+            shared = std::any_of(t->recent.begin(), t->recent.end(), [&](const Occurrence& l) {
+                return counted(l) && std::abs(l.freq_hz - f.freq_hz) <= config_.truncation_hz && l.start_s < f.end_s && f.start_s < l.end_s;
+            });
+            if (shared) break;
+        }
+        if (!shared) fragment_own += f.points;
+    }
+    return tail_points >= config_.extension_tiny_ratio * fragment_own;
+}
+
+bool CallSearch::head_holds(const Candidate& reported, const Candidate& other, double freq_hz, double now_s) const {
+    if (config_.head_ratio <= 0.0 || !reported.reported || other.known) return false;
+    const std::string_view a = digit_suffix(reported.base), b = digit_suffix(other.base);
+    if (a.empty() || a != b || a.size() < 2) return false;  // the digit and at least one letter after it
+    if (reported.base.substr(0, reported.base.size() - a.size()) == other.base.substr(0, other.base.size() - b.size())) return false;
+    const auto [reported_points, other_own] = carrier_points(reported, other, freq_hz, now_s, false);
+    if (reported_points < config_.covers_own_points) return false;
+    return reported_points >= config_.head_ratio * other_own;
+}
+
+void CallSearch::note_cq(Candidate& c, double now_s) const {
+    if (c.cq) return;
+    for (const Occurrence& o : c.recent) {
+        if (!o.cq) continue;
+        double points = 0.0;
+        for (const Occurrence& p : c.recent)
+            if (std::abs(p.freq_hz - o.freq_hz) <= config_.same_place_hz && std::abs(now_s - p.end_s) <= config_.window_s) points += p.points;
+        if (points >= config_.cq_place_points) {
+            c.cq = true;
+            return;
+        }
+    }
 }
 
 bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const {
@@ -2637,7 +2737,7 @@ std::vector<CallSearch::Candidate*> CallSearch::near_candidates(const Candidate&
         if (it != candidates_.end()) out.push_back(&it->second);
     };
     // On its carrier (CallSearchConfig::element_ratio): the buckets within truncation_hz of the place, whose calls the rule tests.
-    if (config_.element_ratio > 0.0) {
+    if (config_.element_ratio > 0.0 || config_.head_ratio > 0.0) {
         const std::int64_t b = carrier_bucket(freq_hz);
         for (std::int64_t k = b - 1; k <= b + 1; ++k) {
             const auto it = carrier_index_.find(k);
