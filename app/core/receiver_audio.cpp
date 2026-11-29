@@ -147,14 +147,50 @@ LiveInputs& live_inputs() {
     static LiveInputs inputs;
     return inputs;
 }
-double clock_shortfall_s(std::uint64_t received, int rate, double elapsed_s) {
-    return elapsed_s - static_cast<double>(received) / rate;
+void DeliveryClock::update(std::uint64_t received, int rate, double now_s, double buffer_s) {
+    if (!started_) {
+        if (received == 0) return;
+        started_ = true;
+        t0_ = now_s;
+        n0_ = received;
+    }
+    now_ = now_s;
+    const double t = now_s - t0_;
+    double s = t - static_cast<double>(received - n0_) / rate - lost_s_;
+    while (!recent_.empty() && recent_.front().first < t - kWindowS) recent_.pop_front();
+    double lowest = s;
+    for (const auto& [rt, rs] : recent_) lowest = std::min(lowest, rs);
+    if (s - lowest > buffer_s / 2.0 + kJumpToleranceS) {
+        const double jump = s - lowest;
+        lost_s_ += jump;
+        last_jump_s_ = jump;
+        last_jump_at_ = now_s;
+        s -= jump;
+        recent_.clear();  // the next jump is measured from here
+    }
+    recent_.emplace_back(t, s);
+    sum_n_ += 1.0;
+    sum_t_ += t;
+    sum_s_ += s;
+    sum_tt_ += t * t;
+    sum_ts_ += t * s;
 }
 
-double clock_allowance_s(double buffer_s, double elapsed_s) { return buffer_s + kClockSlackS + kClockDriftPpm * 1e-6 * elapsed_s; }
+std::optional<double> DeliveryClock::recent_loss_s() const {
+    if (!last_jump_at_ || now_ - *last_jump_at_ >= kWindowS) return std::nullopt;
+    return last_jump_s_;
+}
+
+std::optional<double> DeliveryClock::rate_ppm() const {
+    if (span_s() < kRateAfterS) return std::nullopt;
+    const double d = sum_n_ * sum_tt_ - sum_t_ * sum_t_;
+    if (!(d > 0.0)) return std::nullopt;
+    // s rises at the rate the card falls behind: a card slow by x (a fraction) gives ds/dt = x.
+    return -1e6 * (sum_n_ * sum_ts_ - sum_t_ * sum_s_) / d;
+}
 
 std::vector<std::string> sound_card_warnings(bool silent, double silent_s, std::uint64_t received, std::uint64_t trailing_zeros, int rate,
-                                             double shortfall_s, double allowance_s) {
+                                             const DeliveryClock& clock) {
     std::vector<std::string> out;
     char text[200];
     if (silent) {
@@ -165,14 +201,13 @@ std::vector<std::string> sound_card_warnings(bool silent, double silent_s, std::
                       static_cast<double>(trailing_zeros) / rate);
         out.emplace_back(text);
     }
-    if (!silent && shortfall_s > allowance_s) {
-        std::snprintf(text, sizeof text, "the sound card is %.2f s behind the clock: audio lost (%.2f s allowed for its buffer, start and drift)",
-                      shortfall_s, allowance_s);
+    if (const std::optional<double> lost = clock.recent_loss_s(); lost && !silent) {
+        std::snprintf(text, sizeof text, "a gap in the sound card's deliveries: about %.2f s of audio lost (%.2f s in all)", *lost,
+                      clock.lost_s());
         out.emplace_back(text);
     }
     return out;
 }
-
 std::string channel_name(int channel) {
     if (channel == kAllChannels) return "Both (mean)";
     if (channel == 0) return "Left";

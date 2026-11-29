@@ -65,7 +65,12 @@ public:
     std::optional<std::int64_t> start_unix_ms() const { return start_.unix_ms(); }
     // Any thread: the samples since the last one that was not exactly 0 (all of them if none was): a muted or privacy-blocked input
     // delivers exact zeros (WASAPI's silent buffers), which a receiver's line output never does.
-    std::uint64_t trailing_zeros() const { return received() - nonzero_end_.load(std::memory_order_relaxed); }
+    // (The two counts are read apart while the device's thread may push between them: clamped, so a race reads 0, never a wrap.)
+    std::uint64_t trailing_zeros() const {
+        const std::uint64_t end = nonzero_end_.load(std::memory_order_relaxed);
+        const std::uint64_t got = received();
+        return got > end ? got - end : 0;
+    }
 
 private:
     const int rate_;

@@ -149,8 +149,10 @@ from the skimmer, for example). Closing the skimmer's window closes the plain
 decoders it opened. The line also gives the sound card's buffer as Windows granted it
 (about 1 s), and says so if the sound card delivers nothing for 5 s, sends only
 zeros for 5 s (muted, or blocked in Windows' privacy settings: Settings,
-Privacy, Microphone), or has delivered less audio than the clock says it should
-(audio lost).
+Privacy, Microphone), or has had a gap in its deliveries (audio lost; said for
+10 s, the total in the report). A sound card whose clock runs a little slow or
+fast is not a loss: the report gives its rate against the computer's clock in
+ppm.
 
 Levels and SNRs on receiver audio are the receiver's, after its gain, filter and
 AGC: they are not comparable with the SDR's, even in the same bandwidth. dBFS is

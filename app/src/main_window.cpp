@@ -1002,6 +1002,7 @@ bool MainWindow::start_receiver_audio() {
     rx_capture_ = o.capture;
     rx_buffer_s_ = o.buffer_s;
     rx_clock_.start();
+    rx_delivery_clock_ = DeliveryClock{};
     rx_problem_.clear();
     rx_device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(rx_bar_->channel())).toLower())
                      .arg(o.format.rate / 1000.0);
@@ -1039,15 +1040,12 @@ void MainWindow::update_rx_status() {
     }
     QString line = tr("From %1, buffer %2 s").arg(rx_device_).arg(rx_buffer_s_, 0, 'f', 2);
     // As the radio's: a device can stop without a word (unplugged in a way the system does not report, a driver's stall); and the
-    // sound card's own warnings: only zeros, audio short of the clock (core/receiver_audio.hpp).
+    // sound card's own warnings: only zeros, a gap in its deliveries (core/receiver_audio.hpp).
     bool warned = false;
     if (rx_capture_) {
         const int rate = rx_capture_->audio_rate();
-        const double elapsed_s = rx_clock_.elapsed() / 1000.0;
         for (const std::string& w : sound_card_warnings(delivery_.stalled(), delivery_.silent_s(), rx_capture_->received(),
-                                                        rx_capture_->trailing_zeros(), rate,
-                                                        clock_shortfall_s(rx_capture_->received(), rate, elapsed_s),
-                                                        clock_allowance_s(rx_buffer_s_, elapsed_s))) {
+                                                        rx_capture_->trailing_zeros(), rate, rx_delivery_clock_)) {
             line = QString::fromStdString(w) + QStringLiteral("; ") + line;
             warned = true;
         }
@@ -1172,7 +1170,10 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
         if (r.resets > 0) parts << tr("stream restarted %1 times").arg(r.resets);
     }
     // Receiver audio: the same watch on the sound card's deliveries (its message on the receiver-audio row, update_rx_status).
-    if (rx_on_ && rx_capture_) delivery_.update(rx_capture_->received(), status.wall_s);
+    if (rx_on_ && rx_capture_) {
+        delivery_.update(rx_capture_->received(), status.wall_s);
+        rx_delivery_clock_.update(rx_capture_->received(), rx_capture_->audio_rate(), rx_clock_.elapsed() / 1000.0, rx_buffer_s_);
+    }
     if (const std::uint64_t lost = source.dropped_samples(); lost > 0)
         parts << tr("pipeline lost %1 s").arg(static_cast<double>(lost) / source.sample_rate(), 0, 'f', 2);
     if (const RecordControl* recorder = source.recorder()) {
@@ -1891,11 +1892,13 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "receiver_audio_lost_samples: " << rx_capture_->dropped() << "\n";
         out << "receiver_audio_overruns: " << rx_capture_->overruns() << "\n";
         out << "receiver_audio_silent_s: " << delivery_.silent_s() << "\n";
-        const double elapsed_s = rx_clock_.isValid() ? rx_clock_.elapsed() / 1000.0 : 0.0;
         out << "receiver_audio_buffer_s: " << QString::number(rx_buffer_s_, 'f', 3) << "\n";
         out << "receiver_audio_zeros_s: " << QString::number(static_cast<double>(rx_capture_->trailing_zeros()) / rx_capture_->audio_rate(), 'f', 2) << "\n";
-        out << "receiver_audio_clock_shortfall_s: " << QString::number(clock_shortfall_s(rx_capture_->received(), rx_capture_->audio_rate(), elapsed_s), 'f', 3) << "\n";
-        out << "receiver_audio_clock_allowance_s: " << QString::number(clock_allowance_s(rx_buffer_s_, elapsed_s), 'f', 3) << "\n";
+        // The clock check (core/receiver_audio.hpp): audio lost in gaps, s, and the card's rate against the computer's clock, ppm.
+        out << "receiver_audio_gaps_lost_s: " << QString::number(rx_delivery_clock_.lost_s(), 'f', 3) << "\n";
+        const std::optional<double> ppm = rx_delivery_clock_.rate_ppm();
+        out << "receiver_audio_clock_ppm: " << (ppm ? QString::number(*ppm, 'f', 1) : QStringLiteral("none")) << " over "
+            << QString::number(rx_delivery_clock_.span_s(), 'f', 1) << " s\n";
         out << "receiver_audio_problem: " << rx_problem_ << "\n";
     }
     // The call stage: its mode, the list's filter and its known-call list, what it found, and the GUI thread's CPU inside it and its

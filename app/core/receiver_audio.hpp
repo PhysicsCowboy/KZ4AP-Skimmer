@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <span>
@@ -101,20 +102,44 @@ LiveInputs& live_inputs();
 // Exact zeros this long warn: a muted or privacy-blocked input sends them, a receiver's line output never does. Heuristic, as the
 // no-delivery watch's 5 s.
 inline constexpr double kZerosWarnS = 5.0;
-// The clock check: the audio received against what the wall clock says is due since the input started, so that losses Qt cannot
-// count (a WASAPI overrun, which Qt 6.8.3 does not report) still show. Its allowance: the device's buffer (what it may hold back), plus
-// kClockSlackS for the device's start and its first poll, plus kClockDriftPpm of the time (the sound card's clock against the
-// computer's, each within about 100 ppm). Heuristics.
-inline constexpr double kClockSlackS = 0.5;
-inline constexpr double kClockDriftPpm = 200.0;
-// s: elapsed_s - received / rate (negative: ahead of the clock).
-double clock_shortfall_s(std::uint64_t received, int rate, double elapsed_s);
-double clock_allowance_s(double buffer_s, double elapsed_s);
+// The clock check on a sound card's deliveries, so that losses Qt cannot count (a WASAPI overrun, which Qt 6.8.3 does not report) still
+// show. From the first delivery, the shortfall s(t) = t - (n - n0) / f_a: t the wall clock since that delivery, s; n the samples
+// received, n0 those of the first delivery; f_a the card's nominal rate, samples/s. A loss is a jump: s rising by more than half the
+// granted buffer (Qt reads the device when its buffer is half full, so deliveries come that far apart) plus kJumpToleranceS within
+// kWindowS. A card whose clock runs slow or fast makes s drift slowly, which is no loss: the drift is measured as the card's rate
+// against the computer's clock, ppm, the slope of s over the run (least squares; jumps taken out), reported, never warned of.
+class DeliveryClock {
+public:
+    static constexpr double kWindowS = 10.0;        // s; heuristic
+    static constexpr double kJumpToleranceS = 0.25; // s, beyond half the buffer; heuristic: the GUI thread's and the polls' jitter
+    static constexpr double kRateAfterS = 60.0;     // s of run before the rate is reported; heuristic
+
+    // now_s: any steady clock, s; buffer_s: the device's buffer as granted (Opened::buffer_s). Nothing counts before the first
+    // delivery (received > 0).
+    void update(std::uint64_t received, int rate, double now_s, double buffer_s);
+    // All the audio lost so far, s (the jumps' sizes summed).
+    double lost_s() const { return lost_s_; }
+    // The size of the last jump, s, while it is within kWindowS: the warning clears after a window with no new jump.
+    std::optional<double> recent_loss_s() const;
+    // The card's sample clock against the computer's, ppm (negative: the card slow), after kRateAfterS; none before.
+    std::optional<double> rate_ppm() const;
+    // s since the first delivery.
+    double span_s() const { return started_ ? now_ - t0_ : 0.0; }
+
+private:
+    bool started_ = false;
+    double t0_ = 0.0, now_ = 0.0;
+    std::uint64_t n0_ = 0;
+    std::deque<std::pair<double, double>> recent_;  // (t, s with the jumps taken out) over the last kWindowS
+    double lost_s_ = 0.0;
+    double last_jump_s_ = 0.0;
+    std::optional<double> last_jump_at_;
+    double sum_n_ = 0.0, sum_t_ = 0.0, sum_s_ = 0.0, sum_tt_ = 0.0, sum_ts_ = 0.0;
+};
 // The warnings for the status line, most urgent first; none when all is well. silent: the no-delivery watch has fired (silent_s the
 // time since the last delivery); trailing_zeros: AudioCapture::trailing_zeros.
 std::vector<std::string> sound_card_warnings(bool silent, double silent_s, std::uint64_t received, std::uint64_t trailing_zeros, int rate,
-                                             double shortfall_s, double allowance_s);
-
+                                             const DeliveryClock& clock);
 // What the controls take for receiver audio, and the text a channel choice is shown as. The pitch box's range, Hz, and the dial
 // box's, kHz.
 inline constexpr double kMinRadioPitchHz = 100.0, kMaxRadioPitchHz = 3000.0;

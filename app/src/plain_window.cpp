@@ -261,6 +261,7 @@ bool PlainWindow::start_sound_card() {
     capture_ = o.capture;
     buffer_s_ = o.buffer_s;
     clock_.start();
+    delivery_clock_ = DeliveryClock{};
     file_.clear();
     channel_note_.clear();
     device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(bar_->channel())).toLower())
@@ -357,7 +358,10 @@ void PlainWindow::on_tick() {
     for (const WaterfallRow& row : batch.rows) rows.push_back(view_.cut(row));
     waterfall_->add_rows(std::move(rows));
     table_.advance(status.stream_s);
-    if (live_ && capture_) delivery_.update(capture_->received(), status.wall_s);
+    if (live_ && capture_) {
+        delivery_.update(capture_->received(), status.wall_s);
+        delivery_clock_.update(capture_->received(), capture_->audio_rate(), clock_.elapsed() / 1000.0, buffer_s_);
+    }
     for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { table_.apply(event); }, update);
     const bool ended = status.state == StreamStatus::State::Finished || status.state == StreamStatus::State::Failed;
     if (ended && !ended_) {
@@ -436,10 +440,8 @@ void PlainWindow::update_status(const StreamStatus& status) {
     QString line = tr("Stream %1 s").arg(status.stream_s, 0, 'f', 1);
     if (live_ && capture_) {
         const int rate = capture_->audio_rate();
-        const double elapsed_s = clock_.elapsed() / 1000.0;
         for (const std::string& w : sound_card_warnings(delivery_.stalled(), delivery_.silent_s(), capture_->received(), capture_->trailing_zeros(),
-                                                        rate, clock_shortfall_s(capture_->received(), rate, elapsed_s),
-                                                        clock_allowance_s(buffer_s_, elapsed_s)))
+                                                        rate, delivery_clock_))
             line += QStringLiteral("; ") + QString::fromStdString(w);
         line += tr("; from %1, buffer %2 s").arg(device_).arg(buffer_s_, 0, 'f', 2);
         if (capture_->overruns() > 0)
@@ -505,11 +507,11 @@ void PlainWindow::write_report(const StreamStatus& status) {
         out << "receiver_audio_lost_samples: " << capture_->dropped() << "\n";
         out << "receiver_audio_overruns: " << capture_->overruns() << "\n";
         out << "receiver_audio_silent_s: " << delivery_.silent_s() << "\n";
-        const double elapsed_s = clock_.isValid() ? clock_.elapsed() / 1000.0 : 0.0;
         out << "receiver_audio_buffer_s: " << QString::number(buffer_s_, 'f', 3) << "\n";
         out << "receiver_audio_zeros_s: " << QString::number(static_cast<double>(capture_->trailing_zeros()) / capture_->audio_rate(), 'f', 2) << "\n";
-        out << "receiver_audio_clock_shortfall_s: " << QString::number(clock_shortfall_s(capture_->received(), capture_->audio_rate(), elapsed_s), 'f', 3) << "\n";
-        out << "receiver_audio_clock_allowance_s: " << QString::number(clock_allowance_s(buffer_s_, elapsed_s), 'f', 3) << "\n";
+        out << "receiver_audio_gaps_lost_s: " << QString::number(delivery_clock_.lost_s(), 'f', 3) << "\n";
+        const std::optional<double> ppm = delivery_clock_.rate_ppm();
+        out << "receiver_audio_clock_ppm: " << (ppm ? QString::number(*ppm, 'f', 1) : QStringLiteral("none")) << " over " << QString::number(delivery_clock_.span_s(), 'f', 1) << " s\n";
     }
     out << "problem: " << problem_ << "\n";
     for (int i = 0; i < pane_count_; ++i) {

@@ -171,12 +171,22 @@ TEST(WindowInputs, ASoundCardThatGoesQuietIsReportedAndClearsWhenItResumes) {
     ASSERT_TRUE(spin([&] { return says("From WAV file"); }, 5000)) << skimmer.receiver_audio_status().toStdString();
     EXPECT_TRUE(says("buffer 0.01 s")) << skimmer.receiver_audio_status().toStdString();
     EXPECT_FALSE(says("DELIVERED NOTHING"));
+    spin([] { return false; }, 3000);  // audio flowing first: the clock check starts at the first delivery
+    EXPECT_FALSE(says("a gap")) << skimmer.receiver_audio_status().toStdString();
     backend->set_quiet(true);
     EXPECT_TRUE(spin([&] { return says("THE SOUND CARD HAS DELIVERED NOTHING FOR"); }, 9000)) << skimmer.receiver_audio_status().toStdString();
     backend->set_quiet(false);
     EXPECT_TRUE(spin([&] { return !says("DELIVERED NOTHING"); }, 5000)) << skimmer.receiver_audio_status().toStdString();
-    // The time it delivered nothing is now audio short of the clock.
-    EXPECT_TRUE(says("behind the clock")) << skimmer.receiver_audio_status().toStdString();
+    // The time it delivered nothing was a gap: said until 10 s pass with no further gap.
+    EXPECT_TRUE(says("a gap in the sound card's deliveries")) << skimmer.receiver_audio_status().toStdString();
+    EXPECT_TRUE(spin([&] { return !says("a gap"); }, 14000)) << skimmer.receiver_audio_status().toStdString();
+    // A shorter drop (1.2 s: no silence message) is a gap too, and clears the same way; the total stays in the report.
+    backend->set_quiet(true);
+    spin([] { return false; }, 1200);
+    backend->set_quiet(false);
+    EXPECT_TRUE(spin([&] { return says("a gap in the sound card's deliveries"); }, 4000)) << skimmer.receiver_audio_status().toStdString();
+    EXPECT_FALSE(says("DELIVERED NOTHING"));
+    EXPECT_TRUE(spin([&] { return !says("a gap"); }, 14000)) << skimmer.receiver_audio_status().toStdString();
     skimmer.stop_receiver_audio();
 }
 

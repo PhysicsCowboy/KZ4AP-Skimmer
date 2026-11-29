@@ -325,7 +325,8 @@ private:
     std::unique_ptr<SoundCardInput> sound_input_;
     std::shared_ptr<AudioCapture> rx_capture_;
     double rx_buffer_s_ = 0.0;  // the sound card's own buffer as granted, s
-    QElapsedTimer rx_clock_;     // since receiver audio started: the clock check's
+    QElapsedTimer rx_clock_;     // a steady clock for the clock check
+    DeliveryClock rx_delivery_clock_;
     std::optional<ReceiverTuning> stream_tuning_;
     // Receiver audio's waterfall: the passband's part of the span, in the engine's order (RF rising to the right); none for I/Q.
     std::optional<PassbandView> rx_view_;

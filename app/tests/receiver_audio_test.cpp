@@ -230,21 +230,83 @@ TEST(PlainDecoder, ThePassbandViewCutsTheRowInAudioOrder) {
     EXPECT_DOUBLE_EQ(engine.widget_hz(-1000.0), -1000.0 - engine.center_audio_hz);
 }
 
-// The status line's warnings for a running sound card: nothing delivered (the radio's watch), only exact zeros for 5 s, or the audio
-// received short of the clock beyond the allowance (buffer + 0.5 s + 200 ppm of the time).
-TEST(SoundCardHealth, WarnsOfSilenceZerosAndAudioLostToTheClock) {
-    EXPECT_DOUBLE_EQ(clock_shortfall_s(48000 * 10, 48000, 12.0), 2.0);
-    EXPECT_DOUBLE_EQ(clock_allowance_s(1.0, 1000.0), 1.0 + 0.5 + 0.2);
-    EXPECT_TRUE(sound_card_warnings(false, 0.0, 480000, 0, 48000, 0.3, 1.5).empty());
-    const auto silent = sound_card_warnings(true, 7.0, 480000, 0, 48000, 7.0, 1.5);
-    ASSERT_EQ(silent.size(), 1u);  // the silence, not the clock as well
+namespace {
+
+// A sound card whose clock runs at (1 + ppm 1e-6) of nominal, delivering in pieces of half its buffer (as Qt's Windows source reads),
+// watched every 0.24 s (the windows' text tick) for `hours`; drop_at_s: a stretch of drop_s of its audio lost there (none: none).
+struct SimRun {
+    DeliveryClock clock;
+    std::vector<double> lost_seen_at;  // wall times a loss warning was up
+};
+SimRun simulate(double ppm, double hours, double buffer_s, std::optional<double> drop_at_s = std::nullopt, double drop_s = 0.0) {
+    SimRun r;
+    const int rate = 48000;
+    const double piece_s = buffer_s / 2.0;
+    const double card_rate = rate * (1.0 + ppm * 1e-6);
+    const auto piece = static_cast<std::uint64_t>(piece_s * rate);
+    std::uint64_t produced = 0, received = 0;
+    for (double now = 0.0; now < hours * 3600.0; now += 0.24) {
+        // What the card has made by now, delivered in whole pieces; those made within the dropped stretch never come.
+        while (static_cast<double>(produced + piece) <= card_rate * now) {
+            produced += piece;
+            const double made_at = static_cast<double>(produced) / card_rate;
+            if (drop_at_s && made_at > *drop_at_s && made_at <= *drop_at_s + drop_s) continue;
+            received += piece;
+        }
+        r.clock.update(received, rate, now + 1000.0, buffer_s);
+        if (r.clock.recent_loss_s()) r.lost_seen_at.push_back(now);
+    }
+    return r;
+}
+
+}  // namespace
+
+// The coordinator's ruling (2026-11-29): a card's slow clock is no loss, whatever the time (an adaptive USB codec 500 ppm slow over 10
+// hours: 18 s behind the computer's clock, nothing lost, its rate measured); a dropped stretch is, and its warning clears after 10 s with
+// no further jump while the total stays.
+TEST(DeliveryClock, ASlowCardIsNoLossAndADroppedStretchIs) {
+    const SimRun slow = simulate(-500.0, 10.0, 1.0);
+    EXPECT_EQ(slow.clock.lost_s(), 0.0);
+    EXPECT_TRUE(slow.lost_seen_at.empty());
+    ASSERT_TRUE(slow.clock.rate_ppm());
+    EXPECT_NEAR(*slow.clock.rate_ppm(), -500.0, 5.0);
+    const SimRun fast = simulate(300.0, 2.0, 0.01);
+    EXPECT_EQ(fast.clock.lost_s(), 0.0);
+    EXPECT_NEAR(*fast.clock.rate_ppm(), 300.0, 5.0);
+
+    const SimRun drop = simulate(-500.0, 1.0, 1.0, 1800.0, 2.0);
+    EXPECT_NEAR(drop.clock.lost_s(), 2.0, 0.6);  // within a piece (0.5 s) and the tolerance
+    ASSERT_FALSE(drop.lost_seen_at.empty());
+    EXPECT_GE(drop.lost_seen_at.front(), 1800.0);
+    EXPECT_LE(drop.lost_seen_at.back() - drop.lost_seen_at.front(), DeliveryClock::kWindowS + 3.0);  // cleared after the window
+    // The jump's size is measured to within a delivery piece (half the buffer), which bends the slope a little: 0.5 s over the hour.
+    EXPECT_NEAR(*drop.clock.rate_ppm(), -500.0, 150.0);
+    // A long silence (6 s, small buffer): warned of after it, until 10 s with no further jump.
+    const SimRun silence = simulate(0.0, 0.01, 0.01, 10.0, 6.0);
+    EXPECT_NEAR(silence.clock.lost_s(), 6.0, 0.3);
+    ASSERT_FALSE(silence.lost_seen_at.empty());
+    EXPECT_GE(silence.lost_seen_at.back(), 25.0);  // still warned of 9 s after the silence
+    EXPECT_LE(silence.lost_seen_at.back(), 27.0);
+    EXPECT_FALSE(DeliveryClock{}.rate_ppm());
+}
+
+// The status line's warnings: nothing delivered (the radio's watch), only exact zeros for 5 s, and a recent gap.
+TEST(SoundCardHealth, WarnsOfSilenceZerosAndAGap) {
+    DeliveryClock quiet;
+    EXPECT_TRUE(sound_card_warnings(false, 0.0, 480000, 0, 48000, quiet).empty());
+    const auto silent = sound_card_warnings(true, 7.0, 480000, 0, 48000, quiet);
+    ASSERT_EQ(silent.size(), 1u);
     EXPECT_EQ(silent[0], "THE SOUND CARD HAS DELIVERED NOTHING FOR 7 s");
-    const auto zeros = sound_card_warnings(false, 0.0, 480000, 48000 * 5, 48000, 0.0, 1.5);
+    const auto zeros = sound_card_warnings(false, 0.0, 480000, 48000 * 5, 48000, quiet);
     ASSERT_EQ(zeros.size(), 1u);
     EXPECT_NE(zeros[0].find("only zeros (5 s): muted, or blocked in Windows' privacy settings?"), std::string::npos);
-    EXPECT_TRUE(sound_card_warnings(false, 0.0, 480000, 48000 * 5 - 1, 48000, 0.0, 1.5).empty());  // 1 sample short of 5 s
-    EXPECT_TRUE(sound_card_warnings(false, 0.0, 0, 0, 48000, 0.0, 1.5).empty());                   // nothing yet: the watch's
-    const auto lost = sound_card_warnings(false, 0.0, 480000, 0, 48000, 2.25, 1.5);
+    EXPECT_TRUE(sound_card_warnings(false, 0.0, 480000, 48000 * 5 - 1, 48000, quiet).empty());  // 1 sample short of 5 s
+    EXPECT_TRUE(sound_card_warnings(false, 0.0, 0, 0, 48000, quiet).empty());                   // nothing yet: the watch's
+    DeliveryClock gap;
+    gap.update(48000, 48000, 0.0, 0.01);
+    gap.update(96000, 48000, 1.0, 0.01);
+    gap.update(96000 + 48000, 48000, 3.0, 0.01);  // a second of audio missing
+    const auto lost = sound_card_warnings(false, 0.0, 144000, 0, 48000, gap);
     ASSERT_EQ(lost.size(), 1u);
-    EXPECT_NE(lost[0].find("2.25 s behind the clock"), std::string::npos);
+    EXPECT_NE(lost[0].find("about 1.00 s of audio lost (1.00 s in all)"), std::string::npos);
 }

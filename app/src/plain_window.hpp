@@ -100,9 +100,10 @@ private:
     PlainAutomation automation_;
     Startup startup_;
     AudioInputBackendFactory backends_;
-    DeliveryWatch delivery_;
-    QElapsedTimer clock_;     // since the sound card started: the clock check's
-    double buffer_s_ = 0.0;   // the sound card's own buffer as granted, s  // the sound card's deliveries, as the radio's (core/delivery_watch.hpp)
+    DeliveryWatch delivery_;  // the sound card's deliveries, as the radio's (core/delivery_watch.hpp)
+    QElapsedTimer clock_;     // a steady clock for the clock check
+    DeliveryClock delivery_clock_;  // gaps in the deliveries and the card's rate (core/receiver_audio.hpp)
+    double buffer_s_ = 0.0;   // the sound card's own buffer as granted, s
     QString channel_note_;    // a file's channel, when it is not the one the Channel box names
     std::unique_ptr<SoundCardInput> input_;
     std::shared_ptr<AudioCapture> capture_;

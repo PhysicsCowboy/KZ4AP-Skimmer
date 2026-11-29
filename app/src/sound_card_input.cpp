@@ -97,8 +97,10 @@ public:
         // granted is read back (Qt reads it in the right units, line 284). A Qt that has fixed this grants about ten times the aim:
         // then the device is opened again with the plain request.
         const QAudioFormat q = qt_format(format);
-        if (const std::optional<std::string> why = start_source(d, q, 10.0)) return why;
-        if (buffer_s_ > 3.0 * SoundCardInput::kDeviceBufferS) {
+        // A device that refuses the large request (a driver's limit on the buffer) is opened with the plain one: a tenth of the aim.
+        if (start_source(d, q, 10.0)) {
+            if (const std::optional<std::string> why = start_source(d, q, 1.0)) return why;
+        } else if (buffer_s_ > 3.0 * SoundCardInput::kDeviceBufferS) {
             close_source();
             if (const std::optional<std::string> why = start_source(d, q, 1.0)) return why;
         }

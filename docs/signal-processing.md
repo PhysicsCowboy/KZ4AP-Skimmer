@@ -808,9 +808,12 @@ A receiver's audio output, as a sound card records it, decoded by the same chain
    at most 4 096: `receiver_audio_rate_ok`), else 48 or 44.1 kHz in 16-bit integers or 32-bit floats, each with its preferred channels, then two if it has them, then one;
    its own buffer aimed at **1 s** (`SoundCardInput::kDeviceBufferS`; Qt 6.8.3 hands WASAPI a duration in µs where it reads 100 ns
    units, so ten times the bytes are asked for; the granted size is read back and shown, s). Qt reads the device when its buffer is
-   half full, so the GUI's thread may stall about half the buffer without a loss. A clock check counts what Qt cannot: the audio
-   received against the wall clock since the start, shortfall = t − n/f_a, reported as lost when over the allowance buffer +
-   0.5 s + 200 ppm × t (`clock_allowance_s`); 5 s of exact zeros warn (a muted or privacy-blocked input). A device that stops ends the stream as failed, after the
+   half full, so the GUI's thread may stall about half the buffer without a loss. A clock check counts what Qt cannot (`DeliveryClock`): from the
+   first delivery, the shortfall s = t − n/f_a, t the wall-clock time since that delivery (s), n the samples received since it,
+   f_a the card's nominal rate (samples/s). A loss is a jump: s rising by more than half the granted buffer + 0.25 s within 10 s,
+   warned of until 10 s pass with no other, its size added to the total lost (reported). A card's clock off its nominal rate makes s
+   drift slowly, no loss: its rate against the computer's clock, ppm, the least-squares slope of s (jumps taken out) after 60 s, is
+   reported, never warned of; 5 s of exact zeros warn (a muted or privacy-blocked input). A device that stops ends the stream as failed, after the
    audio it delivered has been read (the failure is looked at before the ring), with its reason; one that delivers nothing for
    5 s is reported, as the radio is (`DeliveryWatch`); Qt's error after the start (an unplugged device) is looked at every 0.25 s. Receiver audio and the SDR never run at once in the program (the owner,
    2026-11-28: "We can't do receiver audio while you use the SDR, I only have the one antenna."; `LiveInputs`), and it runs one
@@ -832,8 +835,8 @@ from 100 Hz to 2.9 kHz, the image at −f at most −84.1 dB re the tone at 100 
 filter covers more than half of it (derived for a median). The pitch default 600 Hz: heuristic, a common CW pitch. Live
 (`rx-audio-1`, 2026-11-29): the 4 s ring and its emptying on overflow, heuristics as the SDR's (A.9b); 0.1 s a read and the
 1 s device buffer (so that a GUI stall of about 0.5 s loses nothing), heuristics, the unit error and the half-full reads read in Qt 6.8.3's
-`qwindowsaudiosource.cpp` (lines 268, 284, 167–171) by the review and checked; the clock check's 0.5 s and 200 ppm (sound-card and
-computer clocks within about 100 ppm each), the 5 s of zeros and the 0.25 s error check, heuristics; the GUI's thread for the
+`qwindowsaudiosource.cpp` (lines 268, 284, 167–171) by the review and checked; the clock check's half buffer + 0.25 s, 10 s and 60 s
+(coordinator, 2026-11-29: a cumulative allowance false-alarmed on a slow card, about 8 h at 250 ppm slow), the 5 s of zeros and the 0.25 s error check, heuristics; the GUI's thread for the
 device, because Qt 6.8.3's Windows source polls IAudioCaptureClient from a QTimer on its own thread and its COM set-up belongs to
 the device list's thread, and nothing in Qt's documentation says it may be driven from another (decision log, 2026-11-29); the device's preferred format first,
 standard practice for a shared-mode device (no conversion by the system); the exact name and no default, the SDR's serial rule
@@ -850,7 +853,7 @@ CW filter's width), 50 Hz and 100 Hz: heuristics.
 - Live: tried only with stand-ins for a sound card (a WAV file played by a timer, a device that fails); no sound device has been
   opened or listed yet (that needs the owner's say). The sound card's own buffer overflowing (the GUI's thread late by more than
   about half the buffer as granted) is not counted by Qt (no check of WASAPI's discontinuity flag): only the clock check shows it,
-  as a shortfall beyond its allowance, and only the ring's overruns are counted as such. GUI-thread stalls measured: parsing a
+  as a jump (one smaller than half the buffer + 0.25 s goes unseen), and only the ring's overruns are counted as such. GUI-thread stalls measured: parsing a
   360 kB MASTER.SCP added under 20 ms to the program's start (three runs); the call stage's refresh and painting were not measured.
   A device literally named like a generated name ("X #1" beside two devices named X) leaves that name picking neither. Stream time counts samples, so after a gap a character's UTC is early by it.
 - The plain decoder on a file reads one channel: Both reads the left; a channel the file lacks (Right on a mono file) its first,
@@ -5266,7 +5269,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Receiver's passband | 300–3000 Hz unless `--passband-hz`; bounds the detector's floor, peaks and local floor and the hiss estimator's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
 | Receiver audio live: ring | at least 4 s of audio, a power of two (5.46 s at 12 and 48 kHz); emptied on overflow (one gap, counted) | `AudioCapture::kRingS` | heuristic, as the SDR's |
 | Receiver audio live: reads | at most 0.1 s of audio each; 2 ms waits on an empty ring | `ReceiverAudioSource::read` | heuristic |
-| Sound device's buffer | 1 s aimed at (ten times the bytes, for Qt 6.8.3's unit error), the granted size read back; clock check's allowance: buffer + 0.5 s + 200 ppm of the time; zeros warned after 5 s | `SoundCardInput::kDeviceBufferS` | heuristic |
+| Sound device's buffer | 1 s aimed at (ten times the bytes, for Qt 6.8.3's unit error), the granted size read back; clock check: a jump of the shortfall over half the buffer + 0.25 s within 10 s is a loss, warned of for 10 s; the card's rate, ppm, reported after 60 s; zeros warned after 5 s | `SoundCardInput::kDeviceBufferS` | heuristic |
 | Receiver audio's waterfall | the passband and 100 Hz beyond each edge (display only) | `kPassbandMarginHz` | heuristic |
 | Plain decoder: panes | 1 to 3 | `kMaxPlainPanes` | owner ("one or a very small number"); 3 heuristic |
 | Plain decoder: nearest the pitch | the first pane follows the live row nearest the pitch within 250 Hz; moves to one more than 50 Hz nearer | `kNearPitchHz`, `kSwitchMarginHz` | heuristic |
