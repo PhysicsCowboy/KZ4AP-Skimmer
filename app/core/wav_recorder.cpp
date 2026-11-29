@@ -27,7 +27,7 @@ bool MonoWavRecorder::open(const std::filesystem::path& path, int rate, std::str
         if (error) *error = "the rate must be 1 to 768 000 samples/s";
         return false;
     }
-    file_.open(path, std::ios::binary | std::ios::trunc);
+    file_.open(path, std::ios::binary | std::ios::out | std::ios::trunc);
     if (!file_.is_open()) {
         if (error) *error = "cannot create " + path.string();
         return false;
@@ -90,23 +90,33 @@ bool MonoWavRecorder::write(std::span<const float> samples) {
     }
     file_.seekp(0, std::ios::end);
     file_.write(reinterpret_cast<const char*>(buffer_.data()), static_cast<std::streamsize>(buffer_.size()));
-    if (file_) file_.flush();  // the bytes on disk now, so that a full disk shows here
     if (!file_) return fail("could not write " + path_.string() + " (is the disk full?)");
     frames_ += n;
+    // Flushed with the header every half second of audio, not on every delivery: a write that fails in the flush shows here.
     if (frames_ - header_frames_ >= static_cast<std::uint64_t>(rate_) / 2u) {
         write_header();
         file_.flush();
-        if (!file_) return fail("could not write the header of " + path_.string());
+        if (!file_) return fail("could not write " + path_.string() + " (is the disk full?)");
     }
     return true;
 }
 
 bool MonoWavRecorder::fail(const std::string& why) {
-    // The header counts only what was written before: rewritten if it can be, and the file closed either way.
+    // What reached the disk is the file's size, whatever the stream counted: the header is rewritten to count only that (whole
+    // samples), and the file closed.
     error_ = why;
     file_.clear();
-    write_header();
     file_.close();
+    std::error_code e;
+    const std::uintmax_t size = std::filesystem::file_size(path_, e);
+    const std::uint64_t on_disk = e || size < 44u ? 0u : static_cast<std::uint64_t>((size - 44u) / 2u);
+    frames_ = std::min(frames_, on_disk);
+    std::fstream fix(path_, std::ios::binary | std::ios::in | std::ios::out);
+    if (fix.is_open()) {
+        file_.swap(fix);  // write_header writes to file_
+        write_header();
+        file_.close();
+    }
     return false;
 }
 

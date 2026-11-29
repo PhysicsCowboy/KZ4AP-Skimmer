@@ -30,6 +30,16 @@ constexpr double kSettleNepers = 37.0;
 // FS^2 (-300 dB re 1 FS^2) is far below any reading the analyzer makes from samples (its own guard is 1e-20 FS^2; derived).
 constexpr double kProfileFloorFs2 = 1.0e-30;
 
+// Stage 1c: a frame counts as key-down at a bin when its power exceeds this many times the bin's profile S: 50 x the noise's
+// 10% quantile is 5.27 x its mean, which noise alone exceeds with chance e^-5.27 = 0.0051 (derived), and a key-down at 0 dB S500
+// (11.5 dB per bin) nearly always does. Heuristic: 50.
+constexpr double kKeyDownRatio = 50.0;
+constexpr double kKeyDownNoiseChance = 0.0051;  // exp(-50 x 0.10536) (derived, at q = 0.10)
+// Stage 1d: a bin's share of frames under its S, averaged over mismatch_s, is q on its noise; under this or over that it is
+// mismatched (heuristics: a new steady carrier reads 0, a bin whose noise has gone 1).
+constexpr double kMismatchLow = 0.02;
+constexpr double kMismatchHigh = 0.8;
+
 bool positive_and_finite(double x) { return x > 0.0 && std::isfinite(x); }
 
 // The series and the fraction of the incomplete gamma function stop at this relative size of their last term, or after
@@ -209,17 +219,45 @@ void HissEstimator::push(const SpectrumFrame& frame) {
         const auto i = static_cast<std::size_t>(k);
         return frame.power_db[i] <= kZeroReadingDb ? 0.0 : linear ? static_cast<double>(frame.power_fs2[i]) : std::pow(10.0, frame.power_db[i] / 10.0);
     };
-    if (frames_ <= profile_start_frames_) {
-        // The start: xi x the running mean, and the frames kept, so that at its last frame the profile is their own q-quantile.
-        const auto bins = static_cast<std::size_t>(band_last_ - band_first_ + 1);
+    const auto bins = static_cast<std::size_t>(band_last_ - band_first_ + 1);
+    const double q = profile_config_.quantile;
+    if (profile_frames_ >= profile_start_frames_) {
+        // Silence (stage 1b): the whole band near the card's floor, in the filter and out of it alike. Its shape is no noise to learn:
+        // everything holds, up to hold_s.
+        double band = 0.0, expected = 0.0, highest = 0.0;
+        std::vector<double> noise;
+        noise.reserve(bins);
         for (int k = band_first_; k <= band_last_; ++k) {
-            profile_[static_cast<std::size_t>(k)] = std::max(profile_xi_ * average_[static_cast<std::size_t>(k)], kProfileFloorFs2);
-            start_frames_.push_back(power_at(k));
+            const auto i = static_cast<std::size_t>(k);
+            band += power_at(k);
+            expected += profile_noise_[i];
+            highest = std::max(highest, average_fast_[i]);  // the 64 ms average: silence is seen within a fraction of a second
+            noise.push_back(profile_noise_[i]);
         }
-        if (frames_ == profile_start_frames_) {
+        expected /= profile_xi_;
+        const auto rank = std::max<std::ptrdiff_t>(0, static_cast<std::ptrdiff_t>(std::ceil(0.1 * static_cast<double>(noise.size()))) - 1);
+        std::nth_element(noise.begin(), noise.begin() + rank, noise.end());
+        const double card = noise[static_cast<std::size_t>(rank)] / profile_xi_;  // the band's lowest noise: the card's own floor
+        const bool silent = band < expected * silence_ratio_ && highest < card * silence_contrast_;
+        silent_frames_ = silent ? silent_frames_ + 1 : 0;
+        if (silent && silent_frames_ <= silence_hold_frames_) return;  // all held, S~ too
+    }
+    ++profile_frames_;
+    const auto n_frames = static_cast<double>(profile_frames_);
+    const double hit_step = std::max(profile_hit_alpha_, 1.0 / n_frames);  // the key-down share's average (stage 1c)
+    if (profile_frames_ <= profile_start_frames_) {
+        // The (re)start: xi x the bin's mean so far, the frames kept, and at the last of them their own q-quantile.
+        for (int k = band_first_; k <= band_last_; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            const double p = power_at(k);
+            restart_mean_[i] += (p - restart_mean_[i]) / n_frames;
+            profile_[i] = std::max(profile_xi_ * restart_mean_[i], kProfileFloorFs2);
+            start_frames_.push_back(p);
+            keyed_[i] += hit_step * ((p > kKeyDownRatio * profile_[i] ? 1.0 : 0.0) - keyed_[i]);
+        }
+        if (profile_frames_ == profile_start_frames_) {
             const std::size_t n = start_frames_.size() / bins;
-            const auto rank = static_cast<std::size_t>(std::clamp(std::ceil(profile_config_.quantile * static_cast<double>(n) - 1e-9), 1.0,
-                                                                  static_cast<double>(n))) - 1;
+            const auto rank = static_cast<std::size_t>(std::clamp(std::ceil(q * static_cast<double>(n) - 1e-9), 1.0, static_cast<double>(n))) - 1;
             std::vector<double> column(n);
             for (std::size_t b = 0; b < bins; ++b) {
                 for (std::size_t f = 0; f < n; ++f) column[f] = start_frames_[f * bins + b];
@@ -227,43 +265,45 @@ void HissEstimator::push(const SpectrumFrame& frame) {
                 profile_[static_cast<std::size_t>(band_first_) + b] = std::max(column[rank], kProfileFloorFs2);
             }
             start_frames_.clear();
-            start_frames_.shrink_to_fit();
+            std::fill(below_.begin(), below_.end(), q);
         }
     } else {
-        // Silence (the receiver muted, transmitting or off, a cable out): the band's power far below what the profile holds as
-        // its noise. The profile holds then, up to hold_s; a longer drop is the noise's own and is followed.
-        double band = 0.0, expected = 0.0;
+        // The step falls as 1 / n from the (re)start until it reaches time_s's (Robbins-Monro's decreasing gain).
+        const double eta = profile_eta_ * std::max(1.0, profile_steady_frames_ / n_frames);
+        const double up = std::exp(eta * q);
+        const double down = std::exp(-eta * (1.0 - q));
+        int mismatched = 0;
         for (int k = band_first_; k <= band_last_; ++k) {
-            band += power_at(k);
-            expected += profile_[static_cast<std::size_t>(k)];
+            const auto i = static_cast<std::size_t>(k);
+            const double p = power_at(k);
+            double& s = profile_[i];
+            const bool below = p < s;
+            below_[i] += profile_below_alpha_ * ((below ? 1.0 : 0.0) - below_[i]);
+            keyed_[i] += hit_step * ((p > kKeyDownRatio * s ? 1.0 : 0.0) - keyed_[i]);
+            s = std::max(below ? s * down : s * up, kProfileFloorFs2);
+            if (below_[i] < kMismatchLow || below_[i] > kMismatchHigh) ++mismatched;
         }
-        expected /= profile_xi_;  // the noise's mean power over the band, as the profile has it
-        if (band < expected * silence_ratio_) {
-            ++silent_frames_;
-        } else {
-            silent_frames_ = 0;
-        }
-        if (silent_frames_ > 0 && silent_frames_ <= silence_hold_frames_) return;  // S~ unchanged too
-    }
-    if (frames_ > profile_start_frames_) {
-        // The step falls as 1 / n until it reaches time_s's (Robbins-Monro's decreasing gain), so that the profile settles within a
-        // few seconds of the start and then holds time_s's memory.
-        const double eta = profile_eta_ * std::max(1.0, profile_steady_frames_ / static_cast<double>(frames_));
-        const double up = std::exp(eta * profile_config_.quantile);
-        const double down = std::exp(-eta * (1.0 - profile_config_.quantile));
-        for (int k = band_first_; k <= band_last_; ++k) {
-            const double power = power_at(k);
-            double& s = profile_[static_cast<std::size_t>(k)];
-            s = std::max(power < s ? s * down : s * up, kProfileFloorFs2);
+        // A shape change (stage 1d): a new filter, a radio come on: bins persistently above or below their profile. Learned afresh.
+        if (mismatched >= profile_config_.mismatch_bins) {
+            profile_frames_ = 0;
+            ++restarts_;
+            std::fill(restart_mean_.begin(), restart_mean_.end(), 0.0);
+            std::fill(keyed_.begin(), keyed_.end(), 0.0);
         }
     }
-    // Stage 2: S~(k), the median over k +/- smooth_bins within the band.
+    // Stage 1c: the profile as noise, S_n = S x xi / -ln(1 - q / f), f the bin's key-up share (1 - its key-down share h, the frames
+    // over kKeyDownRatio x S, less noise's own chance of that), so that a keyed station's bins do not lift the shape. Stage 2: S~(k).
+    for (int k = band_first_; k <= band_last_; ++k) {
+        const auto i = static_cast<std::size_t>(k);
+        const double f = std::clamp((1.0 - keyed_[i]) / (1.0 - kKeyDownNoiseChance), q / 0.9, 1.0);
+        profile_noise_[i] = profile_[i] * profile_xi_ / -std::log1p(-q / f);
+    }
     const int w = profile_config_.smooth_bins;
     double window[64];
     for (int k = band_first_; k <= band_last_; ++k) {
         const int lo = std::max(band_first_, k - w), hi = std::min(band_last_, k + w);
         const int n = hi - lo + 1;
-        std::copy(profile_.begin() + lo, profile_.begin() + hi + 1, window);
+        std::copy(profile_noise_.begin() + lo, profile_noise_.begin() + hi + 1, window);
         std::nth_element(window, window + n / 2, window + n);
         profile_smooth_[static_cast<std::size_t>(k)] = window[n / 2];
     }
@@ -273,6 +313,7 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     if (!(config.quantile > 0.0 && config.quantile < 1.0)) throw std::invalid_argument("hiss: the profile's quantile must lie in (0, 1)");
     if (!positive_and_finite(config.time_s) || !positive_and_finite(config.region_hz) || !positive_and_finite(config.region_db) ||
         !positive_and_finite(config.level_s) || !positive_and_finite(config.silence_db) || !positive_and_finite(config.hold_s) ||
+        !positive_and_finite(config.silence_contrast_db) || !positive_and_finite(config.mismatch_s) || config.mismatch_bins < 1 ||
         !(config.own_factor > 0.0 && std::isfinite(config.own_factor)) || config.smooth_bins < 0 || config.smooth_bins > 31)
         throw std::invalid_argument("hiss: the profile needs a positive, finite time_s, level_s, region_hz and region_db and 0-31 smooth_bins");
     profile_on_ = true;
@@ -284,11 +325,20 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     silence_ratio_ = std::pow(10.0, -config.silence_db / 10.0);
     silence_hold_frames_ = static_cast<std::int64_t>(std::ceil(config.hold_s / hop_s));
     silent_frames_ = 0;
+    silence_contrast_ = std::pow(10.0, config.silence_contrast_db / 10.0);
     start_frames_.clear();
+    profile_frames_ = 0;
+    restarts_ = 0;
+    profile_hit_alpha_ = hop_s / config.time_s;
+    profile_below_alpha_ = -std::expm1(-hop_s / config.mismatch_s);
     profile_start_frames_ = static_cast<std::int64_t>(std::ceil(1.0 / alpha_));  // the running mean's frames (stage 2)
     profile_region_bins_ = static_cast<int>(std::floor(config.region_hz / (static_cast<double>(sample_rate_) / fft_size_) + 1.0e-9));
     profile_.assign(static_cast<std::size_t>(fft_size_), 0.0);
     profile_smooth_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    profile_noise_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    restart_mean_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    keyed_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    below_.assign(static_cast<std::size_t>(fft_size_), config.quantile);
     const double fast_decay = hop_s / config.level_s;
     fast_alpha_ = -std::expm1(-fast_decay);
     fast_settled_frames_ = static_cast<std::int64_t>(std::ceil(1.0 / fast_alpha_) + std::ceil(kSettleNepers / (2.0 * fast_decay)) + 1.0);
@@ -312,7 +362,7 @@ double HissEstimator::profile_level(int index, std::vector<double>& scratch, boo
     scratch.clear();
     const int lo = std::max(band_first_, index - profile_region_bins_), hi = std::min(band_last_, index + profile_region_bins_);
     for (int j = lo; j <= hi; ++j) {
-        const double s = profile_[static_cast<std::size_t>(j)];
+        const double s = profile_noise_[static_cast<std::size_t>(j)];
         if (j != index && (s < lowest || s > highest)) continue;
         scratch.push_back(average[static_cast<std::size_t>(j)] / s);
     }
@@ -358,7 +408,11 @@ double HissEstimator::level_fs2(int index) const {
 
 double HissEstimator::own_floor_fs2(int index) const {
     if (!profile_on_ || index < band_first_ || index > band_last_ || frames_ == 0) return 0.0;
-    return profile_config_.own_factor * profile_[static_cast<std::size_t>(index)];
+    // Scaled with the noise now (rho = xi L / S~, 1 when the noise is as the profile has it), never up: a gain step down or a hold
+    // through silence leaves no own floor over the new noise.
+    const double center = profile_smooth_[static_cast<std::size_t>(index)];
+    const double rho = center > kProfileFloorFs2 ? profile_xi_ * level_fs2(index) / center : 1.0;
+    return profile_config_.own_factor * profile_[static_cast<std::size_t>(index)] * std::min(1.0, rho);
 }
 
 void HissEstimator::levels_fs2(std::vector<double>& out) const {

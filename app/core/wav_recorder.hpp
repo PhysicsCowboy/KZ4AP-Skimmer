@@ -45,7 +45,7 @@ private:
     void write_header();
     bool fail(const std::string& why);
 
-    std::ofstream file_;
+    std::fstream file_;
     std::filesystem::path path_;
     int rate_ = 0;
     std::uint64_t frames_ = 0;

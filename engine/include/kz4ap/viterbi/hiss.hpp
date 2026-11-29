@@ -168,8 +168,11 @@ struct ReceiverProfileConfig {
     double region_hz = 500.0;   // Hz
     double region_db = 10.0;    // dB re S~(k)
     double level_s = 0.064;     // s: the time constant of the average a(j) that N0's level (stage 4) reads
-    double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1)
-    double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1)
+    double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1b)
+    double silence_contrast_db = 10.0;  // dB re the band's lowest noise: in silence no bin's average stands over it (stage 1b)
+    double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1b)
+    double mismatch_s = 1.0;    // s: the time constant of each bin's share of frames under its S (stage 1d)
+    int mismatch_bins = 4;      // bins: mismatched bins that make the profile start afresh (stage 1d)
     double own_factor = 0.5;    // c: the detector's own floor c S(k) (own_floor_fs2)
 };
 
@@ -226,6 +229,8 @@ public:
     // key-up share f, so c S stays under the noise level L while f >= 0.12 (0.5 xi' < 1; derived): the detector's floor, the
     // larger of L and c S, is then L, and keyed stations lose nothing. 0 without a profile or outside the band.
     double own_floor_fs2(int index) const;
+    // Shape changes the profile has started afresh for (stage 1d).
+    std::int64_t profile_restarts() const { return restarts_; }
     // The band's first and last frame bin (set_band).
     int band_first() const { return band_first_; }
     int band_last() const { return band_last_; }
@@ -263,6 +268,15 @@ private:
     double profile_steady_frames_ = 1.0;     // time_s / hop_s
     std::int64_t profile_start_frames_ = 0;  // frames of the running-mean start
     std::vector<double> start_frames_;       // their powers, the band's bins frame after frame
+    std::int64_t profile_frames_ = 0;        // frames since the profile's (re)start
+    std::int64_t restarts_ = 0;              // shape changes so far (stage 1d)
+    double profile_hit_alpha_ = 0.0;         // the key-down share's step, hop / time_s
+    double profile_below_alpha_ = 0.0;       // the share under S's step, 1 - e^(-hop / mismatch_s)
+    double silence_contrast_ = 10.0;         // 10^(silence_contrast_db / 10)
+    std::vector<double> profile_noise_;      // S_n(k), FS^2: the profile as the noise's (stage 1c)
+    std::vector<double> restart_mean_;       // each bin's mean since the (re)start, FS^2
+    std::vector<double> keyed_;              // each bin's key-down share h (stage 1c)
+    std::vector<double> below_;              // each bin's share of frames under S (stage 1d)
     double silence_ratio_ = 0.1;             // 10^(-silence_db / 10)
     std::int64_t silence_hold_frames_ = 0;   // hold_s in frames
     std::int64_t silent_frames_ = 0;         // frames of silence so far

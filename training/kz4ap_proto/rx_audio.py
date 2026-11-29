@@ -59,8 +59,38 @@ def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args:
               "char_edits": signal["char_edits"],
               "cpu_ms_per_channel_s": _report_value(lines, "pipeline_cpu_ms_per_channel_s"),
               "channel_seconds": _report_value(lines, "channel_seconds"), "stream_s": _report_value(lines, "stream_s")}
+    result.update(_first_over(rec, suite, app, bench, out, app_args, env))
     (out / f"{rec['name']}.result.json").write_text(json.dumps(result) + "\n", encoding="utf-8")
     return result
+
+
+def _first_over(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args: tuple, env: dict) -> dict:
+    """The first over alone: the app stopped 3 s after the first over's last key-up (--quit-at), before any turnover, and its pane
+    scored against the first over's text only, so that no later move of the pane can erase or add to it."""
+    wav = suite / rec["wav"]
+    lab = json.loads((suite / rec["labels"]).read_text(encoding="utf-8"))
+    first = lab["signals"][0]["transmissions"][0]
+    report = out / f"{rec['name']}.first.report.txt"
+    cmd = [str(app), "--plain", "--fake-audio-input", str(wav), "--no-settings", "--speed", "max", "--threads", "1",
+           "--report", str(report), "--quit-at", f"{first['end_s'] + 3.0:.3f}", "-platform", "offscreen", *app_args, str(wav)]
+    done = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if done.returncode != 0 or not report.exists():
+        raise RuntimeError(f"{rec['name']}: the app failed on the first over ({done.returncode}):\n{done.stderr[-2000:]}")
+    pane = next((m for m in map(PANE.match, report.read_text(encoding="utf-8").splitlines()) if m), None)
+    signal = {k: v for k, v in lab["signals"][0].items() if k != "transmissions"}
+    signal["text"] = first["text"]
+    labels = out / f"{rec['name']}.first.labels.json"
+    labels.write_text(json.dumps({**lab, "signals": [signal]}) + "\n", encoding="utf-8")
+    decoded = out / f"{rec['name']}.first.decoded.json"
+    decoded.write_text(json.dumps({"front_end": "plain-pane", "recording": rec["name"], "texts": [pane["text"] if pane else ""]})
+                       + "\n", encoding="utf-8")
+    scored = out / f"{rec['name']}.first.scored.json"
+    done = subprocess.run([str(bench), "--labels", str(labels), "--score-decoded", str(decoded), "--json", str(scored)],
+                          capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"{rec['name']}: kz4ap-bench --score-decoded failed on the first over:\n{done.stderr[-2000:]}")
+    sig = json.loads(scored.read_text(encoding="utf-8"))["score"]["signals"][0]
+    return {"first_over_symbols": sig["symbols"], "first_over_edits": sig["edits"]}
 
 
 def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str | None = None, app_args: tuple = ()) -> None:
@@ -91,8 +121,6 @@ def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool 
         if not result_path.exists():
             continue
         r = json.loads(result_path.read_text(encoding="utf-8"))
-        # The first over's own score (the bench's per-transmission edits): before any turnover, so the pane's rules do not enter.
-        first = json.loads((out / f"{rec['name']}.scored.json").read_text(encoding="utf-8"))["score"]["signals"][0]["transmissions"][0]
         lab = json.loads((suite / rec["labels"]).read_text(encoding="utf-8"))
         sig = lab["signals"][0]
         design = sig["design"]
@@ -111,7 +139,7 @@ def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool 
             "symbols": int(r["symbols"]), "edits": int(r["edits"]),
             "cer": round(int(r["edits"]) / max(1, int(r["symbols"])), 4),
             "chars": int(r["chars"]), "char_edits": int(r["char_edits"]),
-            "first_over_symbols": int(first["symbols"]), "first_over_edits": int(first["edits"]),
+            "first_over_symbols": int(r["first_over_symbols"]), "first_over_edits": int(r["first_over_edits"]),
             "cpu_ms_per_channel_s": round(float(cpu), 2) if cpu not in (None, "none") else "",
             "channel_seconds": round(float(r["channel_seconds"]), 1) if r["channel_seconds"] else ""})
     csv_path.parent.mkdir(parents=True, exist_ok=True)

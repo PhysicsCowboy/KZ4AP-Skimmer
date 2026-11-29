@@ -325,7 +325,8 @@ bool PlainWindow::start_recording(const QString& path) {
 }
 
 void PlainWindow::stop_recording() {
-    if (!recording()) return;
+    // Also after the recorder closed itself (a failed write): the tap goes, the button and the line say so.
+    if (record_path_.isEmpty()) return;
     if (input_) input_->set_tap({});
     recorder_.close();
     record_->setText(tr("Record receiver audio"));

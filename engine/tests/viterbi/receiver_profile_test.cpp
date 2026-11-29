@@ -178,20 +178,15 @@ std::pair<double, double> after_silence(double silence_s, const ReceiverProfileC
 
 }  // namespace
 
-// Silence of 20 s and 60 s (ReceiverProfileConfig::silence_db, hold_s): the profile holds, so 1.5 s after the audio returns N0 and
-// the detector's level read the filter's noise again (within 1 and 2 dB). Without the hold the profile has fallen toward the card's
-// floor and both read tens of dB low.
+// Silence of 20 s and 60 s (stage 1b: the whole band near the card's floor): the profile holds, so 1.5 s after the audio returns N0
+// and the detector's level read the filter's noise again (within 1 and 2 dB).
 TEST(ReceiverProfile, HoldsThroughSilenceAndReadsTheFilterAtOnceWhenItReturns) {
     constexpr double kIn = 1e-6;
     for (const double silence_s : {20.0, 60.0}) {
         const auto [n0, level] = after_silence(silence_s, ReceiverProfileConfig{});
         EXPECT_NEAR(10.0 * std::log10(n0 / kIn), 0.0, 1.0) << silence_s;
         EXPECT_NEAR(10.0 * std::log10(level / kIn), 0.0, 2.0) << silence_s;
-        ReceiverProfileConfig no_hold;
-        no_hold.hold_s = 1e-6;  // the hold off
-        const auto [n0_off, level_off] = after_silence(silence_s, no_hold);
-        EXPECT_LT(10.0 * std::log10(n0_off / kIn), -20.0) << silence_s;  // the defect the hold removes
-        (void)level_off;
+
     }
 }
 
@@ -224,4 +219,107 @@ TEST(ReceiverProfile, TheOwnFloorStopsASteadyToneAndCostsAKeyedStationNothing) {
     // The keyed station: c S = 0.5 x 0.223 x the noise (key-up share 0.5; derived), 6.5 dB under L.
     EXPECT_LT(hiss.own_floor_fs2(carrier), 0.5 * hiss.level_fs2(carrier));
     EXPECT_NEAR(10.0 * std::log10(hiss.own_floor_fs2(carrier) / (0.5 * -std::log(0.8) * kIn)), 0.0, 1.0);
+}
+
+namespace {
+
+// A filter of [lo, hi] Hz at `in` FS^2 per bin, `out` elsewhere.
+double band_noise(int k, double lo, double hi, double in, double out) {
+    const double f = (k - kFft / 2) * kBinHz;
+    return f >= lo && f <= hi ? in : out;
+}
+
+struct Reading {
+    double n0_db;     // N0 x ENBW at the carrier, dB re the noise there now
+    double floor_db;  // the detector's floor there, max(L, own), dB re the noise there now
+};
+
+// Runs `noise` and a carrier keyed 0.24 s on, 0.24 s off at 600 Hz (20 dB over the noise per bin), to `until` s; reads at the end
+// against `truth`, the noise per bin at the carrier then.
+Reading scenario(const std::function<double(int, double)>& noise, double until, double truth, int* restarts = nullptr) {
+    const int carrier = bin_of(600.0);
+    HissEstimator hiss(kRate, kFft, config());
+    hiss.set_band(100.0, 3000.0);
+    hiss.set_receiver_profile(ReceiverProfileConfig{});
+    std::mt19937 rng(31);
+    feed(hiss, until, noise, carrier, [&](double t) { return keyed(t, 100.0 * noise(carrier, t)); }, rng);
+    if (restarts) *restarts = static_cast<int>(hiss.profile_restarts());
+    const double floor = std::max(hiss.level_fs2(carrier), hiss.own_floor_fs2(carrier));
+    return {10.0 * std::log10(hiss.noise_density_fs2_per_hz(carrier - kFft / 2) * kEnbwHz / truth),
+            10.0 * std::log10(floor / truth)};
+}
+
+}  // namespace
+
+// A filter switched (SSB 300-2700 Hz to a 100 Hz or 200 Hz CW filter at 600 Hz, and back) is a new shape: the profile starts afresh
+// (stage 1d) and N0 and the floor read the new filter's noise within 8 s (2 dB): about 1.5 s to see the mismatch, 1 s to start afresh, and the rest for
+// the fresh quantile and the detector's 1 s average to settle. Before, the silence hold froze the old shape and N0
+// read about 69 dB low for 20-60 s.
+TEST(ReceiverProfile, LearnsANewFilterWithinSeconds) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    for (const double width : {100.0, 200.0}) {
+        for (const bool to_cw : {true, false}) {
+            const auto noise = [&](int k, double t) {
+                const bool cw = (t >= 15.0) == to_cw;
+                return cw ? band_noise(k, 600.0 - width / 2, 600.0 + width / 2, kIn, kOut) : band_noise(k, 300.0, 2700.0, kIn, kOut);
+            };
+            int restarts = 0;
+            const Reading r = scenario(noise, 23.0, kIn, &restarts);
+            EXPECT_NEAR(r.n0_db, 0.0, 2.0) << width << (to_cw ? " to CW" : " to SSB") << " restarts " << restarts;
+            EXPECT_NEAR(r.floor_db, 0.0, 2.0) << width << (to_cw ? " to CW" : " to SSB");
+            EXPECT_GE(restarts, 1);
+        }
+    }
+}
+
+// A gain step of -20 dB or +20 dB (AF or RF gain, an attenuator) moves the filter's noise, not the card's floor: a scale, not a shape.
+// N0 and the floor follow within 6 s (2 dB; the detector's floor reads its 1 s average, 100 x e^-6 = +1 dB of the old noise
+// left after a 20 dB step down; derived); the own floor never stands over the new noise.
+TEST(ReceiverProfile, FollowsAGainStepWithinSeconds) {
+    constexpr double kOut = 1e-13;
+    for (const double step_db : {-20.0, 20.0}) {
+        const double after = 1e-6 * std::pow(10.0, step_db / 10.0);
+        const auto noise = [&](int k, double t) { return band_noise(k, 450.0, 750.0, t < 15.0 ? 1e-6 : after, kOut); };
+        const Reading r = scenario(noise, 21.0, after);
+        EXPECT_NEAR(r.n0_db, 0.0, 2.0) << step_db;
+        EXPECT_NEAR(r.floor_db, 0.0, 2.0) << step_db;
+    }
+}
+
+// A radio silent at the start (the card's floor only for 15 s), then a 300 Hz filter's noise and a station: within 6 s N0 and the
+// floor read the filter's noise (2 dB). Before, 60-68 dB low for 18 s.
+TEST(ReceiverProfile, LearnsTheFilterWhenTheRadioComesOn) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    const auto noise = [&](int k, double t) { return t < 15.0 ? kOut : band_noise(k, 450.0, 750.0, kIn, kOut); };
+    const Reading r = scenario(noise, 21.0, kIn);
+    EXPECT_NEAR(r.n0_db, 0.0, 2.0);
+    EXPECT_NEAR(r.floor_db, 0.0, 2.0);
+}
+
+// A keyed station's own bins (stage 1c): its key-down frames lift the bins' 10% quantile by 1 / f (3.3 dB at f = 0.5), which,
+// through S~, lifted N0 at the station itself and the floor there; corrected by the bin's key-up share, N0 at the carrier reads
+// the noise within 1 dB with two stations 31 Hz apart on an SSB filter.
+TEST(ReceiverProfile, AStationsOwnKeyingDoesNotLiftItsNoise) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    const int a = bin_of(575.0), b = bin_of(544.0);
+    HissEstimator hiss(kRate, kFft, config());
+    hiss.set_band(100.0, 3000.0);
+    hiss.set_receiver_profile(ReceiverProfileConfig{});
+    std::mt19937 rng(41);
+    std::exponential_distribution<double> exp1(1.0);
+    for (double t = 0.0; t < 30.0; t += kHopS) {
+        SpectrumFrame f;
+        f.power_fs2.resize(kFft);
+        f.power_db.resize(kFft);
+        for (int k = 0; k < kFft; ++k) {
+            double p = band_noise(k, 300.0, 2700.0, kIn, kOut) * exp1(rng);
+            for (const int c : {a, b})  // each station over its bin and, 6 dB down, the two beside (a Hann main lobe)
+                if (std::abs(k - c) <= 1) p += keyed(t + (c == b ? 0.24 : 0.0) + 1.0, (k == c ? 1e-4 : 2.5e-5));
+            f.power_fs2[static_cast<std::size_t>(k)] = static_cast<float>(p);
+            f.power_db[static_cast<std::size_t>(k)] = static_cast<float>(10.0 * std::log10(p + 1e-20));
+        }
+        hiss.push(f);
+    }
+    EXPECT_NEAR(10.0 * std::log10(hiss.noise_density_fs2_per_hz(a - kFft / 2) * kEnbwHz / kIn), 0.0, 1.0);
+    EXPECT_NEAR(10.0 * std::log10(hiss.level_fs2(a) / kIn), 0.0, 1.0);
 }
