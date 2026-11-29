@@ -17,7 +17,7 @@ file(WRITE "${clean}/platforms/qwindows.dll" "")
 run_check("${clean}" TRUE)
 
 set(index 0)
-foreach(bad sdrplay_api.dll SDRplay_API.DLL sub/sdrplay_api_x64.dll MASTER.SCP master.dta Master.txt docs/calls.scp lists/K.DTA)
+foreach(bad sdrplay_api.dll SDRplay_API.DLL sub/sdrplay_api_x64.dll sdrplay_api.dll.bak MASTER.SCP MASTER master.dta Master.txt docs/calls.scp lists/K.DTA)
   math(EXPR index "${index} + 1")
   set(dir "${WORK}/bad${index}")
   file(COPY "${clean}/" DESTINATION "${dir}")

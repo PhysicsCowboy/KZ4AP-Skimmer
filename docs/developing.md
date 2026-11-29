@@ -64,9 +64,10 @@ touch or style plugins and no DXC shader compiler), Qt's offscreen platform
 `docs/user-guide.md`, `LICENSE` and `LICENSE-EXCEPTION.md`. The rules are in
 `cmake/packaging.cmake`. The package step fails if the folder would hold the
 SDRplay API's DLL (the program loads it from the user's own SDRplay install)
-or a known-call list (`MASTER.*`, any `.scp` or `.dta`):
+or a known-call list (`MASTER` or `MASTER.*`, any `.scp` or `.dta`):
 `cmake/check_package_contents.cmake`, itself tested by the ctest test
-`Package.ContentsCheck`.
+`Package.ContentsCheck`. It also fails for a configuration other than
+Release, since the package's Qt DLLs are the release ones.
 
 ## Release hand test
 
@@ -76,8 +77,9 @@ the owner runs them.
 
 1. Unzip into a new folder; double-click `kz4ap-skimmer.exe`: the window opens
    idle, with no error box.
-2. `kz4ap-skimmer.exe --help` (from a command prompt) lists the options and
-   the settings file's path.
+2. `kz4ap-skimmer.exe --help` shows the options and the settings file's path in
+   a message box (a Windows program without a console); with its output
+   redirected (`--help > help.txt`) it writes them to the file instead.
 3. **Open...** a recording: the waterfall fills, tracks appear in the track
    list, calls in the call list, call labels on the waterfall.
 4. Click a marker, a track row and a call: the text pane follows each.
@@ -116,8 +118,8 @@ the owner runs them.
     defaults.
 20. `kz4ap-listen.exe IN.wav OUT.wav --khz F --start S --seconds 30` writes a
     clip; `kz4ap-resample.exe IN.wav OUT.wav` writes a copy.
-21. Receiver audio (when built): a one-channel receiver-audio input decodes as
-    the user guide describes.
+21. Receiver audio (when built; *his say*: it opens a sound device): a
+    one-channel receiver-audio input decodes as the user guide describes.
 22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
     settings and the downloaded list; nothing else is left.
 
