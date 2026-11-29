@@ -155,9 +155,6 @@ struct CallReading {
     // In a call's place in an ordinary QSO: DE right before it or right after it, or the same word right before or after it (sent
     // twice); a sign-off after it alone is none (CallSearchConfig::cw_word_evidence). Past its repeats and stray E, T, I.
     bool qso_frame = false;
-    // A frame tolerant of one garbled word (ReadOptions::frame_*; frames-1): the kinds that hold, a sum of LooseFrame's bits; 0 for
-    // none. It is no role: the stage counts it as framed for an unlisted call's bars (CallSearchConfig::loose_frames), never as signed.
-    int loose_frame = 0;
     // Read as the station calling CQ (cq-flag-1; a heuristic, read only into CallRow::cq). Past its repeats and stray E, T, I, the
     // word before it is CQ or TEST (CQ K1ABC, TEST K1ABC, CQ TEST K1ABC), or DX, POTA, SOTA or an event word (is_cq_event_word) after
     // CQ (CQ DX K1ABC, CQ CWT K1ABC); or that word is DE and the words before DE are so, or are CQ and any one other word that is no
@@ -170,23 +167,6 @@ struct CallReading {
     // a stripped reading.
     bool paired = false;
 };
-
-// The kinds of a frame tolerant of one garbled word (CallReading::loose_frame), each its own bit.
-enum LooseFrame : int {
-    kLooseKeyword = 1,    // a word one edit from CQ, DE or TEST right before it (NQ, B, TES), or CQ so garbled before an event word (Q CWT)
-    kLooseGap = 2,        // CQ, DE or TEST two words before it, one other word between (DE N1A N1AO, CQ OK K1ABC)
-    kLooseFragment = 4,   // the word right before or after it a fragment of it, its start or end of 3 characters or more (N1A N1AO)
-    kLoosePair = 8,       // the call and the word after it sent again (K3WW EN34NW K3WW EN34NW); with frame_pair 2, the call again
-                          // after one other word (K3WW X K3WW)
-    kLooseExchange = 16,  // a name and a number after it: the CWT's exchange (K0EJ JIM 1), sent to the call
-    kLooseSignOff = 32,   // sign-offs run together after it (ARK, KK, SKK)
-};
-
-// Whether a word is one edit from CQ (with a Q in it, or a Morse-near garble of it: Q, NQ, CQQ, KQ, CK), DE (Morse-near: D, B, NE,
-// SE, DI, DEK) or TEST (TES, EST, TETT): not the keyword itself, any other keyword or a tiny word (frames-1).
-bool near_cq(std::string_view word);
-bool near_de(std::string_view word);
-bool near_test(std::string_view word);
 
 // nats: a symbol's margin from its probability, ln(p / (1 - p)), at least 0; CallReading::kUnknownMargin for p = 1.
 double margin_of(float probability);
@@ -270,17 +250,6 @@ struct ReadOptions {
     // When not 0, a call after CQ and one contest or event word (is_cq_event_word: CQ CWT K5NN, CQ SST W1AW, CQ SKCC N1MM) has the role
     // Sender, as after CQ itself: the station calling CQ in the event. A heuristic (calls-list-1's review).
     int cq_event = 0;
-    // Frames tolerant of one garbled word (CallReading::loose_frame; frames-1), each when not 0, past the call's repeats and stray
-    // E, T, I: a word one edit from CQ, DE or TEST right before it, or one from CQ before an event word (kLooseKeyword); CQ, DE or
-    // TEST two words before it (kLooseGap); a fragment of it right before or after it (kLooseFragment); it and the word after it
-    // sent again, at 2 also it again after one word (kLoosePair, the words as they stand); a name and a number after it
-    // (kLooseExchange); sign-offs run together after it (kLooseSignOff). Heuristics (A.12).
-    int frame_near_keyword = 0;
-    int frame_gap = 0;
-    int frame_fragment = 0;
-    int frame_pair = 0;
-    int frame_exchange = 0;
-    int frame_sign_off = 0;
     // When above 0, a call whose frame has a gap between its words longer than this many word spaces (7 dits each, the dit the call's
     // word's length over its length in dits) is not the CQ's sender (CallReading::cq; review of cq-flag-1). 0 off. A heuristic.
     double cq_max_gap_spaces = 0.0;
@@ -570,23 +539,6 @@ struct CallSearchConfig {
     double dit_run_form = 2.0;
     double dit_run_points = 4.0;
     double dit_run_points_signed = 3.0;
-    // ---- Frames tolerant of one garbled word (frames-1; ReadOptions::frame_*, CallReading::loose_frame).
-    //
-    // Each kind is read when its setting is not 0 (frame_pair 2: also the call again after one other word). An occurrence holding a
-    // reading with a loose frame counts as framed for an unlisted call's general bars (points_framed),
-    // when loose_frames is not 0; never as signed (the forms' signed bars, the List's Signed), and not for a listed call's bar
-    // (points_known). Heuristics, chosen by measurement (A.12): with points_framed equal to points_bare they change no list, since
-    // the one bar that read them (a cheap call's bare bar, removed in call-prune-1; main 48d00ae) is gone: every list on the 23
-    // real recordings and the 46 generated sets is the same with them or without. They are on, ready for a bar that reads them, and
-    // the reading log's column loose_frame records them; they are broad (27.1% of readings carry one), safe only while
-    // points_framed equals points_bare. frame_pair 2 saved nothing frame_pair 1 did not.
-    double frame_near_keyword = 1.0;
-    double frame_gap = 1.0;
-    double frame_fragment = 1.0;
-    double frame_pair = 1.0;
-    double frame_exchange = 1.0;
-    double frame_sign_off = 1.0;
-    double loose_frames = 1.0;
     // ---- The CQ flag (cq-flag-1; CallReading::cq, CallRow::cq), read into the list's column `cq` only: it changes no call.
     //
     // ReadOptions::cq_max_gap_spaces (word spaces), 10 by default: a heuristic chosen by measurement on the 25 D1a recordings among 3,
@@ -660,10 +612,6 @@ struct CallSearchConfig {
 bool is_dit_run(std::string_view base);
 // nats: the cost of a call's characters as noise text, the sum of noise_char_nats over them (CallSearchConfig::pool_min_nats).
 double noise_text_nats(std::string_view base);
-// Whether two calls one edit apart differ as Morse makes likely (near_cq, near_de): one starts with the other
-// (an edge), or one letter for another whose code differs by one element at its start or end (E for I, W for M, V for U) or by one
-// element flipped (A for N), or a letter added or dropped at either end.
-bool morse_near(std::string_view a, std::string_view b);
 // A call's Morse elements, each letter's dots and dashes, letters separated by '|' (a letter gap): W5E ".--|.....|."; empty when a
 // character has no code.
 std::string element_string(std::string_view base);
@@ -748,7 +696,6 @@ private:
         std::string covers;  // CallReading::covers of a joined reading it holds, the first one
         bool sender = false;  // some reading of it had the role Sender (CallSearchConfig::short_points_signed, cut_number_points_signed)
         bool qso = false;  // some reading of it was in a QSO's frame (CallReading::qso_frame)
-        bool loose = false;  // some reading of it had a frame tolerant of one garbled word (CallReading::loose_frame)
         bool word = false;     // some reading of it was a whole or glued word (CallSearchConfig::extension_tiny_tail)
     };
     struct Candidate {
@@ -794,7 +741,6 @@ private:
     struct Support {
         double points = 0;
         bool framed = false;
-        bool loose = false;  // some occurrence counted is Occurrence::loose (CallSearchConfig::loose_frames)
         bool named = false;  // a whole or glued word named by another (CallSearchConfig::points_named)
         double flat = 0;     // of points, those of flat occurrences (Occurrence::flat)
         bool sender = false;  // some occurrence counted is Occurrence::sender

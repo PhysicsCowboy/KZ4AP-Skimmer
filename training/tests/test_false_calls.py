@@ -92,7 +92,7 @@ def test_cws_spots_and_readings(tmp_path):
     assert [(x.base, round(x.t_s, 1), x.freq_hz, x.tag) for x in s] == [
         ("W9XQZ", 113.6, 5500.0, "DE"), ("K8QQJ", 124.5, -2200.0, "CQ"), ("K8QQJ", 130.0, -2200.0, "")]
     rd = tmp_path / "r.csv"
-    rd.write_text("call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,loose_frame,cq,de\n"
+    rd.write_text("call,how,role,doubled,start_s,end_s,freq_hz,margin_nats,qso_frame,cq,de\n"
                   "W9XQZ,whole,sender,1,9.5,11,5507,-1,1,0,1,1\nT5QQ,whole,unknown,0,1,2,6600,-1,0,0,0,0\n"
                   "5NN,whole,unknown,0,3,4,1,-1,0,0,0,0\n", encoding="utf-8")
     r = F.read_readings(rd, from_s=10.0)
