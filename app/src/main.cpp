@@ -5,6 +5,7 @@
 
 #include "kz4ap/decoder_name.hpp"
 #include "kz4ap/file_iq_source.hpp"
+#include "kz4ap/live_listen.hpp"
 #include "kz4ap/sdrplay_source.hpp"
 
 #include <QApplication>
@@ -101,6 +102,11 @@ int list_radios() {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+#if defined(_WIN32)
+    // Qt Multimedia's Windows backend (WASAPI) for listening's sound output: the build ships it and not the FFmpeg backend, whose
+    // libraries a program that only plays a sound stream does not need (app/CMakeLists.txt).
+    if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) qputenv("QT_MEDIA_BACKEND", "windows");
+#endif
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("kz4ap-skimmer"));
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
@@ -111,6 +117,7 @@ int main(int argc, char* argv[]) {
         QStringLiteral("KZ4AP Skimmer: a waterfall and decoded text from I/Q recordings or an SDRplay radio.\n\n"
                        "Settings kept between runs: the mode, the list's filter, the known-call list (your file, or the downloaded "
                        "MASTER.SCP, read from disk only), the speed, the radio's serial, center, rate and gains, the waterfall's scale, "
+                       "listening (on or off, pitch, filter width, volume), "
                        "the window's size and layout, and the last recording folder, in %1. An option given here sets its choice for "
                        "this run only and is not saved: the saved value stays unless you change that control during the run. "
                        "--no-settings reads and writes none; so do runs without an operator (--screenshot, --report, --decoded, --calls, "
@@ -198,6 +205,25 @@ int main(int argc, char* argv[]) {
         QStringLiteral("The recording's spectrum is mirrored (an SDR on a transceiver's IF output): conjugate its samples, so a "
                        "signal's true frequency is the center minus the file's offset."));
     parser.addOption(mirror_option);
+    const QCommandLineOption listen_option(
+        QStringLiteral("listen"),
+        QStringLiteral("Start with listening on: the followed signal plays through the default sound device (the Listen box)."));
+    const QCommandLineOption listen_wav_option(
+        QStringLiteral("listen-wav"),
+        QStringLiteral("Listening on, written to this WAV file (mono, 16-bit, 48 kHz) as it would play, instead of the sound device, "
+                       "which is then not opened."),
+        QStringLiteral("path"));
+    const QCommandLineOption pitch_option(QStringLiteral("pitch"),
+                                          QStringLiteral("The pitch the followed signal is heard at, 200 to 1500 Hz (default: the saved one, else 600)."),
+                                          QStringLiteral("Hz"));
+    const QCommandLineOption listen_width_option(
+        QStringLiteral("listen-width"),
+        QStringLiteral("The listening filter's width, 100 to 1000 Hz and at most 2.5 times the pitch (default: the saved one, else 200)."),
+        QStringLiteral("Hz"));
+    const QCommandLineOption volume_option(
+        QStringLiteral("volume"), QStringLiteral("The listening volume, -60 to 0 dB re the AGC's level (default: the saved one, else -10)."),
+        QStringLiteral("dB"));
+    parser.addOptions({listen_option, listen_wav_option, pitch_option, listen_width_option, volume_option});
     parser.addOptions({decoder_option, speed_option, screenshot_option, screenshot_at_option, report_option,
                        quit_at_end_option, quit_at_option, transport_option, threads_option, decoded_option, calls_option, known_calls_option,
                        decoder_only_option, signed_only_option, radio_option,
@@ -266,6 +292,30 @@ int main(int argc, char* argv[]) {
         given.lna_state = state;
     }
 
+    // Listening: refused outside what the controls take, as the radio's boxes are.
+    if (parser.isSet(listen_option) || parser.isSet(listen_wav_option)) given.listen_on = true;
+    automation.listen_wav_path = parser.isSet(listen_wav_option) ? QFileInfo(parser.value(listen_wav_option)).absoluteFilePath() : QString();
+    // Whole numbers, as the controls take them.
+    const auto listen_number = [&](const QCommandLineOption& option, double low, double high) -> std::optional<double> {
+        bool ok = false;
+        const double v = std::round(parser.value(option).toDouble(&ok));
+        if (!ok || !(v >= low && v <= high)) return std::nullopt;
+        return v;
+    };
+    if (parser.isSet(pitch_option)) {
+        given.listen_pitch_hz = listen_number(pitch_option, kz4ap::LiveListener::kMinPitchHz, kz4ap::LiveListener::kMaxPitchHz);
+        if (!given.listen_pitch_hz) return usage_error(QStringLiteral("the pitch must be 200 to 1500 Hz, not %1").arg(parser.value(pitch_option)), quiet);
+    }
+    if (parser.isSet(listen_width_option)) {
+        given.listen_width_hz = listen_number(listen_width_option, kz4ap::LiveListener::kMinBandwidthHz, kz4ap::LiveListener::kMaxBandwidthHz);
+        if (!given.listen_width_hz)
+            return usage_error(QStringLiteral("the listening filter's width must be 100 to 1000 Hz, not %1").arg(parser.value(listen_width_option)), quiet);
+    }
+    if (parser.isSet(volume_option)) {
+        given.listen_volume_db = listen_number(volume_option, kz4ap::LiveListener::kMinVolumeDb, 0.0);
+        if (!given.listen_volume_db) return usage_error(QStringLiteral("the volume must be -60 to 0 dB re the AGC's level, not %1").arg(parser.value(volume_option)), quiet);
+    }
+
     // The options set the start. --known-calls and --signed-only configure a call list that decoder-only mode does not have, so they
     // are refused with it, and without it they start in skimmer mode whatever was saved; a transport step (mode=skimmer, then
     // known=PATH, list=signed) sets them later. --calls is an output, written at the end as the list then stands: the header alone if the
@@ -306,6 +356,11 @@ int main(int argc, char* argv[]) {
     startup.saved = startup.store.read_choices();
     startup.given = given;
     startup.start = kz4ap::app::start_choices(startup.saved, given);
+    if (startup.start.listen_width_hz > kz4ap::LiveListener::max_bandwidth_hz(startup.start.listen_pitch_hz))
+        return usage_error(QStringLiteral("the listening filter's width, %1 Hz, is more than 2.5 times the pitch, %2 Hz")
+                               .arg(startup.start.listen_width_hz)
+                               .arg(startup.start.listen_pitch_hz),
+                           quiet);
 
     kz4ap::app::MainWindow window(decoder, threads, automation, std::move(startup));
     window.show();

@@ -39,6 +39,12 @@ struct UserChoices {
     double range_db = 50.0;        // dB re the floor
     // The folder a recording was last opened from or saved to, UTF-8; empty for none yet.
     std::string recording_folder;
+    // Listening toolbar (listen_feed.hpp, kz4ap/live_listen.hpp): on or off, the pitch, the CW filter's width at -6 dB re the
+    // passband, the volume re the AGC's level.
+    bool listen_on = false;
+    double listen_pitch_hz = 600.0;   // Hz, 200 to 1500
+    double listen_width_hz = 200.0;   // Hz, 100 to 1000, at most 2.5 x the pitch
+    double listen_volume_db = -10.0;  // dB, -60 to 0
 
     bool operator==(const UserChoices&) const = default;
 };
@@ -54,6 +60,10 @@ struct GivenChoices {
     std::optional<int> sample_rate_hz;
     std::optional<int> if_gain_reduction_db;
     std::optional<int> lna_state;
+    std::optional<bool> listen_on;
+    std::optional<double> listen_pitch_hz;
+    std::optional<double> listen_width_hz;
+    std::optional<double> listen_volume_db;
 };
 
 // Saved values outside what the controls take (a file edited by hand, a store from another version) go back to their defaults.

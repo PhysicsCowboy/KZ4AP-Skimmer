@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -321,6 +322,61 @@ TEST(StreamRunner, GivesTheEventsOfADirectRunWhateverTheBlocks) {
     EXPECT_GT(status.thread_cpu_s, 0.0);
 }
 
+// The tap (the app's listening) sees every sample in order, each block whole, at the source's rate; the events stay the direct run's.
+TEST(StreamRunner, ATapSeesEveryBlockAndChangesNoEvent) {
+    const std::vector<Sample> samples = test_band();
+    const auto expected = direct_text(samples, kDefaultDecoderName);
+    struct Tap final : IqTap {
+        std::vector<Sample> seen;
+        std::vector<std::size_t> blocks;
+        int rate = 0;
+        void on_samples(std::span<const Sample> iq, int sample_rate) noexcept override {
+            seen.insert(seen.end(), iq.begin(), iq.end());
+            blocks.push_back(iq.size());
+            rate = sample_rate;
+        }
+    };
+    auto tap = std::make_shared<Tap>();
+    std::mutex mutex;
+    std::map<std::uint32_t, std::string> text;
+    StreamRunner runner(std::make_unique<MemorySource>(samples, 777), engine_config_for_decoder(kDefaultDecoderName),
+                        [&](const Event& e) {
+                            if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
+                                std::lock_guard lock(mutex);
+                                for (const auto& c : d->chars) text[d->track_id] += c.text;
+                            }
+                        },
+                        tap);
+    EXPECT_EQ(wait_until_over(runner).state, StreamStatus::State::Finished);
+    runner.stop();
+    EXPECT_EQ(text, expected);
+    EXPECT_EQ(tap->rate, static_cast<int>(kRate));
+    ASSERT_EQ(tap->seen.size(), samples.size());
+    EXPECT_TRUE(std::equal(samples.begin(), samples.end(), tap->seen.begin()));
+    EXPECT_EQ(tap->blocks.front(), 777u);
+}
+
+// With a tap the source is read on the reader's thread: its failure still ends the stream as Failed with its message, after the
+// blocks before it; stop() still ends a live stream; and the reader's CPU is in the status.
+TEST(StreamRunner, WithATapFailuresAndStopsAreAsWithout) {
+    struct Count final : IqTap {
+        std::atomic<std::size_t> samples{0};
+        void on_samples(std::span<const Sample> iq, int) noexcept override { samples += iq.size(); }
+    };
+    auto tap = std::make_shared<Count>();
+    StreamRunner failing(std::make_unique<MemorySource>(std::vector<Sample>(4096), 512, true), engine_config_for_decoder(kDefaultDecoderName),
+                         [](const Event&) {}, tap);
+    const StreamStatus status = wait_until_over(failing);
+    EXPECT_EQ(status.state, StreamStatus::State::Failed);
+    EXPECT_EQ(status.error, "the radio went away");
+    EXPECT_EQ(tap->samples.load(), 4096u);
+
+    StreamRunner live(std::make_unique<SilentSource>(), engine_config_for_decoder(kDefaultDecoderName), [](const Event&) {}, tap);
+    std::this_thread::sleep_for(20ms);
+    live.stop();
+    EXPECT_EQ(live.status().state, StreamStatus::State::Stopped);
+}
+
 TEST(StreamRunner, ASourceThatThrowsEndsTheStreamAsFailed) {
     StreamRunner runner(std::make_unique<MemorySource>(std::vector<Sample>(4096), 512, true),
                         engine_config_for_decoder(kDefaultDecoderName), [](const Event&) {});
@@ -367,16 +423,55 @@ std::vector<Sample> many_stations(int count, double duration_s) {
     return x;
 }
 
-StreamStatus run_to_end(std::unique_ptr<IqSource> source) {
+// A recording: samples in memory with a transport, in blocks of 0.1 s of stream, each due at its time at real time (a recording
+// played at 1x), or with paced false as fast as the reader asks.
+class RecordingLikeSource final : public IqSource, public PlaybackControl {
+public:
+    explicit RecordingLikeSource(std::vector<Sample> samples, bool paced = false, bool transport = true)
+        : inner_(std::move(samples), 4800), paced_(paced), transport_(transport) {}
+    int sample_rate() const override { return inner_.sample_rate(); }
+    std::string description() const override { return "recording"; }
+    IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override {
+        if (paced_) {
+            if (reads_ == 0) start_ = std::chrono::steady_clock::now();
+            std::this_thread::sleep_until(start_ + std::chrono::milliseconds(100 * reads_));
+            ++reads_;
+        }
+        return inner_.read(out, timeout);
+    }
+    void interrupt() override {}
+    PlaybackControl* playback() override { return transport_ ? this : nullptr; }  // none: a live radio's stand-in
+    void set_speed(double) override {}
+    void set_paused(bool) override {}
+    bool paused() const override { return false; }
+    double speed() const override { return 1.0; }
+
+private:
+    MemorySource inner_;
+    bool paced_;
+    bool transport_;
+    int reads_ = 0;
+    std::chrono::steady_clock::time_point start_;
+};
+
+struct NoTap final : IqTap {
+    void on_samples(std::span<const Sample>, int) noexcept override {}
+};
+
+// slow_per_frame: the engine's thread waits that long at each spectrum frame (21.33 ms of stream at 48 kHz), so that it cannot keep
+// up with a source at real time.
+StreamStatus run_to_end(std::unique_ptr<IqSource> source, std::shared_ptr<IqTap> tap = nullptr,
+                        std::chrono::milliseconds slow_per_frame = 0ms) {
     EngineConfig config;
     config.decoder.front_end = FrontEnd::Segmental;
     std::size_t most = 0, live = 0;
     StreamRunner runner(std::move(source), config, [&](const Event& e) {
+        if (slow_per_frame > 0ms && std::holds_alternative<SpectrumFrame>(e)) std::this_thread::sleep_for(slow_per_frame);
         if (const auto* t = std::get_if<TrackEvent>(&e)) {
             live += t->kind == TrackEvent::Kind::Born ? 1 : static_cast<std::size_t>(-1);
             most = std::max(most, live);
         }
-    });
+    }, std::move(tap));
     while (runner.status().state != StreamStatus::State::Finished && runner.status().state != StreamStatus::State::Failed)
         std::this_thread::sleep_for(5ms);
     return runner.status();
@@ -415,6 +510,31 @@ TEST(StreamRunnerBudget, APipelineBehindALiveSourceGivesUpTracks) {
     ASSERT_EQ(caught_up.state, StreamStatus::State::Finished) << caught_up.error;
     EXPECT_EQ(caught_up.track_budget, 0u);
     EXPECT_LT(behind.channel_seconds, caught_up.channel_seconds);
+}
+
+// With a tap, the reader queues up to 2 s ahead of an engine that cannot keep up with a recording; that queue is no backlog of a
+// recording (it plays slower instead), so it sheds no track. A live source behind still gives up tracks through the tap's reader.
+TEST(StreamRunnerBudget, ATapsQueueShedsNoTrackFromARecording) {
+    // At 1x against an engine slowed to about 0.7 of real time (30 ms a 21.33 ms frame): the queue grows by about 0.4 s a second of
+    // stream, past 1 s by the third check and growing at each, as a live backlog that sheds; it must not here.
+    const StreamStatus paced =
+        run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0), true), std::make_shared<NoTap>(), 30ms);
+    ASSERT_EQ(paced.state, StreamStatus::State::Finished) << paced.error;
+    EXPECT_GT(paced.wall_s, 1.2 * paced.stream_s);  // the engine was behind
+    EXPECT_EQ(paced.track_budget, 0u);
+    // The same stream with no transport, a live radio's stand-in: its queue is backlog, and tracks go.
+    const StreamStatus live =
+        run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0), true, false), std::make_shared<NoTap>(), 30ms);
+    ASSERT_EQ(live.state, StreamStatus::State::Finished) << live.error;
+    EXPECT_GT(live.track_budget, 0u);
+    const StreamStatus recording = run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0)), std::make_shared<NoTap>());
+    ASSERT_EQ(recording.state, StreamStatus::State::Finished) << recording.error;
+    EXPECT_EQ(recording.track_budget, 0u);
+    const StreamStatus untapped = run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0)));
+    EXPECT_DOUBLE_EQ(recording.channel_seconds, untapped.channel_seconds);
+    const StreamStatus behind = run_to_end(std::make_unique<BehindSource>(many_stations(24, 8.0), 0.0, 0.1), std::make_shared<NoTap>());
+    ASSERT_EQ(behind.state, StreamStatus::State::Finished) << behind.error;
+    EXPECT_GT(behind.track_budget, 0u);
 }
 
 TEST(FileIqSource, OpensAFileNamedOutsideTheSystemsCodePage) {

@@ -71,6 +71,10 @@ UserChoices SettingsStore::read_choices() const {
     c.floor_dbfs = read_double(s, QStringLiteral("waterfall/floor_dbfs"), c.floor_dbfs);
     c.range_db = read_double(s, QStringLiteral("waterfall/range_db"), c.range_db);
     c.recording_folder = s.value(QStringLiteral("files/recording_folder")).toString().toStdString();
+    c.listen_on = read_bool(s, QStringLiteral("listen/on"), c.listen_on);
+    c.listen_pitch_hz = read_double(s, QStringLiteral("listen/pitch_hz"), c.listen_pitch_hz);
+    c.listen_width_hz = read_double(s, QStringLiteral("listen/width_hz"), c.listen_width_hz);
+    c.listen_volume_db = read_double(s, QStringLiteral("listen/volume_db"), c.listen_volume_db);
     return sanitized(std::move(c));
 }
 
@@ -100,6 +104,16 @@ void SettingsStore::write_choices(const UserChoices& c) const {
     s.setValue(QStringLiteral("waterfall/floor_dbfs"), QString::number(c.floor_dbfs, 'f', 1));
     s.setValue(QStringLiteral("waterfall/range_db"), QString::number(c.range_db, 'f', 1));
     s.setValue(QStringLiteral("files/recording_folder"), QString::fromStdString(c.recording_folder));
+    s.setValue(QStringLiteral("listen/on"), c.listen_on ? QStringLiteral("true") : QStringLiteral("false"));
+    s.setValue(QStringLiteral("listen/pitch_hz"), QString::number(c.listen_pitch_hz, 'f', 0));
+    // The width is written only once it differs from the program's default: a user who never set it follows the default, as it
+    // changes (500 Hz to 200 Hz on 2026-11-28), and a width the user chose stays.
+    if (c.listen_width_hz != UserChoices{}.listen_width_hz) {
+        s.setValue(QStringLiteral("listen/width_hz"), QString::number(c.listen_width_hz, 'f', 0));
+    } else {
+        s.remove(QStringLiteral("listen/width_hz"));
+    }
+    s.setValue(QStringLiteral("listen/volume_db"), QString::number(c.listen_volume_db, 'f', 0));
 }
 
 QByteArray SettingsStore::read_layout(const QString& name) const {

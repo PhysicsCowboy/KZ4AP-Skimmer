@@ -61,6 +61,33 @@ more digits (W100AW), words of CW with a call's form (DJ5NN), 1x1 calls
 appears about 10 s after the reading that qualifies it. The rules and their
 values are in [signal-processing.md](signal-processing.md), section 11.
 
+## Listening
+
+Tick **Listen** to hear the signal the text pane follows through the
+computer's default sound output, as a CW receiver would play it: the signal's
+carrier at the **Pitch** (default 600 Hz, 200 to 1500 Hz), through a CW
+**Filter** (default 200 Hz wide, measured between the points 6 dB below its
+passband; 100 to 1000 Hz, and at most 2.5 times the pitch). The filter is
+centered on the pitch unless it is wider than 1.43 times the pitch: then it
+moves up so that it does not reach below 0 Hz of audio, and the signal sits
+below its center, still in its flat part. Automatic gain control holds
+signals at one level, and the **Volume** sets the sound below it (dB re that
+level; default −10 dB). Click another signal on the waterfall, in the
+track list or in the call list, and the sound switches to it; when a station
+drifts, the sound follows it as the text pane does. The sound device is opened
+only while Listen is ticked.
+
+A recording is heard at 1x speed only: at other speeds, or paused, listening is
+silent. The line beside the controls says what is heard, the delay from the I/Q
+samples to the speaker (about 0.15 s), and the processor time listening takes.
+If the computer cannot decode the recording in real time, the recording plays
+slower and the sound breaks up. No sample is ever louder than 0.9 of full scale.
+
+Options: `--listen` starts with listening on; `--pitch HZ`,
+`--listen-width HZ` and `--volume DB` set the controls; `--listen-wav FILE`
+writes what would play to a WAV file (mono, 16-bit, 48 000 samples/s) instead of
+the sound device.
+
 ## Known-call lists
 
 **Known calls** takes an optional list of calls in MASTER.SCP's format: a
@@ -96,6 +123,8 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--rate HZ` | The radio's sample rate: 96000, 192000, 384000 or 768000 Hz. |
 | `--gain-reduction DB`, `--lna-state N` | The radio's IF gain reduction (20 to 59 dB) and LNA state (0 to 9, 0 the most gain). |
 | `--list-sdrplay` | List the SDRplay radios' serial numbers and models, open none, and quit. |
+| `--listen`, `--listen-wav FILE` | Start with listening on, to the sound device or to a WAV file. |
+| `--pitch HZ`, `--listen-width HZ`, `--volume DB` | Listening's pitch, filter width and volume. |
 | `--no-settings`, `--settings FILE` | Use no saved settings, or keep them in FILE. |
 
 ## Settings kept between runs
@@ -105,8 +134,8 @@ on Windows (`~/.config/kz4ap-skimmer/settings.ini` on Linux; `--help` prints
 the path): the Mode, the List filter, the known-call list (your file's path, or
 the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
-floor and range, the window's size and layout, the tables' columns and sort,
-and the last recording folder. A saved list that is gone or refused leaves no
+floor and range, Listen and its pitch, filter and volume, the window's size and
+layout, the tables' columns and sort, and the last recording folder. A saved list that is gone or refused leaves no
 list, and the Known calls line says why. The decoder and the threads are not
 saved.
 
@@ -130,7 +159,7 @@ app.
 
 ## kz4ap-listen and kz4ap-resample
 
-The app makes no sound. `kz4ap-listen` writes what one frequency of a
+To keep a clip of a station, `kz4ap-listen` writes what one frequency of a
 recording holds as a mono 16-bit WAV, for checking a decoding by ear: the
 station shifted to a 600 Hz tone, through a 500 Hz filter (width at −6 dB re
 the passband; flat to ±150 Hz around the tone, at least 80 dB below the
@@ -144,7 +173,9 @@ a recording, at 7029.855 kHz:
 `--bandwidth-hz`, `--filter-center-hz` and `--rate 8000` change the tone, the
 filter and the rate; `--gain-db` sets a fixed gain (dB re unity); `--track-filter`
 uses the decoder's own channel filter (±150 Hz at −6 dB re the passband);
-`--mirror` and `--center-khz` are as for the app. `--help` lists them.
+`--mirror` and `--center-khz` are as for the app. `--live` uses the app's
+listening chain instead (gain control, 48 000 samples/s, `--volume-db`) and
+reports its processor time. `--help` lists them.
 
 `kz4ap-resample IN.wav OUT.wav [--mirror] [--center-khz KHZ] [--gain-db DB]`
 writes a 16-bit copy at the rate the decoders use (as above), with an `auxi`

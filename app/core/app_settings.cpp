@@ -1,5 +1,7 @@
 #include "app_settings.hpp"
 
+#include "kz4ap/live_listen.hpp"
+
 #include <cmath>
 
 namespace kz4ap::app {
@@ -33,6 +35,13 @@ UserChoices sanitized(UserChoices c) {
     if (c.lna_state < 0 || c.lna_state > 9) c.lna_state = d.lna_state;
     if (!(c.floor_dbfs >= -160.0 && c.floor_dbfs <= 0.0)) c.floor_dbfs = d.floor_dbfs;  // the floor slider's range, dBFS
     if (!(c.range_db >= 10.0 && c.range_db <= 120.0)) c.range_db = d.range_db;          // the range slider's, dB
+    // The listening controls' ranges (LiveListener's), Hz and dB; a width too wide for the pitch goes back with the pitch.
+    if (!(c.listen_pitch_hz >= LiveListener::kMinPitchHz && c.listen_pitch_hz <= LiveListener::kMaxPitchHz)) c.listen_pitch_hz = d.listen_pitch_hz;
+    if (!(c.listen_width_hz >= LiveListener::kMinBandwidthHz && c.listen_width_hz <= LiveListener::max_bandwidth_hz(c.listen_pitch_hz))) {
+        c.listen_width_hz = d.listen_width_hz;
+        if (c.listen_width_hz > LiveListener::max_bandwidth_hz(c.listen_pitch_hz)) c.listen_pitch_hz = d.listen_pitch_hz;
+    }
+    if (!(c.listen_volume_db >= LiveListener::kMinVolumeDb && c.listen_volume_db <= 0.0)) c.listen_volume_db = d.listen_volume_db;
     return c;
 }
 
@@ -47,6 +56,10 @@ UserChoices start_choices(const UserChoices& saved, const GivenChoices& given) {
     take(c.sample_rate_hz, given.sample_rate_hz);
     take(c.if_gain_reduction_db, given.if_gain_reduction_db);
     take(c.lna_state, given.lna_state);
+    take(c.listen_on, given.listen_on);
+    take(c.listen_pitch_hz, given.listen_pitch_hz);
+    take(c.listen_width_hz, given.listen_width_hz);
+    take(c.listen_volume_db, given.listen_volume_db);
     return c;
 }
 
@@ -62,6 +75,10 @@ UserChoices choices_to_save(const UserChoices& saved, const UserChoices& start, 
     keep_given(out.if_gain_reduction_db, saved.if_gain_reduction_db, start.if_gain_reduction_db, now.if_gain_reduction_db,
                given.if_gain_reduction_db.has_value());
     keep_given(out.lna_state, saved.lna_state, start.lna_state, now.lna_state, given.lna_state.has_value());
+    keep_given(out.listen_on, saved.listen_on, start.listen_on, now.listen_on, given.listen_on.has_value());
+    keep_given(out.listen_pitch_hz, saved.listen_pitch_hz, start.listen_pitch_hz, now.listen_pitch_hz, given.listen_pitch_hz.has_value());
+    keep_given(out.listen_width_hz, saved.listen_width_hz, start.listen_width_hz, now.listen_width_hz, given.listen_width_hz.has_value());
+    keep_given(out.listen_volume_db, saved.listen_volume_db, start.listen_volume_db, now.listen_volume_db, given.listen_volume_db.has_value());
     return out;
 }
 

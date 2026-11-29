@@ -6,6 +6,7 @@ add_library(kz4ap_app_core
   core/delivery_watch.cpp
   core/display_feed.cpp
   core/known_call_download.cpp
+  core/listen_feed.cpp
   core/track_table.cpp
   core/recording_name.cpp
   core/signal_follow.cpp
@@ -32,6 +33,7 @@ add_executable(kz4ap_app_tests
   tests/known_call_download_test.cpp
   tests/app_settings_test.cpp
   tests/signal_follow_test.cpp
+  tests/listen_feed_test.cpp
 )
 target_link_libraries(kz4ap_app_tests PRIVATE kz4ap_app_core nlohmann_json::nlohmann_json GTest::gtest_main)
 gtest_discover_tests(kz4ap_app_tests)
@@ -49,6 +51,8 @@ message(STATUS "Qt ${Qt6Widgets_VERSION} found: building kz4ap-skimmer")
 # The parts with Qt but no window: the known-call list's download (tested below against a local server, no internet) and the
 # settings kept between runs (tested on files in a temporary folder).
 add_library(kz4ap_app_qt STATIC
+  src/audio_output.cpp
+  src/audio_output.hpp
   src/known_call_downloader.cpp
   src/known_call_downloader.hpp
   src/settings_store.cpp
@@ -57,6 +61,16 @@ add_library(kz4ap_app_qt STATIC
 set_target_properties(kz4ap_app_qt PROPERTIES AUTOMOC ON)
 target_include_directories(kz4ap_app_qt PUBLIC src)
 target_link_libraries(kz4ap_app_qt PUBLIC kz4ap_app_core Qt6::Network)
+# Listening through the sound card (audio_output.hpp) needs Qt Multimedia; without it the app builds the same, and listening can
+# write only to a file (--listen-wav).
+find_package(Qt6 QUIET COMPONENTS Multimedia)
+if(Qt6Multimedia_FOUND)
+  message(STATUS "Qt Multimedia found: listening plays through the sound card")
+  target_link_libraries(kz4ap_app_qt PUBLIC Qt6::Multimedia)
+  target_compile_definitions(kz4ap_app_qt PUBLIC KZ4AP_HAVE_QT_MULTIMEDIA)
+else()
+  message(STATUS "Qt Multimedia not found: listening writes only to a file (--listen-wav)")
+endif()
 
 add_executable(kz4ap-skimmer
   src/main.cpp
@@ -72,7 +86,7 @@ add_executable(kz4ap-skimmer
 set_target_properties(kz4ap-skimmer PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
 target_link_libraries(kz4ap-skimmer PRIVATE kz4ap_app_qt Qt6::Widgets)
 
-add_executable(kz4ap_app_qt_tests tests/known_call_downloader_test.cpp tests/settings_store_test.cpp)
+add_executable(kz4ap_app_qt_tests tests/known_call_downloader_test.cpp tests/settings_store_test.cpp tests/audio_output_test.cpp)
 set_target_properties(kz4ap_app_qt_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(kz4ap_app_qt_tests PRIVATE kz4ap_app_qt GTest::gtest)
 # It runs beside kz4ap-skimmer, whose build puts Qt's DLLs there; its tests are listed when ctest runs, after that.
@@ -87,7 +101,9 @@ foreach(target kz4ap_app_qt kz4ap-skimmer kz4ap_app_qt_tests)
   endif()
 endforeach()
 
-# Windows: Qt's DLLs next to the program, so that it runs from the build tree with no change to PATH.
+# Windows: Qt's DLLs next to the program, so that it runs from the build tree with no change to PATH. Of Qt Multimedia's backends
+# only the Windows one (WASAPI, which main.cpp selects): the FFmpeg backend's plugin and libraries (18.9 MB at Qt 6.8.3) play no part in
+# a sound stream.
 if(WIN32)
   get_target_property(KZ4AP_QMAKE Qt6::qmake IMPORTED_LOCATION)
   get_filename_component(KZ4AP_QT_BIN "${KZ4AP_QMAKE}" DIRECTORY)
@@ -95,6 +111,7 @@ if(WIN32)
   if(KZ4AP_WINDEPLOYQT)
     add_custom_command(TARGET kz4ap-skimmer POST_BUILD
       COMMAND "${KZ4AP_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
+              --exclude-plugins ffmpegmediaplugin
               "$<TARGET_FILE:kz4ap-skimmer>"
       COMMENT "Copying Qt's DLLs next to kz4ap-skimmer")
   endif()

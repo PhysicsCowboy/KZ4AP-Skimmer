@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include <numbers>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -316,5 +317,38 @@ TEST_F(ListenTest, WritesAMono16BitWav) {
     EXPECT_EQ(u16(34), 16u);
     EXPECT_EQ(u32(40), 10u);
     const std::vector<std::int16_t> expected = {0, 32767, -32768, 32767, -32768};
+    for (std::size_t i = 0; i < expected.size(); ++i) EXPECT_EQ(static_cast<std::int16_t>(u16(44 + 2 * i)), expected[i]) << i;
+}
+
+// The same file written in pieces (MonoWavWriter): the header's sizes right once closed, and right in between at each rewrite.
+TEST_F(ListenTest, WritesAMono16BitWavInPieces) {
+    const std::vector<float> audio = {0.0f, 0.5f, -0.5f, 0.999f, -1.0f};
+    std::vector<unsigned char> b;
+    auto u16 = [&](std::size_t i) { return static_cast<std::uint32_t>(b[i] | (b[i + 1] << 8)); };
+    auto u32 = [&](std::size_t i) { return u16(i) | (u16(i + 2) << 16); };
+    const auto read = [&] {
+        std::ifstream f(path_, std::ios::binary);
+        b.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    };
+    {
+        MonoWavWriter w(path_, 8000);
+        EXPECT_EQ(w.write(std::span<const float>(audio).first(2), 2.0), 1u);
+        EXPECT_EQ(w.write(std::span<const float>(audio).subspan(2), 2.0), 2u);
+        // A second of audio: the header is rewritten, so the file reads whole while it is still open.
+        const std::vector<float> second(8000, 0.25f);
+        EXPECT_EQ(w.write(second), 0u);
+        EXPECT_EQ(w.samples(), 8005u);
+        read();
+        ASSERT_GE(b.size(), 44u);
+        EXPECT_EQ(u32(40), 16010u);
+        w.close();
+    }
+    read();
+    ASSERT_EQ(b.size(), 44u + 16010u);
+    EXPECT_EQ(u32(4), 36u + 16010u);
+    EXPECT_EQ(u16(22), 1u);
+    EXPECT_EQ(u32(24), 8000u);
+    EXPECT_EQ(u32(40), 16010u);
+    const std::vector<std::int16_t> expected = {0, 32767, -32768, 32767, -32768, 8192};
     for (std::size_t i = 0; i < expected.size(); ++i) EXPECT_EQ(static_cast<std::int16_t>(u16(44 + 2 * i)), expected[i]) << i;
 }

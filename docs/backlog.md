@@ -1781,7 +1781,8 @@ its own plan. Related item above: "Spectrum frames in linear power".
   list's file and download button (`docs/signal-processing.md`, A.12, "The app's modes and list"). Listening to the
   selected station live through the sound card, picked by a click (in the first release since 2026-11-28, owner: "put
   the playing selected station into this release"; design §3, C1); the owner: a clip saved to a WAV file the user then
-  opens is not useful in a release. The survey's other display gaps: calls drawn on the waterfall, done in
+  opens is not useful in a release. Built in `listen-1` (`docs/signal-processing.md`, section 12 and A.15; user guide,
+  "Listening"), tested to a file; the sound device itself still to be tried with the owner's say. The survey's other display gaps: calls drawn on the waterfall, done in
   `app-settings-1` (README, "Calls on the waterfall"), without CW Skimmer's CQ or DE before a label, bold for a call
   seen twice, QRL? and 599 labels or its label filter; a one-signal text
   pane, done in `app-settings-1` (README, "One signal"), still without CW Skimmer's colors by kind, pale low-SNR
