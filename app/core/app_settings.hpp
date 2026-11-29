@@ -55,6 +55,17 @@ struct UserChoices {
     bool spot_all_interfaces = false;
     std::string spot_call;
     bool spot_cq_only = false;
+    // Receiver audio (core/receiver_audio.hpp; kz4ap/audio_input.hpp's ReceiverTuning): the sound device's name exactly as the
+    // system lists it (empty: none chosen, and none is opened), its channel (0 left, 1 right, kAllChannels the mean), the receiver's
+    // audio passband, Hz, its CW pitch, Hz, the lower sideband, and its dial frequency, kHz (0: not known; frequencies are then audio
+    // tones).
+    std::string rx_device;
+    int rx_channel = 0;
+    double rx_passband_lo_hz = 300.0;
+    double rx_passband_hi_hz = 3000.0;
+    double rx_pitch_hz = 600.0;
+    bool rx_lower_sideband = false;
+    double rx_dial_khz = 0.0;
 
     bool operator==(const UserChoices&) const = default;
 };
@@ -77,6 +88,13 @@ struct GivenChoices {
     std::optional<bool> spots_on;
     std::optional<int> spot_port;
     std::optional<std::string> spot_call;
+    std::optional<std::string> rx_device;
+    std::optional<int> rx_channel;
+    std::optional<double> rx_passband_lo_hz;
+    std::optional<double> rx_passband_hi_hz;
+    std::optional<double> rx_pitch_hz;
+    std::optional<bool> rx_lower_sideband;
+    std::optional<double> rx_dial_khz;
 };
 
 // Saved values outside what the controls take (a file edited by hand, a store from another version) go back to their defaults.

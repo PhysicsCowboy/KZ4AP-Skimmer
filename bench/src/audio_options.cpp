@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
+#include <tuple>
 
 namespace kz4ap::bench {
 
@@ -79,15 +80,19 @@ void check_audio_options(const AudioOptions& o, const RecordingReader& reader) {
         throw std::runtime_error("receiver-audio options given for an I/Q recording (two channels): add --audio to read it as audio");
 }
 
-void apply_audio_passband(EngineConfig& config, const AudioOptions& o) {
-    config.passband_lo_hz = o.lower_sideband ? -o.passband_hi_hz : o.passband_lo_hz;
-    config.passband_hi_hz = o.lower_sideband ? -o.passband_lo_hz : o.passband_hi_hz;
+ReceiverTuning receiver_tuning(const AudioOptions& o) {
+    return ReceiverTuning{.passband_lo_hz = o.passband_lo_hz,
+                          .passband_hi_hz = o.passband_hi_hz,
+                          .dial_hz = o.dial_hz,
+                          .pitch_hz = o.pitch_hz,
+                          .lower_sideband = o.lower_sideband};
 }
 
-std::optional<double> audio_center_hz(const AudioOptions& o) {
-    if (!o.dial_hz) return std::nullopt;
-    return o.lower_sideband ? *o.dial_hz + o.pitch_hz : *o.dial_hz - o.pitch_hz;
+void apply_audio_passband(EngineConfig& config, const AudioOptions& o) {
+    std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(receiver_tuning(o));
 }
+
+std::optional<double> audio_center_hz(const AudioOptions& o) { return receiver_center_hz(receiver_tuning(o)); }
 
 std::string describe_audio_input(const RecordingReader& reader, const AudioOptions& o) {
     char line[768];

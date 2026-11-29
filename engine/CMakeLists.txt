@@ -46,6 +46,7 @@ add_library(kz4ap_engine_core OBJECT
   src/resampler.cpp
   src/recording_reader.cpp
   src/audio_input.cpp
+  src/receiver_audio_source.cpp
   src/listen.cpp
   src/live_listen.cpp
   src/spectrum.cpp
@@ -160,6 +161,7 @@ add_executable(kz4ap_engine_tests
   tests/listen_test.cpp
   tests/live_listen_test.cpp
   tests/audio_input_test.cpp
+  tests/receiver_audio_source_test.cpp
   tests/impulse_blanker_test.cpp
   tests/spots_test.cpp
   tests/cluster_session_test.cpp
@@ -172,6 +174,10 @@ gtest_discover_tests(kz4ap_engine_tests)
 # the Windows PC. Labeled measurement: the default test presets exclude it (without KZ4AP_MEASUREMENT the test runs every 4th case).
 add_test(NAME SpotSnr.Measurement COMMAND kz4ap_engine_tests --gtest_filter=SpotSnr.TheEnginesLevelOnAKeyedCarrierOfKnownSnr)
 set_tests_properties(SpotSnr.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMENT=1 LABELS measurement)
+# The live receiver-audio path's CPU per second of stream, printed (docs/signal-processing.md, A.1, "Receiver audio"); KZ4AP_RX_AUDIO_WAV names
+# a receiver-audio WAV for its whole-pipeline part. Labeled measurement (without KZ4AP_MEASUREMENT the test skips).
+add_test(NAME ReceiverAudioCpu.Measurement COMMAND kz4ap_engine_tests --gtest_filter=ReceiverAudioCpu.MsPerSecondOfStream)
+set_tests_properties(ReceiverAudioCpu.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMENT=1 LABELS measurement)
 
 # SdrplaySource against a stand-in for the API's library: where the API's headers are, on Windows, with no service or radio
 # needed.

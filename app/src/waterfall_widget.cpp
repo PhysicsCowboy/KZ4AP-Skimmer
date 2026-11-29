@@ -36,6 +36,13 @@ WaterfallWidget::WaterfallWidget(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_OpaquePaintEvent);
 }
 
+void WaterfallWidget::set_absolute_axis(std::optional<double> origin_hz, const QString& title) {
+    absolute_origin_hz_ = origin_hz;
+    absolute_title_ = title;
+    chrome_stale_ = true;
+    update();
+}
+
 void WaterfallWidget::start(double sample_rate_hz, int fft_bins, std::optional<double> center_hz, double time_origin_s) {
     center_hz_ = center_hz;
     time_origin_s_ = time_origin_s;
@@ -256,18 +263,21 @@ void WaterfallWidget::draw_chrome() {
 
     p.setPen(foreground);
     p.drawText(QRect(plot.left(), 0, plot.width(), kTopTitle), Qt::AlignCenter,
-               center_hz_ ? tr("Frequency (kHz from %1 kHz)").arg(*center_hz_ / 1000.0, 0, 'f', 3) : tr("Frequency (kHz from center)"));
+               absolute_origin_hz_ ? absolute_title_
+               : center_hz_ ? tr("Frequency (kHz from %1 kHz)").arg(*center_hz_ / 1000.0, 0, 'f', 3) : tr("Frequency (kHz from center)"));
 
     // The frequency axis.
     if (started_) {
-        const double lo_khz = axis_.lowest_hz() / 1000.0;
-        const double hi_khz = axis_.highest_hz() / 1000.0;
+        // Ticks from the center, or (set_absolute_axis) the frequency itself, the origin added.
+        const double origin_hz = absolute_origin_hz_.value_or(0.0);
+        const double lo_khz = (origin_hz + axis_.lowest_hz()) / 1000.0;
+        const double hi_khz = (origin_hz + axis_.highest_hz()) / 1000.0;
         const int ticks_bottom = kTopTitle + kTopTicks;
         for (const double khz : round_ticks(lo_khz, hi_khz, plot.width(), 70.0)) {
-            const int x = plot.left() + static_cast<int>(std::lround(axis_.x_for_hz(khz * 1000.0, plot.width())));
+            const int x = plot.left() + static_cast<int>(std::lround(axis_.x_for_hz(khz * 1000.0 - origin_hz, plot.width())));
             p.setPen(foreground);
             p.drawLine(x, ticks_bottom - 4, x, ticks_bottom);
-            const QString label = khz == 0.0 ? QStringLiteral("0") : QString::asprintf("%+g", khz);
+            const QString label = absolute_origin_hz_ ? QString::asprintf("%g", khz) : khz == 0.0 ? QStringLiteral("0") : QString::asprintf("%+g", khz);
             p.drawText(QRect(x - 40, kTopTitle, 80, kTopTicks - 4), Qt::AlignCenter, label);
         }
     }

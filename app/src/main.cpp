@@ -2,6 +2,9 @@
 // decoded text, and saves a radio's raw I/Q.
 #include "main_window.hpp"
 #include "known_call_downloader.hpp"
+#include "plain_window.hpp"
+#include "receiver_audio.hpp"
+#include "sound_card_input.hpp"
 
 #include "kz4ap/decoder_name.hpp"
 #include "kz4ap/file_iq_source.hpp"
@@ -22,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -236,6 +240,45 @@ int main(int argc, char* argv[]) {
                                               QStringLiteral("The call the spots carry as the skimmer's, DX de CALL-# (default: the saved one)."),
                                               QStringLiteral("call"));
     parser.addOptions({spot_server_option, spot_port_option, spot_call_option});
+    // Receiver audio (docs/user-guide.md, "Receiver audio"): the sound device and the receiver's tuning, the plain decoder's window.
+    const QCommandLineOption plain_option(
+        QStringLiteral("plain"),
+        QStringLiteral("Open the plain decoder instead of the skimmer: a small window with the text of one to three signals of a receiver's "
+                       "audio (a WAV file given as the recording, or the sound card with --sound-card), no call list."));
+    const QCommandLineOption sound_card_option(
+        QStringLiteral("sound-card"),
+        QStringLiteral("Start receiver audio from the sound device at once (--audio-device, or the saved one). Not while the SDR runs."));
+    const QCommandLineOption audio_device_option(
+        QStringLiteral("audio-device"),
+        QStringLiteral("The sound input carrying the receiver's audio, by its name exactly as the system lists it (default: the saved one; "
+                       "with none, none is opened)."),
+        QStringLiteral("name"));
+    const QCommandLineOption audio_channel_option(QStringLiteral("audio-channel"),
+                                                  QStringLiteral("Its channel: left, right or both (their mean) (default: the saved one, else left)."),
+                                                  QStringLiteral("channel"));
+    const QCommandLineOption passband_option(QStringLiteral("passband-hz"),
+                                             QStringLiteral("The receiver's audio passband, Hz (default: the saved one, else 300,3000)."),
+                                             QStringLiteral("LO,HI"));
+    const QCommandLineOption radio_pitch_option(
+        QStringLiteral("pitch-hz"),
+        QStringLiteral("The receiver's CW pitch: the audio tone of a station on the dial frequency, 100 to 3000 Hz (default: the saved one, "
+                       "else 600). Not the listening pitch (--pitch)."),
+        QStringLiteral("Hz"));
+    const QCommandLineOption sideband_option(QStringLiteral("sideband"),
+                                             QStringLiteral("The receiver's sideband, usb or lsb (default: the saved one, else usb)."),
+                                             QStringLiteral("usb|lsb"));
+    const QCommandLineOption dial_option(
+        QStringLiteral("dial-khz"),
+        QStringLiteral("The receiver's dial frequency, kHz: calls are listed at RF = dial + (audio - pitch) on USB, dial - (audio - pitch) on "
+                       "LSB (default: the saved one; 0: unknown)."),
+        QStringLiteral("kHz"));
+    const QCommandLineOption fake_audio_option(
+        QStringLiteral("fake-audio-input"),
+        QStringLiteral("For tests: a WAV file stands in for the sound card, played in real time (or at --speed), its one device named "
+                       "\"WAV file (no sound device)\". No sound device is listed or opened."),
+        QStringLiteral("path"));
+    parser.addOptions({plain_option, sound_card_option, audio_device_option, audio_channel_option, passband_option, radio_pitch_option,
+                       sideband_option, dial_option, fake_audio_option});
     parser.addOptions({decoder_option, speed_option, screenshot_option, screenshot_at_option, report_option,
                        quit_at_end_option, quit_at_option, transport_option, threads_option, decoded_option, calls_option, known_calls_option,
                        decoder_only_option, signed_only_option, radio_option,
@@ -343,6 +386,56 @@ int main(int argc, char* argv[]) {
             return usage_error(QStringLiteral("the spot server's call %1: %2").arg(parser.value(spot_call_option), QString::fromStdString(*problem)), quiet);
     }
 
+    // Receiver audio: refused outside what the controls take.
+    if (parser.isSet(audio_device_option)) given.rx_device = parser.value(audio_device_option).trimmed().toStdString();
+    if (parser.isSet(audio_channel_option)) {
+        const QString v = parser.value(audio_channel_option).toLower();
+        if (v == QStringLiteral("left")) given.rx_channel = 0;
+        else if (v == QStringLiteral("right")) given.rx_channel = 1;
+        else if (v == QStringLiteral("both")) given.rx_channel = kz4ap::app::kAllChannels;
+        else return usage_error(QStringLiteral("--audio-channel takes left, right or both, not %1").arg(v), quiet);
+    }
+    if (parser.isSet(passband_option)) {
+        const QStringList parts = parser.value(passband_option).split(QLatin1Char(','));
+        bool ok_lo = false, ok_hi = false;
+        const double lo = parts.size() == 2 ? std::round(parts[0].toDouble(&ok_lo)) : 0.0;
+        const double hi = parts.size() == 2 ? std::round(parts[1].toDouble(&ok_hi)) : 0.0;
+        if (!ok_lo || !ok_hi || !(lo >= 0.0 && hi > lo && hi <= 24000.0))
+            return usage_error(QStringLiteral("--passband-hz takes LO,HI in Hz, 0 <= LO < HI <= 24000, not %1").arg(parser.value(passband_option)), quiet);
+        given.rx_passband_lo_hz = lo;
+        given.rx_passband_hi_hz = hi;
+    }
+    if (parser.isSet(radio_pitch_option)) {
+        given.rx_pitch_hz = listen_number(radio_pitch_option, kz4ap::app::kMinRadioPitchHz, kz4ap::app::kMaxRadioPitchHz);
+        if (!given.rx_pitch_hz) return usage_error(QStringLiteral("the receiver's pitch must be 100 to 3000 Hz, not %1").arg(parser.value(radio_pitch_option)), quiet);
+    }
+    if (parser.isSet(sideband_option)) {
+        const QString v = parser.value(sideband_option).toLower();
+        if (v != QStringLiteral("usb") && v != QStringLiteral("lsb")) return usage_error(QStringLiteral("--sideband takes usb or lsb, not %1").arg(v), quiet);
+        given.rx_lower_sideband = v == QStringLiteral("lsb");
+    }
+    if (parser.isSet(dial_option)) {
+        bool ok = false;
+        const double khz = std::round(parser.value(dial_option).toDouble(&ok) * 1000.0) / 1000.0;
+        if (!ok || !(khz == 0.0 || (khz >= kz4ap::app::kMinDialKhz && khz <= kz4ap::app::kMaxDialKhz)))
+            return usage_error(QStringLiteral("the dial frequency must be 1 to 2 000 000 kHz, or 0 for unknown, not %1").arg(parser.value(dial_option)), quiet);
+        given.rx_dial_khz = khz;
+    }
+    // Each receiver-audio input makes its own backend (sound_card_input.hpp): the system's, or with --fake-audio-input a WAV stand-in.
+    kz4ap::app::AudioInputBackendFactory audio_backends = kz4ap::app::system_audio_input_backends();
+    if (parser.isSet(fake_audio_option)) {
+        const std::filesystem::path fake(parser.value(fake_audio_option).toStdWString());
+        const double fake_speed = given.speed && std::isfinite(*given.speed) ? *given.speed : 1.0;
+        try {
+            kz4ap::app::WavAudioInputBackend check(fake, fake_speed);  // a file it cannot play is refused now
+        } catch (const std::exception& e) {
+            return usage_error(QStringLiteral("--fake-audio-input: %1").arg(QString::fromUtf8(e.what())), quiet);
+        }
+        audio_backends = [fake, fake_speed] {
+            return std::unique_ptr<kz4ap::app::AudioInputBackend>(std::make_unique<kz4ap::app::WavAudioInputBackend>(fake, fake_speed));
+        };
+    }
+
     // The options set the start. --known-calls and --signed-only configure a call list that decoder-only mode does not have, so they
     // are refused with it, and without it they start in skimmer mode whatever was saved; a transport step (mode=skimmer, then
     // known=PATH, list=signed) sets them later. --calls is an output, written at the end as the list then stands: the header alone if the
@@ -389,9 +482,32 @@ int main(int argc, char* argv[]) {
                                .arg(startup.start.listen_pitch_hz),
                            quiet);
 
-    kz4ap::app::MainWindow window(decoder, threads, automation, std::move(startup));
+    if (parser.isSet(plain_option)) {
+        if (parser.isSet(radio_option)) return usage_error(QStringLiteral("--plain runs on receiver audio, not the SDR: it takes no --radio"), quiet);
+        kz4ap::app::PlainAutomation plain_automation;
+        plain_automation.screenshot_path = automation.screenshot_path;
+        plain_automation.screenshot_at_s = automation.screenshot_at_s;
+        plain_automation.report_path = automation.report_path;
+        plain_automation.quit_at_end = automation.quit_at_end;
+        plain_automation.quit_at_s = automation.quit_at_s;
+        plain_automation.speed = startup.start.speed;
+        kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backends);
+        plain.show();
+        if (!parser.positionalArguments().isEmpty()) {
+            plain.open_file(parser.positionalArguments().front());
+        } else if (parser.isSet(sound_card_option)) {
+            plain.start_sound_card();
+        }
+        return QApplication::exec();
+    }
+
+    kz4ap::app::MainWindow window(decoder, threads, automation, std::move(startup), audio_backends);
     window.show();
-    if (parser.isSet(radio_option)) {
+    if (parser.isSet(radio_option) && parser.isSet(sound_card_option)) {
+        return usage_error(QStringLiteral("--radio and --sound-card exclude each other: the SDR and receiver audio share the one antenna"), quiet);
+    } else if (parser.isSet(sound_card_option)) {
+        window.start_receiver_audio();
+    } else if (parser.isSet(radio_option)) {
         window.start_radio();
     } else if (!parser.positionalArguments().isEmpty()) {
         window.open_recording(parser.positionalArguments().front());

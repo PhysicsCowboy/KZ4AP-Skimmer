@@ -1,0 +1,529 @@
+#include "plain_window.hpp"
+
+#include "kz4ap/decoder_name.hpp"
+#include "kz4ap/engine.hpp"
+#include "kz4ap/file_iq_source.hpp"
+#include "kz4ap/receiver_audio_source.hpp"
+#include "kz4ap/spectrum.hpp"
+#include "kz4ap/wav_reader.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTextStream>
+#include <QTimer>
+#include <QToolBar>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <tuple>
+#include <utility>
+#include <variant>
+
+namespace kz4ap::app {
+
+namespace {
+
+// As the skimmer's window (main_window.cpp): the GUI's clock, ms, the text every third tick, the status every twelfth.
+constexpr int kTickMs = 80;
+constexpr int kTextEveryTicks = 3;
+constexpr int kStatusEveryTicks = 12;
+// The waterfall's height to begin with, pixels: about 5 s of rows at 23.4 rows/s. Heuristic: a glance at what is in the passband.
+constexpr int kWaterfallPx = 150;
+
+}  // namespace
+
+PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation automation, Startup startup,
+                         AudioInputBackendFactory backends)
+    : decoder_name_(std::move(decoder_name)),
+      threads_(threads),
+      automation_(std::move(automation)),
+      startup_(std::move(startup)),
+      backends_(std::move(backends)) {
+    setWindowTitle(tr("KZ4AP plain decoder"));
+    resize(1000, 600);
+
+    QToolBar* files = addToolBar(tr("File"));
+    files->setMovable(false);
+    QAction* open = files->addAction(tr("Open WAV..."));
+    open->setToolTip(tr("Decode a WAV file of receiver audio, as it plays in real time"));
+    connect(open, &QAction::triggered, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Open receiver audio"), QString::fromStdString(startup_.start.recording_folder),
+                                                          tr("Receiver audio (*.wav);;All files (*)"));
+        if (!path.isEmpty()) open_file(path);
+    });
+    files->addSeparator();
+    files->addWidget(new QLabel(tr(" Signals: ")));
+    count_box_ = new QComboBox;
+    for (int n = 1; n <= kMaxPlainPanes; ++n) count_box_->addItem(QString::number(n), n);
+    count_box_->setToolTip(tr("How many signals' text to show. A click on the waterfall puts a signal in the pane whose button is set."));
+    files->addWidget(count_box_);
+    connect(count_box_, &QComboBox::currentIndexChanged, this, [this] { set_pane_count(count_box_->currentData().toInt()); });
+
+    bar_ = new ReceiverAudioBar(this, [this] { return backends_()->devices(); }, false);
+    bar_->set_choices(startup_.start);
+    connect(bar_, &ReceiverAudioBar::startStopPressed, this, [this] {
+        if (live_) {
+            stop_all();
+        } else {
+            start_sound_card();
+        }
+    });
+    // The passband and the sideband are the engine's: a new stream. The pitch and the dial only move the automatic pane's aim and the
+    // labels' RF.
+    connect(bar_, &ReceiverAudioBar::passbandChanged, this, [this] { restart(); });
+    connect(bar_, &ReceiverAudioBar::labelsChanged, this, [this] { update_panes(); });
+
+    waterfall_ = new WaterfallWidget;
+    waterfall_->setMinimumHeight(90);
+    connect(waterfall_, &WaterfallWidget::trackClicked, this, [this](std::uint32_t id) { track_clicked(id); });
+    auto* panes = new QWidget;
+    auto* layout = new QVBoxLayout(panes);
+    layout->setContentsMargins(2, 2, 2, 2);
+    auto* group = new QButtonGroup(this);
+    for (int i = 0; i < kMaxPlainPanes; ++i) {
+        Pane& p = panes_[static_cast<std::size_t>(i)];
+        p.frame = new QFrame;
+        p.frame->setFrameShape(QFrame::StyledPanel);
+        auto* v = new QVBoxLayout(p.frame);
+        v->setContentsMargins(4, 2, 4, 2);
+        auto* top = new QHBoxLayout;
+        p.pick = new QRadioButton;
+        p.pick->setToolTip(tr("A click on the waterfall puts that signal in this pane"));
+        group->addButton(p.pick, i);
+        top->addWidget(p.pick);
+        p.header = new QLabel;
+        top->addWidget(p.header, 1);
+        if (i == 0) {
+            p.automatic = new QCheckBox(tr("Nearest the pitch"));
+            p.automatic->setChecked(true);
+            p.automatic->setToolTip(tr("Follow the signal nearest the receiver's CW pitch, within %1 Hz, as the radio's own decoder does: "
+                                       "tune a station to the pitch and its text comes here")
+                                        .arg(kNearPitchHz, 0, 'f', 0));
+            connect(p.automatic, &QCheckBox::toggled, this, [this] { update_panes(); });
+            top->addWidget(p.automatic);
+        }
+        auto* clear = new QPushButton(tr("Clear"));
+        connect(clear, &QPushButton::clicked, this, [this, i] {
+            Pane& pane = panes_[static_cast<std::size_t>(i)];
+            pane.follow.clear();
+            if (pane.automatic) pane.automatic->setChecked(false);
+            update_pane(pane, i);
+            update_markers();
+        });
+        top->addWidget(clear);
+        v->addLayout(top);
+        p.text = new QPlainTextEdit;
+        p.text->setReadOnly(true);
+        p.text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        QFont f = p.text->font();
+        f.setPointSizeF(f.pointSizeF() * 1.4);  // read across the room
+        p.text->setFont(f);
+        v->addWidget(p.text, 1);
+        layout->addWidget(p.frame, 1);
+    }
+    panes_[0].pick->setChecked(true);
+    auto* split = new QSplitter(Qt::Vertical);
+    split->addWidget(waterfall_);
+    split->addWidget(panes);
+    split->setStretchFactor(0, 0);
+    split->setStretchFactor(1, 1);
+    split->setSizes({kWaterfallPx, 400});
+    setCentralWidget(split);
+
+    stream_label_ = new QLabel;
+    cpu_label_ = new QLabel;
+    statusBar()->addWidget(stream_label_);
+    statusBar()->addPermanentWidget(cpu_label_);
+    set_pane_count(1);
+    update_panes();
+    bar_->set_status(tr("Open a WAV file of receiver audio, or start the sound card"));
+
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { close(); });
+    timer_ = new QTimer(this);
+    connect(timer_, &QTimer::timeout, this, [this] { on_tick(); });
+    timer_->start(kTickMs);
+}
+
+PlainWindow::~PlainWindow() {
+    runner_.reset();
+    if (input_) input_->stop();
+    live_inputs().release(LiveInput::ReceiverAudio, this);
+}
+
+void PlainWindow::closeEvent(QCloseEvent* event) {
+    if (!saved_ && startup_.store.enabled()) {
+        saved_ = true;
+        UserChoices now = startup_.start;
+        bar_->write_choices(now);
+        startup_.store.write_choices(choices_to_save(startup_.saved, startup_.start, now, startup_.given));
+    }
+    stop_all();
+    event->accept();
+}
+
+double PlainWindow::pitch_engine_hz() const {
+    const ReceiverTuning t = bar_->tuning();
+    return t.lower_sideband ? -t.pitch_hz : t.pitch_hz;
+}
+
+void PlainWindow::report_problem(const QString& message) {
+    problem_ = message;
+    std::fprintf(stderr, "kz4ap-skimmer: %s\n", message.toLocal8Bit().constData());
+    bar_->set_status(message, true);
+    if (automation_.active()) {
+        QFile report(automation_.report_path);
+        if (!automation_.report_path.isEmpty() && report.open(QIODevice::WriteOnly | QIODevice::Text))
+            QTextStream(&report) << "error: " << message << "\n";
+        QTimer::singleShot(0, qApp, [] { QApplication::exit(1); });
+    } else {
+        QMessageBox::warning(this, tr("KZ4AP plain decoder"), message);
+    }
+}
+
+bool PlainWindow::open_file(const QString& path) {
+    const ReceiverTuning tuning = bar_->tuning();
+    try {
+        check_receiver_tuning(tuning);
+        // The channel the box names; Both reads the left; a file without that channel (Right on a mono file) its first, said below.
+        const std::filesystem::path file(path.toStdWString());
+        const int channels = wav_channels(file);
+        int channel = std::max(0, bar_->channel());
+        channel_note_.clear();
+        if (bar_->channel() == kAllChannels && channels > 1) channel_note_ = tr("the left channel (Both reads the left of a file)");
+        if (channel >= channels) {
+            channel_note_ = tr("its only channel (the file has %1, the Channel box says %2)").arg(channels).arg(QString::fromStdString(channel_name(bar_->channel())));
+            channel = 0;
+        }
+        auto source = std::make_unique<FileIqSource>(
+            file, 0.0, receiver_center_hz(tuning), RecordingOptions{.mirror = tuning.lower_sideband, .input = RecordingInput::Audio, .audio_channel = channel});
+        source->set_speed(automation_.speed);
+        stop_all();
+        capture_.reset();
+        device_.clear();
+        file_ = path;
+        startup_.start.recording_folder = QFileInfo(path).absolutePath().toStdString();
+        start_stream(std::move(source), tuning, false);
+        bar_->set_status(channel_note_.isEmpty() ? tr("Playing %1").arg(QFileInfo(path).fileName())
+                                                 : tr("Playing %1, %2").arg(QFileInfo(path).fileName(), channel_note_));
+        return true;
+    } catch (const std::exception& e) {
+        report_problem(tr("Cannot open %1: %2").arg(path, QString::fromStdString(e.what())));
+        return false;
+    }
+}
+
+bool PlainWindow::start_sound_card() {
+    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio, this)) {
+        report_problem(tr("Receiver audio did not start: %1").arg(QString::fromStdString(*why)));
+        return false;
+    }
+    const ReceiverTuning tuning = bar_->tuning();
+    try {
+        check_receiver_tuning(tuning);
+    } catch (const std::exception& e) {
+        report_problem(tr("Receiver audio did not start: %1").arg(QString::fromStdString(e.what())));
+        return false;
+    }
+    stop_all();
+    if (!input_) {
+        input_ = std::make_unique<SoundCardInput>(backends_);
+        connect(input_.get(), &SoundCardInput::failed, this, [this](const QString& why) { problem_ = why; });
+    }
+    auto opened = input_->start(bar_->device_name(), bar_->channel());
+    if (const std::string* why = std::get_if<std::string>(&opened)) {
+        report_problem(tr("Receiver audio did not start: %1").arg(QString::fromStdString(*why)));
+        return false;
+    }
+    const SoundCardInput::Opened& o = std::get<SoundCardInput::Opened>(opened);
+    capture_ = o.capture;
+    buffer_s_ = o.buffer_s;
+    clock_.start();
+    delivery_clock_ = DeliveryClock{};
+    file_.clear();
+    channel_note_.clear();
+    device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(bar_->channel())).toLower())
+                  .arg(o.format.rate / 1000.0);
+    live_ = true;
+    live_inputs().claim(LiveInput::ReceiverAudio, this);
+    bar_->set_running(true);
+    start_stream(std::make_unique<ReceiverAudioSource>(o.capture, tuning, o.device), tuning, true);
+    bar_->set_status(tr("From %1").arg(device_));
+    return true;
+}
+
+void PlainWindow::restart() {
+    if (live_) {
+        start_sound_card();
+    } else if (!file_.isEmpty()) {
+        open_file(file_);
+    }
+}
+
+void PlainWindow::stop_all(const QString& why) {
+    runner_.reset();
+    feed_.reset();
+    if (input_) input_->stop();
+    if (live_) live_inputs().release(LiveInput::ReceiverAudio, this);
+    live_ = false;
+    bar_->set_running(false);
+    if (!why.isEmpty()) bar_->set_status(why, true);
+}
+
+void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverTuning& tuning, bool live) {
+    runner_.reset();
+    const int rate = source->sample_rate();
+    const int fft_size = choose_fft_size(rate);
+    tuning_ = tuning;
+    view_ = passband_view(rate, fft_size, tuning.passband_lo_hz, tuning.passband_hi_hz, tuning.lower_sideband);
+    table_ = TrackTable{};
+    table_.set_keep_retired(!automation_.report_path.isEmpty());
+    table_.set_plausible_only(front_end_from_name(decoder_name_) == FrontEnd::Segmental);
+    for (int i = 0; i < kMaxPlainPanes; ++i) {
+        panes_[static_cast<std::size_t>(i)].follow.clear();
+        panes_[static_cast<std::size_t>(i)].shown.clear();
+        panes_[static_cast<std::size_t>(i)].text->clear();
+    }
+    waterfall_->start(view_.columns * view_.bin_hz, view_.columns, std::nullopt, 0.0);
+    waterfall_->set_absolute_axis(view_.center_audio_hz, tuning.lower_sideband ? tr("Audio frequency (kHz; lower sideband: RF falls to the right)")
+                                                                              : tr("Audio frequency (kHz)"));
+    ended_ = false;
+    problem_.clear();
+    delivery_ = DeliveryWatch{};
+    setWindowTitle(tr("KZ4AP plain decoder - %1").arg(QString::fromStdString(source->description())));
+    const double hop_s = (fft_size / 2.0) / rate;
+    feed_ = std::make_unique<DisplayFeed>(frames_per_row_for(kRowPeriodS, hop_s));
+    DisplayFeed* feed = feed_.get();
+    EngineConfig config = engine_config_for_decoder(decoder_name_);
+    config.worker_threads = threads_;
+    std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(tuning);
+    (void)live;
+    runner_ = std::make_unique<StreamRunner>(std::move(source), std::move(config), [feed](const Event& event) { feed->on_event(event); });
+    update_panes();
+}
+
+void PlainWindow::set_pane_count(int count) {
+    pane_count_ = std::clamp(count, 1, kMaxPlainPanes);
+    for (int i = 0; i < kMaxPlainPanes; ++i) panes_[static_cast<std::size_t>(i)].frame->setVisible(i < pane_count_);
+    // The button for clicks stays on a pane in view.
+    bool any = false;
+    for (int i = 0; i < pane_count_; ++i) any = any || panes_[static_cast<std::size_t>(i)].pick->isChecked();
+    if (!any) panes_[0].pick->setChecked(true);
+    for (int i = 0; i < kMaxPlainPanes; ++i) panes_[static_cast<std::size_t>(i)].pick->setVisible(pane_count_ > 1);
+}
+
+void PlainWindow::track_clicked(std::uint32_t id) {
+    int index = 0;
+    for (int i = 0; i < pane_count_; ++i)
+        if (panes_[static_cast<std::size_t>(i)].pick->isChecked()) index = i;
+    Pane& pane = panes_[static_cast<std::size_t>(index)];
+    if (!pane.follow.follow(table_, id)) return;
+    if (pane.automatic) pane.automatic->setChecked(false);  // a signal picked by hand stays
+    pane.shown.clear();
+    // The next click fills the next pane in view.
+    if (pane_count_ > 1) panes_[static_cast<std::size_t>((index + 1) % pane_count_)].pick->setChecked(true);
+    update_pane(pane, index);
+    update_markers();
+}
+
+void PlainWindow::on_tick() {
+    ++ticks_;
+    if (!runner_ || !feed_) return;
+    const StreamStatus status = runner_->status();
+    DisplayBatch batch = feed_->drain();
+    std::vector<WaterfallRow> rows;
+    rows.reserve(batch.rows.size());
+    for (const WaterfallRow& row : batch.rows) rows.push_back(view_.cut(row));
+    waterfall_->add_rows(std::move(rows));
+    table_.advance(status.stream_s);
+    if (live_ && capture_) {
+        delivery_.update(capture_->received(), status.wall_s);
+        delivery_clock_.update(capture_->received(), capture_->audio_rate(), clock_.elapsed() / 1000.0, buffer_s_);
+    }
+    for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { table_.apply(event); }, update);
+    const bool ended = status.state == StreamStatus::State::Finished || status.state == StreamStatus::State::Failed;
+    if (ended && !ended_) {
+        ended_ = true;
+        table_.end_of_stream();
+        if (status.state == StreamStatus::State::Failed) {
+            const QString why = QString::fromStdString(status.error);
+            if (input_) input_->stop();
+            if (live_) live_inputs().release(LiveInput::ReceiverAudio, this);
+            live_ = false;
+            bar_->set_running(false);
+            problem_ = why;
+            bar_->set_status(tr("Stopped: %1").arg(why), true);
+        } else {
+            bar_->set_status(tr("%1 played to its end").arg(QFileInfo(file_).fileName()));
+        }
+    }
+    if (ticks_ % kTextEveryTicks == 0 || ended) {
+        update_panes();
+        update_markers();
+    }
+    if (ticks_ % kStatusEveryTicks == 0 || ended) update_status(status);
+    run_automation(status);
+}
+
+void PlainWindow::update_panes() {
+    if (panes_[0].automatic && panes_[0].automatic->isChecked()) {
+        if (const std::optional<std::uint32_t> id = auto_pick(table_, panes_[0].follow, pitch_engine_hz())) {
+            panes_[0].follow.follow(table_, *id);
+            panes_[0].shown.clear();
+        }
+    }
+    for (int i = 0; i < kMaxPlainPanes; ++i) {
+        Pane& p = panes_[static_cast<std::size_t>(i)];
+        p.follow.update(table_);
+        update_pane(p, i);
+    }
+}
+
+void PlainWindow::update_pane(Pane& p, int index) {
+    if (!p.follow.active()) {
+        p.header->setText(index == 0 && p.automatic->isChecked()
+                              ? tr("Waiting for a signal within %1 Hz of the %2 Hz pitch").arg(kNearPitchHz, 0, 'f', 0).arg(bar_->tuning().pitch_hz, 0, 'f', 0)
+                              : tr("Click a signal on the waterfall"));
+        if (!p.text->toPlainText().isEmpty()) p.text->clear();
+        p.shown.clear();
+        return;
+    }
+    const double audio = view_.audio_hz(p.follow.freq_hz());
+    const std::optional<double> center = receiver_center_hz(bar_->tuning());
+    QString where = tr("%1 Hz").arg(audio, 0, 'f', 0);
+    if (center) where += tr(" (RF %1 kHz)").arg((*center + p.follow.freq_hz()) / 1000.0, 0, 'f', 3);
+    const QString speed = p.follow.wpm() > 0 ? tr("%1 WPM").arg(p.follow.wpm(), 0, 'f', 1) : tr("- WPM");
+    p.header->setText(tr("%1, %2, %3").arg(where, speed, p.follow.live() ? tr("live") : tr("ended")));
+    const QString text = QString::fromStdString(p.follow.text());
+    if (text == p.shown) return;
+    QScrollBar* scroll = p.text->verticalScrollBar();
+    const bool at_end = scroll->value() >= scroll->maximum();
+    const int was = scroll->value();
+    p.text->setPlainText(text);
+    scroll->setValue(at_end ? scroll->maximum() : was);
+    p.shown = text;
+}
+
+void PlainWindow::update_markers() {
+    std::vector<WaterfallWidget::Marker> markers;
+    for (const TrackRow& row : table_.rows()) {
+        bool selected = false;
+        for (int i = 0; i < pane_count_; ++i) selected = selected || panes_[static_cast<std::size_t>(i)].follow.row_id() == row.id;
+        markers.push_back({row.id, view_.widget_hz(row.freq_hz), row.live(), selected});
+    }
+    waterfall_->set_markers(std::move(markers));
+}
+
+void PlainWindow::update_status(const StreamStatus& status) {
+    QString line = tr("Stream %1 s").arg(status.stream_s, 0, 'f', 1);
+    if (live_ && capture_) {
+        const int rate = capture_->audio_rate();
+        for (const std::string& w : sound_card_warnings(delivery_.stalled(), delivery_.silent_s(), capture_->received(), capture_->trailing_zeros(),
+                                                        rate, delivery_clock_))
+            line += QStringLiteral("; ") + QString::fromStdString(w);
+        line += tr("; from %1, buffer %2 s").arg(device_).arg(buffer_s_, 0, 'f', 2);
+        if (capture_->overruns() > 0)
+            line += tr("; lost %1 s in %2 gaps (the pipeline fell behind)")
+                        .arg(static_cast<double>(capture_->dropped()) / capture_->audio_rate(), 0, 'f', 2)
+                        .arg(capture_->overruns());
+    } else if (!file_.isEmpty()) {
+        line += tr("; %1").arg(QFileInfo(file_).fileName());
+        if (!channel_note_.isEmpty()) line += tr(", %1").arg(channel_note_);
+    }
+    line += tr("; SNRs and levels are receiver-audio values");
+    stream_label_->setText(line);
+    // s of stream: the first seconds' replays read high (as the skimmer's window). Heuristic.
+    constexpr double kCpuShownFromS = 10.0;
+    if (status.stream_s >= kCpuShownFromS)
+        cpu_label_->setText(tr("CPU %1 ms per s of stream").arg(1000.0 * status.thread_cpu_s / status.stream_s, 0, 'f', 1));
+}
+
+QString PlainWindow::status_text() const { return stream_label_->text(); }
+
+void PlainWindow::run_automation(const StreamStatus& status) {
+    if (!automation_.active()) return;
+    const bool ended = ended_ || status.state == StreamStatus::State::Stopped;
+    if (!automation_.screenshot_path.isEmpty() && !screenshot_done_ && (status.stream_s >= automation_.screenshot_at_s || ended)) {
+        update_panes();
+        update_markers();
+        update_status(status);
+        QApplication::processEvents();
+        grab().save(automation_.screenshot_path);
+        screenshot_done_ = true;
+    }
+    const bool quit_now = (automation_.quit_at_end && ended) || (automation_.quit_at_s && status.stream_s >= *automation_.quit_at_s);
+    if ((quit_now || ended) && !report_done_ && !automation_.report_path.isEmpty()) write_report(status);
+    if (quit_now) QApplication::exit(status.state == StreamStatus::State::Failed ? 1 : 0);
+}
+
+void PlainWindow::write_report(const StreamStatus& status) {
+    report_done_ = true;
+    QFile file(automation_.report_path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    QTextStream out(&file);
+    out << "window: plain decoder\n";
+    out << "decoder: " << QString::fromStdString(decoder_name_) << "\n";
+    out << "input: " << (capture_ ? QStringLiteral("receiver audio (sound card): %1").arg(device_) : QStringLiteral("receiver audio (file): %1").arg(QDir::toNativeSeparators(file_))) << "\n";
+    out << "receiver_passband_hz: " << tuning_.passband_lo_hz << "," << tuning_.passband_hi_hz << "\n";
+    out << "receiver_pitch_hz: " << tuning_.pitch_hz << "\n";
+    out << "receiver_sideband: " << (tuning_.lower_sideband ? "lsb" : "usb") << "\n";
+    out << "receiver_dial_khz: " << (tuning_.dial_hz ? QString::number(*tuning_.dial_hz / 1000.0, 'f', 3) : QStringLiteral("none")) << "\n";
+    out << "receiver_snr: receiver-audio values, after the receiver's gain, filter and AGC: not comparable with SDR I/Q's\n";
+    out << "state: " << static_cast<int>(status.state) << (status.error.empty() ? QString() : QStringLiteral(" (%1)").arg(QString::fromStdString(status.error))) << "\n";
+    out << "stream_s: " << status.stream_s << "\n";
+    out << "wall_s: " << status.wall_s << "\n";
+    out << "threads: " << threads_ << "\n";
+    out << "channel_seconds: " << status.channel_seconds << "\n";
+    out << "pipeline_thread_cpu_s: " << status.thread_cpu_s << "\n";
+    out << "pipeline_cpu_ms_per_stream_s: "
+        << (status.stream_s > 0 ? QString::number(1000.0 * status.thread_cpu_s / status.stream_s, 'f', 3) : QStringLiteral("none")) << "\n";
+    out << "pipeline_cpu_ms_per_channel_s: "
+        << (status.channel_seconds > 0 ? QString::number(1000.0 * status.thread_cpu_s / status.channel_seconds, 'f', 3) : QStringLiteral("none")) << "\n";
+    if (capture_) {
+        out << "receiver_audio_rate_hz: " << capture_->audio_rate() << "\n";
+        out << "receiver_audio_received_samples: " << capture_->received() << "\n";
+        out << "receiver_audio_lost_samples: " << capture_->dropped() << "\n";
+        out << "receiver_audio_overruns: " << capture_->overruns() << "\n";
+        out << "receiver_audio_silent_s: " << delivery_.silent_s() << "\n";
+        out << "receiver_audio_buffer_s: " << QString::number(buffer_s_, 'f', 3) << "\n";
+        out << "receiver_audio_zeros_s: " << QString::number(static_cast<double>(capture_->trailing_zeros()) / capture_->audio_rate(), 'f', 2) << "\n";
+        out << "receiver_audio_gaps_lost_s: " << QString::number(delivery_clock_.lost_s(), 'f', 3) << "\n";
+        const std::optional<double> ppm = delivery_clock_.rate_ppm();
+        out << "receiver_audio_clock_ppm: " << (ppm ? QString::number(*ppm, 'f', 1) : QStringLiteral("none")) << " over " << QString::number(delivery_clock_.span_s(), 'f', 1) << " s\n";
+    }
+    out << "problem: " << problem_ << "\n";
+    for (int i = 0; i < pane_count_; ++i) {
+        const Pane& p = panes_[static_cast<std::size_t>(i)];
+        if (!p.follow.active()) continue;
+        out << "pane " << i + 1 << ": " << QString::number(view_.audio_hz(p.follow.freq_hz()), 'f', 1) << " Hz audio, "
+            << QString::number(p.follow.wpm(), 'f', 1) << " WPM: " << QString::fromStdString(p.follow.text()) << "\n";
+    }
+    for (const TrackRow& row : table_.retired())
+        out << "row " << row.id << " (ended) " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio: " << QString::fromStdString(row.text()) << "\n";
+    for (const TrackRow& row : table_.rows())
+        out << "row " << row.id << " " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio: " << QString::fromStdString(row.text()) << "\n";
+}
+
+}  // namespace kz4ap::app

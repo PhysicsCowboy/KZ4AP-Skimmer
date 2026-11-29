@@ -51,6 +51,13 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     c.spot_all_interfaces = true;
     c.spot_call = "N0CALL/P";
     c.spot_cq_only = true;
+    c.rx_device = "Line In (USB Audio CODEC) é";
+    c.rx_channel = -1;
+    c.rx_passband_lo_hz = 200.0;
+    c.rx_passband_hi_hz = 800.0;
+    c.rx_pitch_hz = 500.0;
+    c.rx_lower_sideband = true;
+    c.rx_dial_khz = 7030.125;
     store.write_choices(c);
     store.write_layout(QStringLiteral("geometry"), QByteArray("\x01\x02\x00\xff", 4));
     const SettingsStore again(store.path());

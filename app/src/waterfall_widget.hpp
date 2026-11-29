@@ -38,6 +38,9 @@ public:
     // (a stream begun part way into a recording).
     void start(double sample_rate_hz, int fft_bins, std::optional<double> center_hz = std::nullopt, double time_origin_s = 0.0);
     void add_rows(std::vector<WaterfallRow>&& rows);
+    // The axis labeled with frequencies themselves, kHz, origin_hz + the frequency from the center (the plain decoder's audio), under
+    // this title; none: kHz from the center, as by default.
+    void set_absolute_axis(std::optional<double> origin_hz, const QString& title);
     void set_markers(std::vector<Marker> markers);
     // Calls written on the picture, each just right of its frequency at the top, most important first: lanes of labels without
     // overlap (place_labels); what fits in none is left out. Empty in decoder-only mode.
@@ -89,6 +92,8 @@ private:
     FrequencyAxis axis_;
     bool started_ = false;
     std::optional<double> center_hz_;
+    std::optional<double> absolute_origin_hz_;
+    QString absolute_title_;
     double time_origin_s_ = 0.0;
     DbScale scale_;
     bool auto_floor_ = true;

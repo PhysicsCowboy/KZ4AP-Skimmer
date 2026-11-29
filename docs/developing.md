@@ -118,9 +118,18 @@ the owner runs them.
     defaults.
 20. `kz4ap-listen.exe IN.wav OUT.wav --khz F --start S --seconds 30` writes a
     clip; `kz4ap-resample.exe IN.wav OUT.wav` writes a copy.
-21. Receiver audio (when built; *his say*: it opens a sound device): a
-    one-channel receiver-audio input decodes as the user guide describes.
-22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
+21. Receiver audio (*his say*: it opens a sound device). The receiver's line
+    out into the sound card's line in; `kz4ap-skimmer --plain`; **List
+    devices**, pick the receiver's input by its exact name; set **Channel**
+    (a K3: main receiver left), **CW pitch** to the radio's, **Sideband**,
+    **Dial** in kHz, and the passband to a narrow CW filter's edges if one is
+    in; **Start receiver audio**. The line names the device, channel and rate
+    and reports no lost audio; the first pane's text matches the ear for the
+    station tuned to the pitch. In the skimmer's window the same rows decode
+    the passband and list calls at their RF; **Start radio** is then refused
+    with the one-antenna message, and so is a second **Start receiver audio**
+    in a plain window. Unplug the device while running: the line says it
+    stopped and why.22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
     settings and the downloaded list; nothing else is left.
 
 ## Tests

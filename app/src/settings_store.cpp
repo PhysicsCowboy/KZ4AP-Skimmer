@@ -80,6 +80,13 @@ UserChoices SettingsStore::read_choices() const {
     c.spot_all_interfaces = read_bool(s, QStringLiteral("spots/all_interfaces"), c.spot_all_interfaces);
     c.spot_call = s.value(QStringLiteral("spots/call")).toString().toStdString();
     c.spot_cq_only = read_bool(s, QStringLiteral("spots/cq_only"), c.spot_cq_only);
+    c.rx_device = s.value(QStringLiteral("receiver_audio/device")).toString().toStdString();
+    c.rx_channel = read_int(s, QStringLiteral("receiver_audio/channel"), c.rx_channel);
+    c.rx_passband_lo_hz = read_double(s, QStringLiteral("receiver_audio/passband_lo_hz"), c.rx_passband_lo_hz);
+    c.rx_passband_hi_hz = read_double(s, QStringLiteral("receiver_audio/passband_hi_hz"), c.rx_passband_hi_hz);
+    c.rx_pitch_hz = read_double(s, QStringLiteral("receiver_audio/pitch_hz"), c.rx_pitch_hz);
+    c.rx_lower_sideband = s.value(QStringLiteral("receiver_audio/sideband")).toString() == QStringLiteral("lsb");
+    c.rx_dial_khz = read_double(s, QStringLiteral("receiver_audio/dial_khz"), c.rx_dial_khz);
     return sanitized(std::move(c));
 }
 
@@ -124,6 +131,13 @@ void SettingsStore::write_choices(const UserChoices& c) const {
     s.setValue(QStringLiteral("spots/all_interfaces"), c.spot_all_interfaces ? QStringLiteral("true") : QStringLiteral("false"));
     s.setValue(QStringLiteral("spots/call"), QString::fromStdString(c.spot_call));
     s.setValue(QStringLiteral("spots/cq_only"), c.spot_cq_only ? QStringLiteral("true") : QStringLiteral("false"));
+    s.setValue(QStringLiteral("receiver_audio/device"), QString::fromStdString(c.rx_device));
+    s.setValue(QStringLiteral("receiver_audio/channel"), c.rx_channel);
+    s.setValue(QStringLiteral("receiver_audio/passband_lo_hz"), QString::number(c.rx_passband_lo_hz, 'f', 0));
+    s.setValue(QStringLiteral("receiver_audio/passband_hi_hz"), QString::number(c.rx_passband_hi_hz, 'f', 0));
+    s.setValue(QStringLiteral("receiver_audio/pitch_hz"), QString::number(c.rx_pitch_hz, 'f', 0));
+    s.setValue(QStringLiteral("receiver_audio/sideband"), c.rx_lower_sideband ? QStringLiteral("lsb") : QStringLiteral("usb"));
+    s.setValue(QStringLiteral("receiver_audio/dial_khz"), QString::number(c.rx_dial_khz, 'f', 3));
 }
 
 QByteArray SettingsStore::read_layout(const QString& name) const {
