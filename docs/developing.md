@@ -46,6 +46,81 @@ Linux, or set `KZ4AP_SDRPLAY_INCLUDE_DIR`); turn it off with
 the environment variable `KZ4AP_SDRPLAY_DLL` names another one. Without the
 headers everything builds, and the app says so when asked for the radio.
 
+## Packaging
+
+On Windows, with Qt found (the app is built), the `package` target writes the
+release package, a portable ZIP (no installer, no registry):
+
+    cmake --build --preset windows --target package
+
+gives `build/windows/KZ4AP-Skimmer-<version>-win64.zip`, the version being
+`project()`'s in the top `CMakeLists.txt` (the same string the spot server's
+`sh/version` and the list download's User-Agent carry). Its one folder,
+`KZ4AP-Skimmer-<version>-win64`, holds `kz4ap-skimmer.exe`, `kz4ap-listen.exe`
+and `kz4ap-resample.exe`, the Qt DLLs and plugins the app needs (windeployqt,
+with the build's options and, for the package, no image-format, icon-engine,
+touch or style plugins and no DXC shader compiler), Qt's offscreen platform
+(for scripted runs), the Visual C++ runtime DLLs, `README.md`,
+`docs/user-guide.md`, `LICENSE` and `LICENSE-EXCEPTION.md`. The rules are in
+`cmake/packaging.cmake`. The package step fails if the folder would hold the
+SDRplay API's DLL (the program loads it from the user's own SDRplay install)
+or a known-call list (`MASTER.*`, any `.scp` or `.dta`):
+`cmake/check_package_contents.cmake`, itself tested by the ctest test
+`Package.ContentsCheck`.
+
+## Release hand test
+
+Before a release, on the unzipped package, on a Windows machine with the
+SDRplay API installed. Items marked *his say* touch hardware and run only when
+the owner runs them.
+
+1. Unzip into a new folder; double-click `kz4ap-skimmer.exe`: the window opens
+   idle, with no error box.
+2. `kz4ap-skimmer.exe --help` (from a command prompt) lists the options and
+   the settings file's path.
+3. **Open...** a recording: the waterfall fills, tracks appear in the track
+   list, calls in the call list, call labels on the waterfall.
+4. Click a marker, a track row and a call: the text pane follows each.
+5. Transport: Pause, Restart, Speed 1x to Max, drag Position; the decoders
+   start afresh after a seek.
+6. Waterfall: Auto floor on and off, Floor and Range change the colors.
+7. Mode *Decoder only*: no call list or call labels; back to *Skimmer*: they
+   return. List *Signed calls only* thins the list.
+8. Known calls: **Open list...** a MASTER.SCP file; **No list**; a MASTER.DTA
+   is refused with a reason.
+9. **Download MASTER.SCP**: it downloads, the Known calls line shows the count,
+   and the file is in `%LOCALAPPDATA%\kz4ap-skimmer`.
+10. Listening (*his say*: the sound card): tick **Listen** on a recording at
+    1x; click another signal and the sound follows; Pitch, Filter and Volume
+    change it; untick and the sound device closes.
+11. `--listen-wav OUT.wav` writes the sound to a file instead (no sound
+    device).
+12. Spot server: **Settings...**, enter a call, tick **Spot server**; the line
+    shows the port.
+13. A logging program (N1MM Logger+, DXLog or Log4OM) with a telnet cluster at
+    127.0.0.1 port 7300 connects, logs in and shows spots in its band map;
+    `sh/dx` and `sh/version` answer in a telnet client.
+14. With the port taken by another program, the box stays clear and the line
+    says so.
+15. SDR (*his say*): **Radio serial** empty, **Start radio** lists the radios
+    and opens none; with the serial, the waterfall runs live, no ADC OVERLOAD.
+16. SDR (*his say*): **Record**, then **Stop recording**; the file opens
+    again with **Open...**.
+17. On a machine without the SDRplay API, Start radio says the radio is not
+    available and nothing else breaks.
+18. Settings kept: change the Mode, the list, the Speed, the waterfall's scale,
+    Listen's controls, the spot server's settings and the window's layout;
+    quit and start again: all are as left.
+19. `--no-settings` starts at the defaults and leaves the saved file alone;
+    deleting `%LOCALAPPDATA%\kz4ap-skimmer\settings.ini` restores the
+    defaults.
+20. `kz4ap-listen.exe IN.wav OUT.wav --khz F --start S --seconds 30` writes a
+    clip; `kz4ap-resample.exe IN.wav OUT.wav` writes a copy.
+21. Receiver audio (when built): a one-channel receiver-audio input decodes as
+    the user guide describes.
+22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
+    settings and the downloaded list; nothing else is left.
+
 ## Tests
 
 `ctest --preset windows` (or `linux`) runs the C++ tests (GoogleTest) except

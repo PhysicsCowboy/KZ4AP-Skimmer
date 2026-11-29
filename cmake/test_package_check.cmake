@@ -1,0 +1,28 @@
+# Test of check_package_contents.cmake (CHECK): passes on a clean folder, fails on each forbidden file. Folders under WORK.
+# cmake -DWORK=<scratch folder> -DCHECK=<check_package_contents.cmake> -P <this file>
+function(run_check dir expect_ok)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -DDIR=${dir} -P "${CHECK}" RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
+  if(expect_ok AND NOT result EQUAL 0)
+    message(FATAL_ERROR "the check refused a clean folder: ${dir}")
+  elseif(NOT expect_ok AND result EQUAL 0)
+    message(FATAL_ERROR "the check passed a folder with a forbidden file: ${dir}")
+  endif()
+endfunction()
+
+file(REMOVE_RECURSE "${WORK}")
+set(clean "${WORK}/clean")
+file(WRITE "${clean}/kz4ap-skimmer.exe" "")
+file(WRITE "${clean}/docs/user-guide.md" "")
+file(WRITE "${clean}/platforms/qwindows.dll" "")
+run_check("${clean}" TRUE)
+
+set(index 0)
+foreach(bad sdrplay_api.dll SDRplay_API.DLL sub/sdrplay_api_x64.dll MASTER.SCP master.dta Master.txt docs/calls.scp lists/K.DTA)
+  math(EXPR index "${index} + 1")
+  set(dir "${WORK}/bad${index}")
+  file(COPY "${clean}/" DESTINATION "${dir}")
+  file(WRITE "${dir}/${bad}" "")
+  run_check("${dir}" FALSE)
+endforeach()
+file(REMOVE_RECURSE "${WORK}")
+message(STATUS "check_package_contents: clean folder passed, ${index} forbidden files refused")
