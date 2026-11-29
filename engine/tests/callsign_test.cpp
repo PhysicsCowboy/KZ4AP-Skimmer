@@ -941,7 +941,7 @@ TEST(CallSearch, AKnownCallNeedsOneFramedReadingOrTwoBareAndSpecialFormsNeedTheL
     EXPECT_EQ(s.row("OL50HQ"), nullptr);
 }
 
-TEST(CallSearch, WithAListAWordNamedOncePassesOnlyListed) {
+TEST(CallSearch, AWordNamedOncePassesAtPointsNamedListedOrNot) {
     // At the default points_named (2), a listed call named once passes as framed (points_known), an unlisted one does not, with or
     // without a list. With points_named at 1 (not the default since rob-1) the named word passes alone, listed or not, with a list or
     // without (named_listed_only, which refused it for an unlisted call with a list loaded, is removed: call-prune-2).
@@ -1188,7 +1188,7 @@ TEST(CallSearch, ACallThatStartsAnotherIsHeldAsAVariant) {
     EXPECT_NE(free.row("KX9FKX"), nullptr);
 }
 
-TEST(CallSearch, ALocalDefeatDoesNotWithdrawACallThatStandsElsewhere) {
+TEST(CallSearch, ALocalDefeatWithdrawsOnlyWhenNotPooled) {
     // Review 5: a call doubled and signed at 1 kHz left the list for a misreading at 2 kHz, 60 s later. Pooled (the default), the
     // call stays (APooledCallBeatenAtOnePlaceStaysIfItPassesElsewhere); with pool_places 0 any local defeat withdraws it
     // (withdraw_own_place, the rule for that case, removed: call-prune-2).

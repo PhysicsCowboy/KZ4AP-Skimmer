@@ -6355,7 +6355,7 @@ login questions, `SETT:`) is skipped wherever it stands (checkpoint 5's review; 
 
 **Signed (`is_signed`).** A row is *signed* when `CallRow::framed` is true: some reading of the call, at any place and time since its
 first, had the role *signed* (`Role::Sender`, the rule above), whether or not a variant held the call where it was read; once true it
-stays. It is not the report test's *framed* of an occurrence: a call sent twice, or one named by another, is framed there but not
+stays. It is not the report test's *framed* of an occurrence: a call named by another is framed there but not
 signed. A heuristic, a choice made here (2026-11-18): it reuses the Role rule unchanged, since its word lists are what the stage
 already calls signed (the list's How column showed it before); every reading counts, not only those the pooled points count, so that a
 row never leaves the signed list again. The cost (a conjecture, not measured): a reading that signs at a place where a better-supported
@@ -6495,7 +6495,7 @@ between runs with the app's other settings (README, "Settings kept between runs"
   window. Not taken: `patt3ch.lst`, which is unpublished in form and comes with their program; the requirement of CQ or TEST, RBN's alone.
 - *manta.* Refusal of exact non-call words only (`DJ5NN` stays), unallocated prefixes refused, a list that does not exempt from context, a 300 Hz bucket,
   arbitration by withholding a better-supported rival's confusable. Taken as these. Not taken: repetition counted only across messages 3 words or 60 s apart
-  (CW Skimmer counts repeats in its buffer; sent twice in a row counts here as context); manta's beacon exemption, a cautionary 29 false spots in a night.
+  (CW Skimmer counts repeats in its buffer; sent twice in a row counted here as context until `call-prune-2`); manta's beacon exemption, a cautionary 29 false spots in a night.
 - *ITU Radio Regulations.* 19.68 and Appendix 42 as read on Wikipedia's ITU prefix table on 2026-10-31, the three additions from amateur use (*sourced*).
 - *The design spec, section 6:* never match against the Reverse Beacon Network (owner, 2026-10-14). Nothing here reads from it.
 
