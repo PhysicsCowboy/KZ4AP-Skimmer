@@ -175,9 +175,13 @@ TEST(AppSettings, SpotServerChoicesFollowTheSameRules) {
 
     UserChoices c;
     c.spot_port = 0;
-    c.spot_call = " n0call-# ";
+    c.spot_call = " n0call-2 ";
     EXPECT_EQ(sanitized(c).spot_port, 7300);
-    EXPECT_EQ(sanitized(c).spot_call, "N0CALL");
+    EXPECT_EQ(sanitized(c).spot_call, "N0CALL-2");  // trimmed, upper case, the SSID kept
+    c.spot_call = "N0CALL-#";
+    EXPECT_EQ(sanitized(c).spot_call, "");  // refused, not cut
+    c.spot_call = "ABCDEFGHIJK12";
+    EXPECT_EQ(sanitized(c).spot_call, "");
     c.spot_port = 65536;
     EXPECT_EQ(sanitized(c).spot_port, 7300);
     c.spot_port = 65535;

@@ -17,13 +17,29 @@ double snr_in_500_hz_db(double level_db, double noise_bandwidth_hz) {
 }
 
 std::string normalized_call(std::string_view call) {
+    while (!call.empty() && std::isspace(static_cast<unsigned char>(call.front()))) call.remove_prefix(1);
+    while (!call.empty() && std::isspace(static_cast<unsigned char>(call.back()))) call.remove_suffix(1);
     std::string out;
+    for (const char c : call) out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    return out;
+}
+
+std::optional<std::string> call_problem(std::string_view call) {
+    if (call.empty()) return std::string("no call");
+    if (call.size() > kMaxCallChars) return "longer than " + std::to_string(kMaxCallChars) + " characters";
+    bool letter = false, digit = false;
     for (const char c : call) {
         const auto u = static_cast<unsigned char>(c);
-        if (std::isalnum(u) || c == '/') out.push_back(static_cast<char>(std::toupper(u)));
-        if (out.size() == kMaxCallChars) break;
+        if (std::isalpha(u)) {
+            letter = true;
+        } else if (std::isdigit(u)) {
+            digit = true;
+        } else if (c != '/' && c != '-') {
+            return std::string("only letters, digits, / and - may be in it");
+        }
     }
-    return out;
+    if (!letter || !digit) return std::string("a call has a letter and a digit");
+    return std::nullopt;
 }
 
 namespace {
@@ -51,9 +67,9 @@ void right_to(std::string& s, const std::string& text, std::size_t end) {
 }  // namespace
 
 std::string format_line(const Spot& spot, std::string_view spotter) {
-    // Columns, 1-based: "DX de " 1-6; the spotter and "-#:" from 7; the frequency, kHz to 0.1, right-aligned to end at 24; the call
-    // from 27, left-aligned through 39; "CW" at 40-41; the SNR right-aligned to end at 47, " dB" 48-50; the speed right-aligned to end
-    // at 54, " WPM" 55-58; the tag at 61-62; the time, hhmm and Z, at 71-75.
+    // Columns, 1-based, as measured on a local skimmer program's lines (A.16): "DX de " 1-6; the spotter and "-#:" from 7; the
+    // frequency, kHz to 0.1, right-aligned to end at 24; the call from 27; the SNR right-aligned to end at 43, " dB" 44-46; the speed
+    // right-aligned to end at 50, " WPM" 51-54; the tag at 57-58; the time, hhmm and Z, at 71-75. No mode: that program writes none.
     std::string s = "DX de ";
     s += spotter;
     s += "-#:";
@@ -62,11 +78,9 @@ std::string format_line(const Spot& spot, std::string_view spotter) {
     right_to(s, number, 24);
     s += "  ";
     s += spot.call;
-    pad_to(s, 39);
-    s += "CW";
-    right_to(s, std::to_string(spot.snr_db), 47);
+    right_to(s, std::to_string(spot.snr_db), 43);
     s += " dB";
-    right_to(s, std::to_string(spot.wpm), 54);
+    right_to(s, std::to_string(spot.wpm), 50);
     s += " WPM";
     s += "  ";
     switch (spot.tag) {

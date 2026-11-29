@@ -45,7 +45,36 @@ TEST(ClusterSession, AsksForACallThenLogsIn) {
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_EQ(lines[0], "Hello W1XYZ-2, this is N0CALL-#. Type help for the commands.");
     EXPECT_EQ(lines[1], "W1XYZ-2 de N0CALL-# 28-Nov-2026 1234Z >");
-    EXPECT_EQ(s.spot_line(spot("K1ABC", 7025000.0)), "DX de N0CALL-#:   7025.0  K1ABC        CW    12 dB  25 WPM  CQ        1234Z\r\n");
+    EXPECT_EQ(s.spot_line(spot("K1ABC", 7025000.0)), "DX de N0CALL-#:   7025.0  K1ABC          12 dB  25 WPM  CQ            1234Z\r\n");
+}
+
+TEST(ClusterSession, ATelnetCommandSplitAcrossReadsIsStillRemoved) {
+    // IAC SB NAWS 0 80 0 24 IAC SE, then IAC DO ECHO, cut at every byte: none of it reaches the call.
+    const std::string bytes = std::string("\xff\xfa\x1f\x00\x50\x00\x18\xff\xf0\xff\xfd\x01", 12) + "W1XYZ\r\n";
+    for (std::size_t cut = 1; cut < 12; ++cut) {
+        ClusterSession s("N0CALL", "0.1.0");
+        s.receive(bytes.substr(0, cut), {}, kNoon);
+        s.receive(bytes.substr(cut), {}, kNoon);
+        EXPECT_TRUE(s.logged_in()) << cut;
+        EXPECT_EQ(s.user(), "W1XYZ") << cut;
+    }
+}
+
+TEST(ClusterSession, ReceiveLineAnswersOneLineAtATime) {
+    ClusterSession s("N0CALL", "0.1.0");
+    std::vector<Spot> recent(100, spot("K1ABC", 7025000.0));
+    std::size_t consumed = 0;
+    const std::string input = "W1XYZ\r\nsh/dx 100\r\nsh/dx 100\r\n";
+    EXPECT_NE(s.receive_line(input, recent, kNoon, consumed).find("Hello W1XYZ"), std::string::npos);
+    EXPECT_EQ(consumed, 6u);  // the line ends at its CR; the LF after it goes with the next line
+    std::string_view rest = std::string_view(input).substr(consumed);
+    const std::string one = s.receive_line(rest, recent, kNoon, consumed);
+    EXPECT_EQ(consumed, 11u);  // the LF, then "sh/dx 100" and its CR
+    EXPECT_EQ(lines_of(one).size(), 101u);  // 100 spots and the prompt: about 7.8 kB, the most one line can ask for
+    EXPECT_LT(one.size(), 8000u);
+    // No line end: everything taken, nothing answered.
+    EXPECT_EQ(s.receive_line("sh/d", recent, kNoon, consumed), "");
+    EXPECT_EQ(consumed, 4u);
 }
 
 TEST(ClusterSession, TakesTheLoginInPiecesAndAnyLineEnd) {

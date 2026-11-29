@@ -97,11 +97,14 @@ not a feed to the Reverse Beacon Network: it serves programs on your own
 computer (or your own network, if you allow it).
 
 1. Press **Settings...** on the Spot server row and enter your call (the spots
-   carry it as `DX de YOURCALL-#`). The port is 7300 unless you change it.
+   carry it as `DX de YOURCALL-#`): up to 12 letters, digits, `/` or `-`,
+   kept as you type it (`KZ4AP-2` stays `KZ4AP-2`); one the spots cannot carry
+   is refused with the reason. The port is 7300 unless you change it.
 2. Tick **Spot server**. The line beside it shows the port, how many programs
    are connected and logged in, and how many spots have been sent. If the port
    is taken by another program, it says so and the box stays clear: choose
-   another port in Settings.
+   another port in Settings. If only the IPv6 address (::1) has the port
+   taken, the server listens on 127.0.0.1 alone and the line says so.
 3. In the logging program, add a telnet cluster (a "DX cluster" or "telnet"
    node) with host `127.0.0.1` (or `localhost`) and port `7300`, and connect.
    When it asks for a call, it sends yours. Most programs do this by
@@ -111,19 +114,23 @@ computer (or your own network, if you allow it).
 To look at the feed by hand, connect any telnet client to `127.0.0.1` port
 7300 (PuTTY with connection type Telnet, for example), and type your call.
 
-**A spot** is one line, in the 75 columns the Reverse Beacon Network's DX
-lines use:
+**A spot** is one line, in the 75 columns a local skimmer program's telnet
+lines use (measured on such a program's output):
 
-    DX de N0CALL-#:  14025.0  K1ABC        CW    12 dB  25 WPM  CQ        1234Z
+    DX de N0CALL-#:  14025.0  K1ABC          12 dB  25 WPM  CQ            1234Z
 
-the skimmer's call, the frequency in kHz to 0.1 kHz, the call, the mode, the
+the skimmer's call, the frequency in kHz to 0.1 kHz, the call, the
 signal-to-noise ratio, the speed, CQ (or DE, or nothing) and the time in UTC
 (hhmm). The SNR is in dB in a 500 Hz bandwidth, an estimate of the key-down
 signal's power over the noise in 500 Hz, the convention the Reverse Beacon
 Network uses: the program measures the signal's average power over the noise,
 which reads lower than the key-down power by about the keying's duty cycle,
-and adds 3.7 dB for it (measured on clean computer-generated CW: within about
-1 dB from 15 to 35 WPM). Fading moves it more. The speed is the decoder's, in
+and adds 4.05 dB for it. Measured on clean computer-generated CW (the carrier
+anywhere within the detector's 5.9 Hz frequency bins, 15 to 35 WPM, 10 to 30
+dB): the estimate lies within 0.9 dB of the true value in 90% of cases and
+within 1.0 dB in all; it reads high for slow keying and for a carrier at a
+bin's center, low for fast keying and for a carrier between bins. Fading moves
+it more. The speed is the decoder's, in
 words per minute. For a recording, the time is the recording's own (from its
 header) when it is known.
 
@@ -144,7 +151,9 @@ Settings listens on every network interface instead; the computer's firewall
 may then ask whether to allow it. At most 32 programs at once. A program that
 stops reading falls behind by at most 256 KiB of spot lines (about 3 400
 spots) and is then disconnected, so it never holds up the others or the
-decoders.
+decoders; a program that sends commands faster than it reads the answers is
+answered only as it reads. A connection that has not given a call within 60 s
+is closed; a logged-in program may stay silent as long as it likes.
 
 **What a program can send.** After the call, the server answers these
 commands; anything else gets a short reply and changes nothing:

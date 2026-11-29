@@ -31,6 +31,10 @@ public:
     // Bytes from the client, telnet's commands (IAC ...) taken out; returns what to send back. recent: the latest spots, oldest first,
     // for sh/dx; now_unix_ms: the clock, for the prompt.
     std::string receive(std::string_view bytes, std::span<const Spot> recent, std::int64_t now_unix_ms);
+    // The same up to the first line that ends among these bytes, its answer only; consumed: the bytes taken (all of them when no line
+    // ends). One line's answer is at most kMaxShowSpots spot lines and a prompt, about 8 kB, so a server that takes a line only while
+    // its client's queue has room bounds what it holds (spot_server.hpp).
+    std::string receive_line(std::string_view bytes, std::span<const Spot> recent, std::int64_t now_unix_ms, std::size_t& consumed);
     // The line for this spot with its line end, or empty while the client is not logged in or has asked for none (set/noskimmer).
     std::string spot_line(const Spot& spot) const;
 

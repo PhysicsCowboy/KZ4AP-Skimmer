@@ -15,6 +15,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QHostAddress>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 
@@ -112,7 +113,7 @@ TEST(SpotServer, LogsAClientInAndSendsItSpots) {
     EXPECT_EQ(server.logged_in(), 1);
     EXPECT_FALSE(client.has("DX de"));
     server.publish({spot("DL1XY", 14025000.0)});
-    const std::string line = "DX de N0CALL-#:  14025.0  DL1XY        CW    12 dB  25 WPM  CQ        1234Z\r\n";
+    const std::string line = "DX de N0CALL-#:  14025.0  DL1XY          12 dB  25 WPM  CQ            1234Z\r\n";
     ASSERT_TRUE(wait_for([&] { return client.has(line); })) << client.received;
     EXPECT_EQ(server.spots_published(), 2u);
     // sh/dx: both, the older first.
@@ -130,8 +131,17 @@ TEST(SpotServer, LogsAClientInAndSendsItSpots) {
 }
 
 TEST(SpotServer, ListensOnIpv4AndIpv6LoopbackOnly) {
+    // The default options (only the port and the call set for the test): every address listened on is a loopback, and there is no note.
     SpotServer server;
-    ASSERT_TRUE(server.start(options()));
+    SpotServer::Options defaults;
+    EXPECT_EQ(defaults.port, 7300);
+    EXPECT_FALSE(defaults.all_interfaces);
+    defaults.port = 0;
+    defaults.node_call = "N0CALL";
+    ASSERT_TRUE(server.start(defaults));
+    ASSERT_FALSE(server.listen_addresses().empty());
+    for (const QHostAddress& a : server.listen_addresses()) EXPECT_TRUE(a.isLoopback()) << a.toString().toStdString();
+    EXPECT_TRUE(server.note().isEmpty()) << server.note().toStdString();
     QTcpSocket v6;
     v6.connectToHost(QHostAddress::LocalHostIPv6, server.port());
     // Where the system has IPv6 the server takes it too (a program's "localhost" may be ::1); either way IPv4 works.
@@ -195,6 +205,113 @@ TEST(SpotServer, RefusesClientsPastItsLimit) {
     EXPECT_TRUE(c.has("too many clients"));
     EXPECT_EQ(server.refused(), 1u);
     EXPECT_EQ(server.clients(), 2);
+}
+
+TEST(SpotServer, SaysSoWhenIpv6sLoopbackPortIsTaken) {
+    QTcpServer taker;
+    if (!taker.listen(QHostAddress::LocalHostIPv6, 0)) GTEST_SKIP() << "no IPv6 loopback here";
+    SpotServer server;
+    SpotServer::Options o = options();
+    o.port = taker.serverPort();
+    if (!server.start(o)) GTEST_SKIP() << "the port is taken on IPv4 too: " << server.error().toStdString();
+    EXPECT_TRUE(server.listening());
+    EXPECT_TRUE(server.note().contains(QStringLiteral("127.0.0.1 only"))) << server.note().toStdString();
+}
+
+// The main window's destruction (the review of telnet-1): its server, a child, goes after the window's members, so it must not tell
+// anyone then. Fails if the destructor emits clients_changed with a client connected.
+TEST(SpotServer, DestroyedWithAClientConnectedTellsNoOne) {
+    auto server = std::make_unique<SpotServer>();
+    ASSERT_TRUE(server->start(options()));
+    Client client(server->port());
+    ASSERT_TRUE(client.login("W1XYZ"));
+    int told = 0;
+    QObject::connect(server.get(), &SpotServer::clients_changed, [&] { ++told; });
+    server.reset();
+    EXPECT_EQ(told, 0);
+    EXPECT_TRUE(wait_for([&] { return client.gone; }));
+}
+
+// The main window turns the server on with whatever call is set: an empty or a refused one leaves nothing listening, whatever listened
+// before (the review of telnet-1: clearing the call left the server listening with the box unticked).
+TEST(SpotServer, RefusesAMissingOrBadCallAndThenListensOnNothing) {
+    SpotServer server;
+    ASSERT_TRUE(server.start(options()));
+    const quint16 port = server.port();
+    Client client(port);
+    ASSERT_TRUE(client.login("W1XYZ"));
+    for (const char* call : {"", "ABCDEFGHIJK12", "N0CALL-#"}) {
+        SpotServer::Options o = options();
+        o.node_call = call;
+        EXPECT_FALSE(server.start(o)) << call;
+        EXPECT_FALSE(server.listening()) << call;
+        EXPECT_TRUE(server.error().contains(QStringLiteral("your call"))) << server.error().toStdString();
+    }
+    EXPECT_EQ(server.clients(), 0);
+    EXPECT_TRUE(wait_for([&] { return client.gone; }));
+    QTcpSocket again;
+    again.connectToHost(QHostAddress::LocalHost, port);
+    EXPECT_FALSE(again.waitForConnected(1000));
+}
+
+// A client that sends many commands and reads nothing (the review of telnet-1: 64 KiB of sh/dx 100 once built about 50 MB of answers
+// in one read): its input is answered a line at a time while its queue is under half the bound, so the queue never passes the bound,
+// the client is not dropped, and once it reads it has every answer.
+TEST(SpotServer, AnswersABurstOfCommandsWithoutLettingItsQueueGrow) {
+    SpotServer server;
+    const std::size_t bound = 64 * 1024;
+    ASSERT_TRUE(server.start(options(bound)));
+    std::vector<spots::Spot> recent;
+    for (int i = 0; i < 100; ++i) recent.push_back(spot("K1ABC", 7000000.0 + 100.0 * i));
+    server.publish(recent);
+    Client client(server.port(), 1);  // reads nothing for now
+    ASSERT_TRUE(client.login("W1XYZ"));
+    ASSERT_TRUE(wait_for([&] { return server.logged_in() == 1; }));
+    constexpr int kCommands = 2000;  // 22 kB of commands, about 15.6 MB of answers
+    std::string burst;
+    for (int i = 0; i < kCommands; ++i) burst += "sh/dx 100\r\n";
+    client.socket.write(burst.c_str(), static_cast<qint64>(burst.size()));
+    qint64 most = 0;
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < 2000) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        most = std::max(most, server.largest_queue());
+    }
+    EXPECT_LE(most, static_cast<qint64>(bound));
+    EXPECT_EQ(server.dropped_slow(), 0u);
+    ASSERT_EQ(server.clients(), 1);
+    // Reading now: every answer comes, each ending in the prompt.
+    client.stalled = false;
+    client.socket.setReadBufferSize(0);
+    ASSERT_TRUE(wait_for([&] {
+        client.received += client.socket.readAll().toStdString();
+        most = std::max(most, server.largest_queue());
+        return count_of(client.received, "W1XYZ de N0CALL-# ") >= static_cast<std::size_t>(kCommands) + 1;
+    }, 60000)) << count_of(client.received, "W1XYZ de N0CALL-# ");
+    EXPECT_LE(most, static_cast<qint64>(bound));
+    EXPECT_EQ(server.dropped_slow(), 0u);
+    EXPECT_EQ(count_of(client.received, "DX de N0CALL-#"), 100u * kCommands);
+}
+
+// No login within login_timeout_ms (60 s by default, the coordinator's ruling; 200 ms here): closed with a line. A client logged in
+// stays, however long it is silent.
+TEST(SpotServer, ClosesAConnectionThatDoesNotLogIn) {
+    SpotServer server;
+    SpotServer::Options o = options();
+    EXPECT_EQ(o.login_timeout_ms, 60000);
+    o.login_timeout_ms = 200;
+    ASSERT_TRUE(server.start(o));
+    Client silent(server.port()), logged(server.port());
+    ASSERT_TRUE(logged.login("W1XYZ"));
+    ASSERT_TRUE(wait_for([&] { return silent.gone; }, 5000));
+    EXPECT_TRUE(silent.has("Timed out waiting for your call."));
+    EXPECT_EQ(server.timed_out(), 1u);
+    QElapsedTimer clock;
+    clock.start();
+    wait_for([&] { return clock.elapsed() > 600; });
+    EXPECT_FALSE(logged.gone);
+    EXPECT_EQ(server.clients(), 1);
 }
 
 namespace {
@@ -292,13 +409,13 @@ TEST(SpotServer, AClientReceivesTheSpotsOfARecordingsReplay) {
     const std::size_t spotted = count_of(client.received, "K1ABC");
     EXPECT_GE(spotted, 1u);
     EXPECT_LE(spotted, 2u) << client.received;
-    const std::size_t at = client.received.rfind("DX de N0CALL-#:   7031.0  K1ABC        CW ");
+    const std::size_t at = client.received.rfind("DX de N0CALL-#:   7031.0  K1ABC  ");
     ASSERT_NE(at, std::string::npos) << client.received;
     const std::string line = client.received.substr(at, client.received.find("\r\n", at) - at);
     ASSERT_EQ(line.size(), 75u) << line;
-    EXPECT_EQ(line.substr(60, 2), "CQ") << line;
-    const int snr = std::stoi(line.substr(41, 6));
-    const int wpm = std::stoi(line.substr(50, 4));
+    EXPECT_EQ(line.substr(56, 2), "CQ") << line;
+    const int snr = std::stoi(line.substr(39, 4));
+    const int wpm = std::stoi(line.substr(46, 4));
     EXPECT_NEAR(snr, 25, 2) << line;
     EXPECT_NEAR(wpm, 25, 2) << line;
 }

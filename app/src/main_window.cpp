@@ -214,7 +214,14 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     automation_clock_.start();
 }
 
-MainWindow::~MainWindow() { stop_stream(); }
+MainWindow::~MainWindow() {
+    // The server is a child, deleted after the window's members: closed now, its signal no longer heard, while they still exist.
+    if (spot_server_) {
+        QObject::disconnect(spot_server_, nullptr, this, nullptr);
+        spot_server_->stop();
+    }
+    stop_stream();
+}
 
 void MainWindow::build_transport() {
     auto* bar = addToolBar(tr("Transport"));
@@ -575,23 +582,19 @@ void MainWindow::build_spot_controls() {
 void MainWindow::set_spot_server(bool on, bool ask) {
     if (on) {
         if (spot_call_.empty() && ask && !automation_.active()) edit_spot_settings();
-        if (spot_call_.empty()) {
-            spot_problem_ = tr("set your call first (Settings...)");
-            on = false;
+        // The server refuses a missing or bad call itself, and then listens on nothing: whatever listened before stops.
+        SpotServer::Options options;
+        options.port = static_cast<quint16>(spot_port_);
+        options.all_interfaces = spot_all_interfaces_;
+        options.node_call = spot_call_;
+        if (spot_server_->start(options)) {
+            spot_problem_.clear();
+            transport_log_ << QStringLiteral("spots: listening on port %1, %2")
+                                  .arg(spot_server_->port())
+                                  .arg(spot_all_interfaces_ ? QStringLiteral("all interfaces") : QStringLiteral("localhost"));
         } else {
-            SpotServer::Options options;
-            options.port = static_cast<quint16>(spot_port_);
-            options.all_interfaces = spot_all_interfaces_;
-            options.node_call = spot_call_;
-            if (spot_server_->start(options)) {
-                spot_problem_.clear();
-                transport_log_ << QStringLiteral("spots: listening on port %1, %2")
-                                      .arg(spot_server_->port())
-                                      .arg(spot_all_interfaces_ ? QStringLiteral("all interfaces") : QStringLiteral("localhost"));
-            } else {
-                spot_problem_ = spot_server_->error();
-                on = false;
-            }
+            spot_problem_ = spot_server_->error();
+            on = false;
         }
         if (!spot_problem_.isEmpty()) transport_log_ << QStringLiteral("spots: not started: %1").arg(spot_problem_);
     } else if (spot_server_->listening()) {
@@ -628,7 +631,15 @@ void MainWindow::edit_spot_settings() {
     form->addRow(everywhere);
     form->addRow(cq_only);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    // A call the spots cannot carry is refused with its reason, never cut or changed; an empty one is no call (the server stops).
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&dialog, call] {
+        const std::string typed = spots::normalized_call(call->text().toStdString());
+        if (const std::optional<std::string> problem = spots::call_problem(typed); problem && !typed.empty()) {
+            QMessageBox::warning(&dialog, tr("Spot server"), tr("%1 cannot sign the spots: %2.").arg(QString::fromStdString(typed), QString::fromStdString(*problem)));
+            return;
+        }
+        dialog.accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto* layout = new QVBoxLayout(&dialog);
     layout->addLayout(form);
@@ -641,7 +652,7 @@ void MainWindow::edit_spot_settings() {
     spot_all_interfaces_ = everywhere->isChecked();
     spot_cq_only_ = cq_only->isChecked();
     if (spot_source_) spot_source_->set_cq_only(spot_cq_only_);
-    // Listening on another port or call: the clients connect again (a logging program does so by itself).
+    // Listening on another port or call: the clients connect again (a logging program does so by itself). No call: the server stops.
     if (spot_server_->listening() && restart) set_spot_server(true);
     update_spot_status();
 }
@@ -674,6 +685,7 @@ void MainWindow::update_spot_status() {
                        .arg(in)
                        .arg(spot_server_->spots_published());
     if (spot_server_->dropped_slow() > 0) line += tr(", %1 dropped for falling behind").arg(spot_server_->dropped_slow());
+    if (!spot_server_->note().isEmpty()) line += tr("; <b>%1</b>").arg(spot_server_->note().toHtmlEscaped());
     if (!calls_->search()) {
         line += tr("; <b>no spots in decoder-only mode</b>");
     } else if (runner_ && !stream_center_hz_) {

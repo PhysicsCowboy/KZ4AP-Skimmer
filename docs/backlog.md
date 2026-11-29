@@ -1935,17 +1935,17 @@ their own terms (its `SOURCES.md`) before reusing them.
 and contest programs (spec §3, feature D). Not an RBN feed. The engine's
 `SpotSource` and `ClusterSession` (`spots.hpp`, `cluster_session.hpp`), the
 app's `SpotServer` (Qt Network, port 7300 on this computer's loopback by
-default), the RBN's 75-column `DX de` line, a 10 min respot; signal-processing
-A.16, the user guide's "Spot server". Left for later:
+default), a local skimmer program's 75-column `DX de` line as measured on
+its output, a 10 min respot; signal-processing A.16, the user guide's "Spot
+server". Left for later:
 
 - **The SNR against the RBN's on real recordings:** ours is the averaged
-  power's plus 3.7 dB measured on synthetic CW (A.16); compare with the RBN's
-  and the other program's spots of the same stations, fading included.
+  power's plus 4.05 dB measured on synthetic CW on a jittered grid (A.16;
+  −0.87 to +0.87 dB from the 5th to the 95th percentile); compare with the
+  RBN's and the other program's spots of the same stations, fading included.
 - **Tried with the logging programs themselves** (N1MM Logger+, DXLog,
   Log4OM): only a telnet client and the tests' clients have connected; the
   owner's try is the first.
-- **The RBN's comment columns** (`CW` at 40, the SNR ending at 47) are as
-  recalled, not checked against a capture of the RBN's feed.
 
 ## Later: RBN upload and the manta decision
 

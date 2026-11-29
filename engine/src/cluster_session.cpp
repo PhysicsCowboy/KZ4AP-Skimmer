@@ -85,8 +85,21 @@ std::string ClusterSession::prompt(std::int64_t now_unix_ms) const {
 
 std::string ClusterSession::receive(std::string_view bytes, std::span<const Spot> recent, std::int64_t now_unix_ms) {
     std::string out;
+    while (!bytes.empty() && !closing_) {
+        std::size_t consumed = 0;
+        out += receive_line(bytes, recent, now_unix_ms, consumed);
+        bytes.remove_prefix(consumed);
+    }
+    return out;
+}
+
+std::string ClusterSession::receive_line(std::string_view bytes, std::span<const Spot> recent, std::int64_t now_unix_ms,
+                                         std::size_t& consumed) {
+    std::string out;
+    consumed = 0;
     for (const char ch : bytes) {
         if (closing_) break;
+        ++consumed;
         const auto b = static_cast<unsigned char>(ch);
         // Telnet's commands: IAC, then a verb; WILL, WONT, DO and DONT take one option byte; SB opens a subnegotiation that IAC SE
         // closes; IAC IAC is a data byte 255, which no command uses. None is answered: the client's defaults stand.
@@ -110,6 +123,7 @@ std::string ClusterSession::receive(std::string_view bytes, std::span<const Spot
             after_cr_ = b == '\r';
             out += line_done(line_, recent, now_unix_ms);
             line_.clear();
+            return out;  // one line at a time
         } else if (b == 0) {
             continue;  // CR NUL is a bare CR (RFC 854); a NUL elsewhere means nothing
         } else if (b == 8 || b == 127) {

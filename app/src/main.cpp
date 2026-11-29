@@ -339,8 +339,8 @@ int main(int argc, char* argv[]) {
     }
     if (parser.isSet(spot_call_option)) {
         given.spot_call = kz4ap::spots::normalized_call(parser.value(spot_call_option).toStdString());
-        if (given.spot_call->empty())
-            return usage_error(QStringLiteral("the spot server's call must have letters or digits: %1").arg(parser.value(spot_call_option)), quiet);
+        if (const std::optional<std::string> problem = kz4ap::spots::call_problem(*given.spot_call))
+            return usage_error(QStringLiteral("the spot server's call %1: %2").arg(parser.value(spot_call_option), QString::fromStdString(*problem)), quiet);
     }
 
     // The options set the start. --known-calls and --signed-only configure a call list that decoder-only mode does not have, so they

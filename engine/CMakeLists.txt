@@ -168,6 +168,10 @@ target_link_libraries(kz4ap_engine_tests PRIVATE kz4ap::engine GTest::gtest_main
 # worker_pool_test.cpp tests the pool, which is private to the engine.
 target_include_directories(kz4ap_engine_tests PRIVATE src)
 gtest_discover_tests(kz4ap_engine_tests)
+# The spots' SNR correction measured on its whole jittered grid, 48 cases, printed (docs/signal-processing.md, A.16); about a minute on
+# the Windows PC. Labeled measurement: the default test presets exclude it (without KZ4AP_MEASUREMENT the test runs every 4th case).
+add_test(NAME SpotSnr.Measurement COMMAND kz4ap_engine_tests --gtest_filter=SpotSnr.TheEnginesLevelOnAKeyedCarrierOfKnownSnr)
+set_tests_properties(SpotSnr.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMENT=1 LABELS measurement)
 
 # SdrplaySource against a stand-in for the API's library: where the API's headers are, on Windows, with no service or radio
 # needed.

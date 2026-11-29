@@ -44,7 +44,9 @@ UserChoices sanitized(UserChoices c) {
     }
     if (!(c.listen_volume_db >= LiveListener::kMinVolumeDb && c.listen_volume_db <= 0.0)) c.listen_volume_db = d.listen_volume_db;
     if (c.spot_port < 1 || c.spot_port > 65535) c.spot_port = d.spot_port;
+    // A saved call the spots cannot carry is dropped, not cut: the server then asks for one.
     c.spot_call = spots::normalized_call(c.spot_call);
+    if (spots::call_problem(c.spot_call)) c.spot_call.clear();
     return c;
 }
 

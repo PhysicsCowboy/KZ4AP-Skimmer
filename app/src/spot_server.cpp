@@ -6,8 +6,10 @@
 #include <QHostAddress>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #ifndef KZ4AP_VERSION
@@ -16,16 +18,32 @@
 
 namespace kz4ap::app {
 
+namespace {
+
+// bytes: what Qt reads from the system for a client ahead of the session (QAbstractSocket::setReadBufferSize). Past it the system's
+// buffer fills and TCP holds the client back, so a client that sends faster than it reads its answers holds no more than this here.
+constexpr qint64 kReadBufferBytes = 4096;
+// bytes taken from that buffer at a time; the session answers one line of them at a time (ClusterSession::receive_line).
+constexpr qint64 kReadChunkBytes = 1024;
+
+}  // namespace
+
 SpotServer::SpotServer(QObject* parent) : QObject(parent) {}
 
-SpotServer::~SpotServer() { stop(); }
+// Quietly: whoever listens to clients_changed may be going too (the main window's members, as the window is destroyed).
+SpotServer::~SpotServer() { close_all(false); }
 
 bool SpotServer::start(const Options& options) {
     stop();
     options_ = options;
     error_.clear();
+    note_.clear();
+    if (const std::optional<std::string> problem = spots::call_problem(options.node_call)) {
+        error_ = tr("your call: %1 (Settings...)").arg(QString::fromStdString(*problem));
+        return false;
+    }
     // This computer only: IPv4's and IPv6's loopback on one port (a client's "localhost" may be either); IPv6 is skipped where the
-    // system has none. All interfaces: one listener on both.
+    // system has none, and said in note() where it has it but the port is taken there. All interfaces: one listener on both.
     const std::vector<QHostAddress> addresses =
         options.all_interfaces ? std::vector<QHostAddress>{QHostAddress(QHostAddress::Any)}
                                : std::vector<QHostAddress>{QHostAddress(QHostAddress::LocalHost), QHostAddress(QHostAddress::LocalHostIPv6)};
@@ -38,7 +56,9 @@ bool SpotServer::start(const Options& options) {
                 servers_.clear();
                 return false;
             }
-            continue;  // no IPv6 loopback: IPv4's alone
+            if (server->serverError() != QAbstractSocket::UnsupportedSocketOperationError)
+                note_ = tr("127.0.0.1 only: ::1 port %1: %2").arg(port).arg(server->errorString());
+            continue;
         }
         port = server->serverPort();  // the system's choice for port 0, the same for the second address
         connect(server.get(), &QTcpServer::newConnection, this, &SpotServer::accept_clients);
@@ -47,7 +67,9 @@ bool SpotServer::start(const Options& options) {
     return true;
 }
 
-void SpotServer::stop() {
+void SpotServer::stop() { close_all(true); }
+
+void SpotServer::close_all(bool tell) {
     for (Client& c : clients_) {
         QObject::disconnect(c.socket, nullptr, this, nullptr);
         c.socket->abort();
@@ -56,15 +78,27 @@ void SpotServer::stop() {
     const bool had = !clients_.empty();
     clients_.clear();
     servers_.clear();
-    if (had) emit clients_changed();
+    if (had && tell) emit clients_changed();
 }
 
 bool SpotServer::listening() const { return !servers_.empty(); }
 
 quint16 SpotServer::port() const { return servers_.empty() ? 0 : servers_.front()->serverPort(); }
 
+std::vector<QHostAddress> SpotServer::listen_addresses() const {
+    std::vector<QHostAddress> out;
+    for (const std::unique_ptr<QTcpServer>& s : servers_) out.push_back(s->serverAddress());
+    return out;
+}
+
 int SpotServer::logged_in() const {
     return static_cast<int>(std::count_if(clients_.begin(), clients_.end(), [](const Client& c) { return c.session->logged_in(); }));
+}
+
+qint64 SpotServer::largest_queue() const {
+    qint64 most = 0;
+    for (const Client& c : clients_) most = std::max(most, c.socket->bytesToWrite());
+    return most;
 }
 
 SpotServer::Client* SpotServer::find(QTcpSocket* socket) {
@@ -85,34 +119,59 @@ void SpotServer::accept_clients() {
             }
             socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
             socket->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
+            socket->setReadBufferSize(kReadBufferBytes);
             socket->setParent(this);  // its own, not the listener's: stop() closes the listeners first
-            Client client{socket, std::make_unique<spots::ClusterSession>(options_.node_call, KZ4AP_VERSION)};
+            Client client{socket, std::make_unique<spots::ClusterSession>(options_.node_call, KZ4AP_VERSION), {}};
             const std::string greeting = client.session->greeting();
             clients_.push_back(std::move(client));
-            connect(socket, &QTcpSocket::readyRead, this, [this, socket] { read_client(socket); });
+            connect(socket, &QTcpSocket::readyRead, this, [this, socket] { serve(socket); });
+            connect(socket, &QTcpSocket::bytesWritten, this, [this, socket] { serve(socket); });
             connect(socket, &QTcpSocket::disconnected, this, [this, socket] { drop(socket); });
+            // A connection that has not logged in within login_timeout_ms is closed (the timer is the socket's, and goes with it).
+            auto* timer = new QTimer(socket);
+            timer->setSingleShot(true);
+            connect(timer, &QTimer::timeout, this, [this, socket] {
+                Client* c = find(socket);
+                if (!c || c->session->logged_in()) return;
+                ++timed_out_;
+                socket->write("Timed out waiting for your call.\r\n");
+                socket->flush();
+                socket->disconnectFromHost();  // disconnected() then drops it
+            });
+            timer->start(options_.login_timeout_ms);
             send(clients_.back(), greeting);
             emit clients_changed();
         }
     }
 }
 
-void SpotServer::read_client(QTcpSocket* socket) {
-    Client* client = find(socket);
-    if (!client) return;
-    const bool was_in = client->session->logged_in();
-    const QByteArray bytes = socket->readAll();
+void SpotServer::serve(QTcpSocket* socket) {
     const std::vector<spots::Spot> recent(recent_.begin(), recent_.end());
-    const std::string answer = client->session->receive(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())), recent,
-                                                        system_unix_ms());
-    if (!answer.empty()) send(*client, answer);
-    client = find(socket);  // send may have dropped it
-    if (!client) return;
-    if (client->session->closing()) {
-        socket->disconnectFromHost();  // after what is queued; disconnected() then drops it
-        return;
+    while (Client* client = find(socket)) {
+        if (client->session->closing()) return;
+        // A line is taken only while the client's queue is under half its bound: one line's answer is at most about 8 kB
+        // (ClusterSession::receive_line), so answers never take the queue to the bound; the rest waits in the buffers until the client
+        // reads (bytesWritten brings us back).
+        if (socket->bytesToWrite() >= static_cast<qint64>(options_.max_queued_bytes / 2)) return;
+        if (client->input.empty()) {
+            const QByteArray bytes = socket->read(kReadChunkBytes);
+            if (bytes.isEmpty()) return;
+            client->input.assign(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+        }
+        const bool was_in = client->session->logged_in();
+        std::size_t consumed = 0;
+        const std::string answer = client->session->receive_line(client->input, recent, system_unix_ms(), consumed);
+        client->input.erase(0, consumed);
+        const bool closing = client->session->closing();
+        const bool now_in = client->session->logged_in();
+        if (!answer.empty()) send(*client, answer);
+        if (!find(socket)) return;  // send dropped it
+        if (closing) {
+            socket->disconnectFromHost();  // after what is queued; disconnected() then drops it
+            return;
+        }
+        if (now_in != was_in) emit clients_changed();
     }
-    if (client->session->logged_in() != was_in) emit clients_changed();
 }
 
 void SpotServer::send(Client& client, const std::string& bytes) {
