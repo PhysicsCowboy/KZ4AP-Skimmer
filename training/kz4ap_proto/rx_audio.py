@@ -32,13 +32,13 @@ def _report_value(lines, key: str):
     return None
 
 
-def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path) -> dict:
+def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args: tuple = ()) -> dict:
     """The app's report on one recording, the pane's text scored; written to out/<name>.result.json."""
     wav = suite / rec["wav"]
     report = out / f"{rec['name']}.report.txt"
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
     cmd = [str(app), "--plain", "--fake-audio-input", str(wav), "--no-settings", "--speed", "max", "--threads", "1",
-           "--report", str(report), "--quit-at-end", "-platform", "offscreen", str(wav)]
+           "--report", str(report), "--quit-at-end", "-platform", "offscreen", *app_args, str(wav)]
     done = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if done.returncode != 0 or not report.exists():
         raise RuntimeError(f"{rec['name']}: the app failed ({done.returncode}):\n{done.stderr[-2000:]}")
@@ -63,13 +63,13 @@ def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path) -> dict:
     return result
 
 
-def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str | None = None) -> None:
+def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str | None = None, app_args: tuple = ()) -> None:
     out.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))
     recs = [r for r in manifest["recordings"] if only is None or re.search(only, r["name"])]
     recs = [r for r in recs if (suite / r["wav"]).exists()]
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for r in pool.map(lambda rec: run_one(rec, suite, app, bench, out), recs):
+        for r in pool.map(lambda rec: run_one(rec, suite, app, bench, out, app_args), recs):
             print(f"{r['name']}: CER {r['edits'] / max(1, r['symbols']):.3f} ({r['edits']} of {r['symbols']}), "
                   f"{r['pane_wpm']:.1f} WPM shown")
 
@@ -171,6 +171,7 @@ def main(argv=None) -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--only")
+    p.add_argument("--app-arg", action="append", default=[], help="an option passed to the app (repeatable), e.g. --no-turnover")
     t = sub.add_parser("table")
     t.add_argument("--suite", type=Path, required=True)
     t.add_argument("--out", type=Path, required=True)
@@ -181,7 +182,7 @@ def main(argv=None) -> None:
     s.add_argument("--csv", type=Path, action="append", required=True)
     args = parser.parse_args(argv)
     if args.command == "run":
-        run(args.suite, args.app, args.bench, args.out, args.jobs, args.only)
+        run(args.suite, args.app, args.bench, args.out, args.jobs, args.only, tuple(args.app_arg))
     elif args.command == "table":
         table(args.suite, args.out, args.csv, args.build, args.append)
     else:
