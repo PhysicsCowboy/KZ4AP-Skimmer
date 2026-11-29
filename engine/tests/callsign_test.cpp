@@ -1854,25 +1854,18 @@ TEST(Arbitration, AListedTwinStrippedOfAnXDoesNotBeatTheRealXCall) {
 }
 
 // Review of call-arb-1, the reviewer's probe: W1AW sends CQ DE W1AW T K three times and CQ DE W1AW K once; a track 50 Hz away reads
-// QRZ W1AWT once. That one reading of W1AWT must not take W1AW's three covered transmissions.
+// QRZ W1AWT once. That one reading of W1AWT must not take W1AW's row. (At covers_own_points 1.0 it did under the cover rule,
+// joined_covers, removed in call-prune-2; the setting stays for the extension and element rules.)
 TEST(Arbitration, OneReadingOfTheLongerCallElsewhereDoesNotTakeTheFragmentsTransmissions) {
-    const auto run = [](double own) {
-        CallSearchConfig config;
-        config.covers_own_points = own;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, 1050.0);
-        for (int i = 0; i < 3; ++i) s->text(1, 1000.0, "CQ DE W1AW T K ", 10.0 * i);
-        s->text(1, 1000.0, "CQ DE W1AW K ", 30.0);
-        s->text(2, 1050.0, "QRZ W1AWT ", 40.0);
-        s->search.advance(90.0);
-        return s;
-    };
-    const auto fixed = run(CallSearchConfig{}.covers_own_points);
-    EXPECT_NE(fixed->row("W1AW"), nullptr);
-    EXPECT_EQ(fixed->row("W1AWT"), nullptr);
-    // W1AWT's one whole word is 1 point of its own: at 1.0 it still takes W1AW's three transmissions (1 + 0.5 against 3.25).
-    EXPECT_EQ(run(1.0)->row("W1AW"), nullptr);
+    Stage s;
+    s.born(1, 1000.0);
+    s.born(2, 1050.0);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "CQ DE W1AW T K ", 10.0 * i);
+    s.text(1, 1000.0, "CQ DE W1AW K ", 30.0);
+    s.text(2, 1050.0, "QRZ W1AWT ", 40.0);
+    s.search.advance(90.0);
+    EXPECT_NE(s.row("W1AW"), nullptr);
+    EXPECT_EQ(s.row("W1AWT"), nullptr);
     EXPECT_EQ(CallSearchConfig{}.covers_own_points, 1.5);
 }
 
