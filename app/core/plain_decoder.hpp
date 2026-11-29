@@ -28,6 +28,10 @@ inline constexpr double kSwitchMarginHz = 50.0;
 // (SignalFollow::follow_on): the other station of a QSO, a few Hz off, answering. Heuristic: a stray character or two that a channel
 // makes of its neighbor's keying or of noise does not move it; four is a call's worth.
 inline constexpr std::size_t kTurnoverChars = 4;
+// A turnover's reach from the followed signal, Hz: the other station of a QSO is a few Hz to tens of Hz off (zero-beating by ear
+// leaves a few to tens of Hz; the generated set's 0-50 Hz); a station farther off is another conversation, whose text the pane must
+// not splice in, and an automatic move to it starts the pane afresh. Heuristic.
+inline constexpr double kTurnoverHz = 60.0;
 // The waterfall shows the passband and this much beyond each edge, Hz. Heuristic: the edges' roll-off in view.
 inline constexpr double kPassbandMarginHz = 100.0;
 
@@ -38,7 +42,8 @@ std::optional<std::uint32_t> live_row_near(const TrackTable& table, double freq_
 // center: the pitch, negated on the lower sideband) within kNearPitchHz, unless the followed signal is live, within that reach and no
 // more than kSwitchMarginHz farther from the pitch than it. None: go on as it is.
 std::optional<std::uint32_t> auto_pick(const TrackTable& table, const SignalFollow& follow, double pitch_hz);
-// A turnover (kTurnoverChars): the live row within kNearPitchHz of the pitch, other than the followed one, with kTurnoverChars or more
+// A turnover (kTurnoverChars): the live row within kNearPitchHz of the pitch and within kTurnoverHz of the followed signal, other than
+// the followed one, with kTurnoverChars or more
 // characters that started after the followed signal was last heard, the one whose latest symbol ended last if several. None while
 // nothing is followed.
 std::optional<std::uint32_t> turnover_pick(const TrackTable& table, const SignalFollow& follow, double pitch_hz);

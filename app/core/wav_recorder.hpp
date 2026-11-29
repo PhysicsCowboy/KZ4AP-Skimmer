@@ -26,8 +26,10 @@ public:
     // 768 000 samples/s); an open recording is closed first.
     bool open(const std::filesystem::path& path, int rate, std::string* error = nullptr);
     // Appends the samples (FS; clipped to [-1, 1) at 16 bits); the header is brought up to date each half second of audio. Nothing
-    // while not open.
-    void write(std::span<const float> samples);
+    // while not open. False if the write failed (a full disk, a removed drive): the recording is then closed, its header counting
+    // only the samples written before, and error() says why.
+    bool write(std::span<const float> samples);
+    const std::string& error() const { return error_; }
     // Finishes the file (its header already holds its sizes) and closes it.
     void close();
 
@@ -41,6 +43,7 @@ public:
 
 private:
     void write_header();
+    bool fail(const std::string& why);
 
     std::ofstream file_;
     std::filesystem::path path_;
@@ -49,6 +52,7 @@ private:
     std::uint64_t clipped_ = 0;
     std::uint64_t header_frames_ = 0;  // frames the header last counted
     bool full_ = false;
+    std::string error_;
     std::vector<unsigned char> buffer_;
 };
 

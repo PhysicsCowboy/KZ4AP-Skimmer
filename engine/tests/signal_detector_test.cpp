@@ -1,4 +1,5 @@
 #include "kz4ap/signal_detector.hpp"
+#include "kz4ap/engine.hpp"
 
 #include <gtest/gtest.h>
 
@@ -506,4 +507,19 @@ TEST(SignalDetectorReceiverFloor, ATrackMovesToTheAnsweringStationAtATurnover) {
         ASSERT_EQ(d.tracks().size(), 1u);
         EXPECT_DOUBLE_EQ(d.tracks()[0].freq_hz, ((jump > 0.0f ? 103 : 100) - kN / 2) * 100.0) << jump;
     }
+}
+
+// receiver_detector_floor: each detector bin reads its band bin's floor, a quarter of it at 4 detector bins a band bin, and a bin
+// beside a custom band's edge the edge's floor: none reads 0, which would let any peak there through.
+TEST(SignalDetectorReceiverFloor, ADetectorBinBesideTheBandsEdgeReadsTheEdgesFloor) {
+    std::vector<double> band(64, 0.0);
+    for (int k = 40; k <= 50; ++k) band[static_cast<std::size_t>(k)] = 1e-6 * (k - 39);
+    const std::vector<double> floor = receiver_detector_floor(band, 40, 50, 4);
+    ASSERT_EQ(floor.size(), 256u);
+    for (const double f : floor) EXPECT_GT(f, 0.0);
+    EXPECT_DOUBLE_EQ(floor[4 * (45 - 32) + 128], 1e-6 * 6 / 4);  // band bin 45
+    EXPECT_DOUBLE_EQ(floor[0], 1e-6 * 1 / 4);                    // below the band: its first bin's
+    EXPECT_DOUBLE_EQ(floor[255], 1e-6 * 11 / 4);                 // above it: its last bin's
+    EXPECT_THROW(receiver_detector_floor(band, 50, 40, 4), std::invalid_argument);
+    EXPECT_THROW(receiver_detector_floor(band, 40, 50, 0), std::invalid_argument);
 }

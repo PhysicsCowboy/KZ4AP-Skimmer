@@ -306,12 +306,19 @@ bool PlainWindow::start_recording(const QString& path) {
         return false;
     }
     std::string error;
+    record_error_.clear();
     if (!recorder_.open(std::filesystem::path(path.toStdWString()), capture_->audio_rate(), &error)) {
         record_label_->setText(tr("Not recording: %1").arg(QString::fromStdString(error)));
         return false;
     }
     record_path_ = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
-    input_->set_tap([this](std::span<const float> mono) { recorder_.write(mono); });
+    input_->set_tap([this](std::span<const float> mono) {
+        if (!recorder_.write(mono)) {
+            // A full disk or a failed write: the recording stops, its header counting only what was written.
+            record_error_ = QString::fromStdString(recorder_.error());
+            QMetaObject::invokeMethod(this, [this] { stop_recording(); }, Qt::QueuedConnection);
+        }
+    });
     record_->setText(tr("Stop recording"));
     update_recording_label();
     return true;
@@ -332,6 +339,7 @@ void PlainWindow::update_recording_label() {
     QString line = (recording() ? tr("Recording %1: %2 s") : tr("Recorded %1: %2 s")).arg(record_path_).arg(recorder_.seconds(), 0, 'f', 1);
     if (recorder_.clipped() > 0) line += tr(", %1 samples clipped at full scale").arg(recorder_.clipped());
     if (recorder_.full()) line += tr(", stopped growing at the WAV format's 4 GiB");
+    if (!record_error_.isEmpty()) line += tr(" (stopped: %1)").arg(record_error_);
     record_label_->setText(line);
 }
 
@@ -425,6 +433,11 @@ void PlainWindow::on_tick() {
         table_.end_of_stream();
         if (status.state == StreamStatus::State::Failed) {
             const QString why = QString::fromStdString(status.error);
+            if (recording()) {
+                // The device is gone: the recording ends here, its header finished, and says why.
+                stop_recording();
+                record_label_->setText(record_label_->text() + tr(" (stopped: the sound card failed: %1)").arg(why));
+            }
             if (input_) input_->stop();
             live_ = false;
             bar_->set_running(false);
@@ -445,11 +458,22 @@ void PlainWindow::on_tick() {
 void PlainWindow::update_panes() {
     if (panes_[0].automatic && panes_[0].automatic->isChecked()) {
         // On automatic the pane is the frequency's running text: a change of signal keeps what it showed (a QSO's turnover).
-        std::optional<std::uint32_t> id = auto_pick(table_, panes_[0].follow, pitch_engine_hz());
-        if (!id) id = turnover_pick(table_, panes_[0].follow, pitch_engine_hz());
+        // A signal within kTurnoverHz of the followed one is the same QSO and goes on with its text (follow_on); one farther off is
+        // another conversation and starts the pane afresh (follow).
+        Pane& p0 = panes_[0];
+        std::optional<std::uint32_t> id = auto_pick(table_, p0.follow, pitch_engine_hz());
+        bool same_qso = false;
+        if (id && automation_.turnovers && p0.follow.active()) {
+            const auto row = table_.row_of(*id);
+            same_qso = row && std::abs(table_.rows()[*row].freq_hz - p0.follow.freq_hz()) <= kTurnoverHz;
+        }
+        if (!id && automation_.turnovers) {
+            id = turnover_pick(table_, p0.follow, pitch_engine_hz());
+            same_qso = id.has_value();
+        }
         if (id) {
-            panes_[0].follow.follow_on(table_, *id);
-            panes_[0].shown.clear();
+            if (same_qso) p0.follow.follow_on(table_, *id); else p0.follow.follow(table_, *id);
+            p0.shown.clear();
         }
     }
     for (int i = 0; i < kMaxPlainPanes; ++i) {

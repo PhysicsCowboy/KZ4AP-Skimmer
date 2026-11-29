@@ -1858,8 +1858,11 @@ same ring buffer).
 - **Done (branch `audio-input-1`, 2026-11-19), files only:** a one-channel WAV
   (or `--audio`, `--audio-channel N`) is read as receiver audio, resampled to
   48 kHz and made analytic by an FIR Hilbert transformer, its delays taken out
-  exactly; the receiver's passband (`--passband-hz`, default 300–3000 Hz)
-  bounds the detector's floor, peaks and the hiss estimator's bins; RF from
+  exactly; the receiver's passband (`--passband-hz`, default 300–3000 Hz then)
+  bounded the detector's floor, peaks and the hiss estimator's bins (since
+  `rx-audio-2`: the filter is learned from the audio, and the bench's and
+  `kz4ap-calls`' `--passband-hz` only narrows the audio range searched,
+  default 100–3000 Hz; the app refuses it); RF from
   `--dial-khz`, `--pitch-hz` (default 600 Hz) and `--sideband usb|lsb`, RF =
   dial ± (audio − pitch). `kz4ap-calls` and `kz4ap-bench` take it and label
   its SNRs as receiver-audio values; `kz4ap-listen --filter-center-hz` makes
@@ -1880,15 +1883,21 @@ same ring buffer).
   panes, the first following the signal nearest the pitch). Tested with a WAV
   file standing in for the sound card (`--fake-audio-input`). User guide,
   "Receiver audio" and "The plain decoder"; `docs/signal-processing.md`, A.1.
+- **Done (branch `rx-audio-2`, 2026-11-29):** the receiver's filter and AGC
+  learned from the audio (a per-bin quantile profile, held through silence;
+  `docs/signal-processing.md`, A.8d), no passband setting, the plain
+  decoder's pane through a QSO's turnovers, Record receiver audio; a
+  receiver-audio generator (IF filter, AGC, QSOs; `kz4ap_synth.receiver`).
+  Results: `docs/plans/2026-11-29-rx-audio-2.md`.
 - **For the owner's session (needs his say for the device):** list the
-  devices and pick the K3's input; check the format chosen, the channel, the
+  devices and pick the sound input the receiver feeds; check the format chosen, the channel, the
   overruns and the decoded text against his ear. The comparison with SDR I/Q of
   the same stations cannot run at once (the owner, 2026-11-28: "I only have the
   one antenna"); how to compare is his choice.
-- **Still to do:** the dial frequency from CAT; AGC and a real
-  receiver's filter (the clips so far are the SDR's, without AGC); recordings of
-  the K3's audio beside SDR I/Q of the same stations; a passband estimated from
-  the spectrum for a filter narrower than the stated passband; a real-input or
+- **Still to do:** the dial frequency from CAT; more real receiver audio
+  (Record receiver audio), with the AGC off and slow; recordings of
+  the K3's audio beside SDR I/Q of the same stations; straight-key word
+  spacing (the largest error left on generated receiver audio); a real-input or
   FFT-folded resampler (about 3.5 ms per s of stream at 8, 12 and 44.1 kHz).
 
 ## 4. Callsign matching

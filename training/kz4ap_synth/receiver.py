@@ -60,6 +60,10 @@ RX_FILTER_ORDER = 4             # the low-pass prototype's order: 8 poles in the
 REAL_NOISE_SIGMA = DEFAULT_NOISE_SIGMA / 2.0  # 0.01 FS: the analytic N0 of the generator's complex noise (derived)
 NOISE_DBFS_500 = -50.0          # the line output's noise at the filter's center, dBFS rms in 500 Hz (heuristic)
 AGC_STEP_S = 0.00025            # the AGC's level detector's step, s (heuristic)
+# The sound card's own floor for the silence group (rx_silence_suite): white noise of one-sided density -138.7 dB re 1 FS^2/Hz,
+# -94.9 dBFS rms over 24 kHz: the owner's K3 recording's level from 1.5 to 2.5 kHz, outside its 300 Hz filter (measured,
+# 2026-11-29). Silence is that, not exact zeros.
+CARD_FLOOR_DB_PER_HZ = -138.7
 PAD_S = 1.0                     # silence padded after the record before filtering, s: the IIR's ringing dies in it
 
 
@@ -193,6 +197,7 @@ class RxRecording:
     rx: ReceiverSpec
     specs: list
     design: dict = field(default_factory=dict)
+    mutes: list = field(default_factory=list)  # (start_s, end_s): the receiver silent (muted, transmitting): the card's floor only
 
 
 def _rx_qso(rng, snr_cell: int, filter_kind: str, agc: str) -> tuple[list, ReceiverSpec, dict]:
@@ -247,6 +252,31 @@ def rx_suite(seed: int = 1, per_cell: int = 2) -> list[RxRecording]:
     return out
 
 
+def rx_silence_suite(seed: int = 1) -> list[RxRecording]:
+    """QSOs with the receiver silent at each turnover (its audio muted, as while transmitting): a CW filter, AGC off or fast,
+    silences of 20 s or 60 s, 2 each, 8 recordings; S500 drawn from cells 2-5 (6-30 dB). Each turnover's gap is the silence plus
+    4 s, the mute from 2 s after the over's end to 2 s before the next over; the card's floor (CARD_FLOOR_DB_PER_HZ) throughout."""
+    out = []
+    for a_i, agc in enumerate(("off", "fast")):
+        for silence_s in (20.0, 60.0):
+            for rep in range(2):
+                rng = np.random.default_rng([seed, 93, a_i, int(silence_s), rep])
+                snr_cell = int(rng.integers(2, 6))
+                specs, rx, design = _rx_qso(rng, snr_cell, "cw", agc)
+                specs = [replace(specs[0], turn_s=(silence_s + 4.0, silence_s + 4.0))]
+                design = {**design, "group": "RX2-silence", "silence_s": silence_s}
+                specs[0].design = design
+                noise_seed = 9_000_000 + 1_000_000 * seed + 10_000 * a_i + 100 * int(silence_s) + rep
+                plan = plan_intervals(specs, noise_seed)[0]
+                start = specs[0].start_s
+                mutes = [(round(start + a[1] + 2.0, 3), round(start + b[0] - 2.0, 3))
+                         for a, b in zip(plan.transmissions, plan.transmissions[1:])]
+                end = signal_end_s(specs[0], plan)
+                out.append(RxRecording(f"RX2S-s{seed}-{agc}-{int(silence_s)}s-r{rep}", noise_seed, round(end + 3.0, 1), rx, specs,
+                                       design, mutes))
+    return out
+
+
 def write_rx_suite(recordings: list[RxRecording], out_dir: Path, only: str | None = None) -> None:
     """Each recording's WAV, its labels (one per QSO: the plain decoder's pane is scored against the whole QSO) and its
     labels per station, with the receiver recorded in both; and manifest.json."""
@@ -259,9 +289,15 @@ def write_rx_suite(recordings: list[RxRecording], out_dir: Path, only: str | Non
                         "receiver": asdict(rec.rx)})
         if only is not None and not re.search(only, rec.name):
             continue
-        clipped = write_mono_wav(wav, receiver_audio(rec.specs, rec.rx, rec.duration_s, rec.noise_seed))
+        audio = receiver_audio(rec.specs, rec.rx, rec.duration_s, rec.noise_seed)
+        if rec.mutes:
+            for start, end in rec.mutes:
+                audio[int(start * RX_RATE):int(end * RX_RATE)] = 0.0
+            sigma = math.sqrt(10 ** (CARD_FLOOR_DB_PER_HZ / 10.0) * RX_RATE / 2.0)  # one-sided density x fs / 2 (derived)
+            audio = audio + sigma * np.random.default_rng([rec.noise_seed, 78]).standard_normal(len(audio))
+        clipped = write_mono_wav(wav, audio)
         extra = {"recording": rec.name, "group": "RX2", "oracle": False, "receiver": asdict(rec.rx),
-                 "receiver_audio": True, "clipped_samples": clipped}
+                 "receiver_audio": True, "clipped_samples": clipped, "mutes_s": [list(m) for m in rec.mutes]}
         lab = labels(rec.specs, RX_RATE, rec.duration_s, seed=rec.noise_seed)
         wav.with_suffix(".json").write_text(json.dumps({**lab, **extra}, indent=2) + "\n")
         per_station = station_labels(rec.specs, RX_RATE, rec.duration_s, seed=rec.noise_seed)
@@ -276,8 +312,10 @@ def main(argv=None) -> None:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--per-cell", type=int, default=2)
     parser.add_argument("--only", default=None, help="a regular expression: write only the recordings it matches")
+    parser.add_argument("--silence", action="store_true", help="the silence group (rx_silence_suite) instead")
     args = parser.parse_args(argv)
-    write_rx_suite(rx_suite(args.seed, args.per_cell), args.out, args.only)
+    recs = rx_silence_suite(args.seed) if args.silence else rx_suite(args.seed, args.per_cell)
+    write_rx_suite(recs, args.out, args.only)
 
 
 if __name__ == "__main__":

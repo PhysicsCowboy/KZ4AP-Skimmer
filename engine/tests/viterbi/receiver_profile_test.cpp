@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <functional>
+#include <utility>
 #include <random>
 #include <vector>
 
@@ -81,10 +82,14 @@ TEST(ReceiverProfile, ReadsTheNoiseInsideANarrowFilter) {
     EXPECT_NEAR(10.0 * std::log10(n0 / kIn), 0.0, 1.0) << n0;
     // And outside the filter its own near-silence, within 1 dB.
     EXPECT_NEAR(10.0 * std::log10(profile.level_fs2(bin_of(1500.0)) / kOut), 0.0, 1.0);
-    // A keyed carrier's own floor (S / xi) is the noise of its key-ups, high by its key-down share: with key-up frames a share f of
-    // the frames, P(p < S) = f (1 - e^(-S / mean)) = q gives S / xi = -ln(1 - q / f) / xi x the mean, +3.3 dB at f = 0.5 (derived).
+    // A keyed carrier's own floor (c S, c = 0.5) holds the noise of its key-ups, high by its key-down share: with key-up frames a
+    // share f, P(p < S) = f (1 - e^(-S / mean)) = q gives S = -ln(1 - q / f) x the mean, 0.223 at f = 0.5 (derived): -9.5 dB re
+    // the noise, under it, so the detector's floor there is the noise's.
     const double own_db = 10.0 * std::log10(profile.own_floor_fs2(carrier) / kIn);
-    EXPECT_NEAR(own_db, 10.0 * std::log10(-std::log(1.0 - 0.1 / 0.5) / -std::log(0.9)), 1.0) << own_db;
+    // The station starts at 1 s, after the start's quantile took the noise's; S rises toward its keyed value at eta q a frame, so
+    // after 11 s of keying it is still a little under it (within 2 dB, and under the noise: the floor stays the noise's).
+    EXPECT_NEAR(own_db, 10.0 * std::log10(0.5 * -std::log(1.0 - 0.1 / 0.5)), 2.0) << own_db;
+    EXPECT_LT(own_db, 0.0);
 }
 
 TEST(ReceiverProfile, FollowsAnAgcThatMovesTheFilterNoise) {
@@ -150,4 +155,73 @@ TEST(ReceiverProfile, RefusesBadSettings) {
     c = ReceiverProfileConfig{};
     c.region_db = 0.0;
     EXPECT_THROW(hiss.set_receiver_profile(c), std::invalid_argument);
+}
+
+namespace {
+
+// A keyed station through a 300 Hz filter 70 dB above its surroundings, silence (the receiver muted: every bin at the sound card's
+// floor, not exact zeros) from 10 s for `silence_s`, then the station again for 10 s. Returns N0 x ENBW at the carrier and the
+// detector's level there 1.5 s after the audio returns, FS^2.
+std::pair<double, double> after_silence(double silence_s, const ReceiverProfileConfig& c) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    const int carrier = bin_of(610.0);
+    HissEstimator hiss(kRate, kFft, config());
+    hiss.set_band(100.0, 3000.0);
+    hiss.set_receiver_profile(c);
+    std::mt19937 rng(21);
+    const double back = 10.0 + silence_s;
+    const auto noise = [&](int k, double t) { return t >= 10.0 && t < back ? kOut : filter_noise(k, kIn, kOut); };
+    const auto station = [&](double t) { return t >= 10.0 && t < back ? 0.0 : keyed(t, 1e-4); };
+    feed(hiss, back + 1.5, noise, carrier, station, rng);
+    return {hiss.noise_density_fs2_per_hz(carrier - kFft / 2) * kEnbwHz, hiss.level_fs2(carrier)};
+}
+
+}  // namespace
+
+// Silence of 20 s and 60 s (ReceiverProfileConfig::silence_db, hold_s): the profile holds, so 1.5 s after the audio returns N0 and
+// the detector's level read the filter's noise again (within 1 and 2 dB). Without the hold the profile has fallen toward the card's
+// floor and both read tens of dB low.
+TEST(ReceiverProfile, HoldsThroughSilenceAndReadsTheFilterAtOnceWhenItReturns) {
+    constexpr double kIn = 1e-6;
+    for (const double silence_s : {20.0, 60.0}) {
+        const auto [n0, level] = after_silence(silence_s, ReceiverProfileConfig{});
+        EXPECT_NEAR(10.0 * std::log10(n0 / kIn), 0.0, 1.0) << silence_s;
+        EXPECT_NEAR(10.0 * std::log10(level / kIn), 0.0, 2.0) << silence_s;
+        ReceiverProfileConfig no_hold;
+        no_hold.hold_s = 1e-6;  // the hold off
+        const auto [n0_off, level_off] = after_silence(silence_s, no_hold);
+        EXPECT_LT(10.0 * std::log10(n0_off / kIn), -20.0) << silence_s;  // the defect the hold removes
+        (void)level_off;
+    }
+}
+
+// The detector's own floor c S(k) (own_factor 0.5): a steady tone present from the start stands only 3 dB over it (under the
+// detector's 7 dB), while a keyed station's own floor stays under the noise level L, so its floor, max(L, c S), is L.
+TEST(ReceiverProfile, TheOwnFloorStopsASteadyToneAndCostsAKeyedStationNothing) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    const int tone = bin_of(520.0), carrier = bin_of(650.0);
+    HissEstimator hiss(kRate, kFft, config());
+    hiss.set_band(100.0, 3000.0);
+    hiss.set_receiver_profile(ReceiverProfileConfig{});
+    std::mt19937 rng(5);
+    std::exponential_distribution<double> exp1(1.0);
+    for (double t = 0.0; t < 12.0; t += kHopS) {
+        SpectrumFrame f;
+        f.power_fs2.resize(kFft);
+        f.power_db.resize(kFft);
+        for (int k = 0; k < kFft; ++k) {
+            double p = filter_noise(k, kIn, kOut) * exp1(rng);
+            if (k == tone) p += 1e-4;                       // a steady tone 20 dB over the noise per bin
+            if (k == carrier) p += keyed(t + 1.0, 1e-4);    // keyed from the start, half the frames
+            f.power_fs2[static_cast<std::size_t>(k)] = static_cast<float>(p);
+            f.power_db[static_cast<std::size_t>(k)] = static_cast<float>(10.0 * std::log10(p + 1e-20));
+        }
+        hiss.push(f);
+        if (t > 1.1 && t < 1.2) EXPECT_GT(hiss.own_floor_fs2(tone), 1e-4 * 0.5 * 0.9);  // at once from the start's quantile
+    }
+    const double tone_over_floor_db = 10.0 * std::log10(1e-4 / std::max(hiss.own_floor_fs2(tone), hiss.level_fs2(tone)));
+    EXPECT_LT(tone_over_floor_db, 7.0 - 3.0);
+    // The keyed station: c S = 0.5 x 0.223 x the noise (key-up share 0.5; derived), 6.5 dB under L.
+    EXPECT_LT(hiss.own_floor_fs2(carrier), 0.5 * hiss.level_fs2(carrier));
+    EXPECT_NEAR(10.0 * std::log10(hiss.own_floor_fs2(carrier) / (0.5 * -std::log(0.8) * kIn)), 0.0, 1.0);
 }

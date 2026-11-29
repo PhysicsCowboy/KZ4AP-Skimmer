@@ -47,6 +47,9 @@ struct PlainAutomation {
     bool quit_at_end = false;
     std::optional<double> quit_at_s;  // stream time, s
     double speed = 1.0;               // a file's: stream s per s of wall clock (kAsFastAsPossible for no pacing)
+    // The automatic pane's turnovers (turnover_pick, follow_on); false (--no-turnover, for measurements) leaves the pane as before
+    // rx-audio-2: a new signal starts it afresh.
+    bool turnovers = true;
     bool active() const { return !screenshot_path.isEmpty() || !report_path.isEmpty() || quit_at_end || quit_at_s; }
 };
 
@@ -144,6 +147,7 @@ private:
     QAction* record_ = nullptr;
     QLabel* record_label_ = nullptr;
     MonoWavRecorder recorder_;
+    QString record_error_;  // why the recording stopped by itself (a failed write), if it did
     QString record_path_;
     QTimer* timer_ = nullptr;
 };

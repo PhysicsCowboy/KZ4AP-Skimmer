@@ -136,12 +136,18 @@ namespace kz4ap::viterbi {
 //   1. The profile S(k), FS^2: a recursive estimate of the q-quantile over time of the bin's frame power p (stochastic
 //      approximation, as in quantile-based noise estimation: Stahl, Fischer and Bippus, ICASSP 2000), on ln S:
 //      ln S += eta (q - [p < S]), eta = hop_s / (time_s xi e^-xi), xi = -ln(1 - q) (derived: about the exponential's
-//      q-quantile the update relaxes by eta xi e^-xi a frame, so time_s is its time constant). For the first hiss_average_s
-//      it is xi x the bin's running mean instead (derived: an exponential's q-quantile is xi x its mean), so that it starts
-//      at once; from then on frame n's step is eta x max(1, (time_s / hop_s) / n), falling as 1 / n to eta (the decreasing
+//      q-quantile the update relaxes by eta xi e^-xi a frame, so time_s is its time constant). For the first
+//      ceil(1 / alpha) = 48 frames (1.02 s) it is xi x the bin's running mean (derived: an exponential's q-quantile is xi x its
+//      mean), and at the 48th the empirical q-quantile of those frames (the ceil(q n)-th smallest, the 5th of 48), so that a
+//      steady tone present from the start is its own power at once; from then on frame n's step is eta x max(1, (time_s / hop_s) / n), falling as 1 / n to eta (the decreasing
 //      gain of Robbins and Monro's stochastic approximation, 1951), so that the profile settles in seconds and then remembers
 //      time_s. It falls fast (eta (1 - q) nepers a frame while the power stays below it) and rises slowly (eta q), so a
 //      station's bin keeps the noise of its key-ups.
+//      Silence (the receiver muted, transmitting or off, a cable out) is no noise to learn: while the band's frame power,
+//      summed over its bins, is below silence_db under the noise the profile holds (the sum of S / xi), the profile holds,
+//      for up to hold_s; past that the drop is taken as the noise's own. On the receiver's noise alone that sum is a sum of
+//      exponentials of at least the filter's bins (13 for a 300 Hz filter: Gamma of shape 13 or more, whose chance to fall
+//      10 dB under its mean is about 1e-8; derived), so the hold does not fire on noise; it fires on silence at once.
 //   2. Its value at a channel, S~(k): the median of S over k +/- smooth_bins (clipped to the band), which a carrier's own
 //      bin or two do not move.
 //   3. The neighbors that share k's place in the receiver's filter, R(k): the band's bins within region_hz of k whose S(j)
@@ -153,7 +159,8 @@ namespace kz4ap::viterbi {
 //      R(k) at once, and L(k) with it. The detector reads L(k) with the 1 s average; N0 = L_f(k) / ENBW (stage 5) reads it
 //      with an average of level_s (64 ms, 3 hops), so that within a key-down, where an AGC lowers the noise with the
 //      signal, the decoder's noise is lowered as the signal is, and rises again with the noise in the gaps.
-// Values: q, time_s, smooth_bins, region_hz and region_db heuristics; the forms derived or standard as stated.
+// Values: q, time_s, smooth_bins, region_hz, region_db, level_s, silence_db, hold_s and own_factor heuristics; the forms
+// derived or standard as stated.
 struct ReceiverProfileConfig {
     double quantile = 0.10;     // q
     double time_s = 10.0;       // s
@@ -161,6 +168,9 @@ struct ReceiverProfileConfig {
     double region_hz = 500.0;   // Hz
     double region_db = 10.0;    // dB re S~(k)
     double level_s = 0.064;     // s: the time constant of the average a(j) that N0's level (stage 4) reads
+    double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1)
+    double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1)
+    double own_factor = 0.5;    // c: the detector's own floor c S(k) (own_floor_fs2)
 };
 
 class HissEstimator {
@@ -208,10 +218,13 @@ public:
     double fast_level_fs2(int index) const;
     // Every bin's level_fs2 at once (cheaper than one call a bin), into `out` (fft_size values).
     void levels_fs2(std::vector<double>& out) const;
-    // With a receiver profile: the bin's own profile over xi, S(k) / xi, FS^2: its mean power were it noise. A bin keyed by a
-    // station keeps its key-ups' noise there; a steady tone (a sound card's or a receiver's own) reaches its own power, so the
-    // detector's floor, the larger of the two, finds no station in it once the profile has learned it (time_s x ln(1 / xi),
-    // 22.5 s at the defaults, from the start's xi x mean; derived). 0 without a profile or outside the band.
+    // With a receiver profile: the bin's own floor c S(k), FS^2 (c = own_factor, 0.5). A steady tone (a sound card's or a
+    // receiver's own) has S at its own power, so it stands 1 / c = 3 dB over this floor, under the detector's 7 dB, and opens
+    // no track: at once if present from the start (stage 1's start quantile); one that starts later once S has risen from the
+    // noise's q-quantile to 0.40 of the tone (1/(c 10^0.7)), ln(0.40 p / S) / (eta q) frames, about 56 s for a tone 20 dB over the
+    // noise (derived). A bin keyed by a station keeps its key-ups' noise in S, xi' = -ln(1 - q / f) times the noise's mean for a
+    // key-up share f, so c S stays under the noise level L while f >= 0.12 (0.5 xi' < 1; derived): the detector's floor, the
+    // larger of L and c S, is then L, and keyed stations lose nothing. 0 without a profile or outside the band.
     double own_floor_fs2(int index) const;
     // The band's first and last frame bin (set_band).
     int band_first() const { return band_first_; }
@@ -249,6 +262,10 @@ private:
     double profile_eta_ = 0.0;               // nepers per frame, from time_s / hop_s frames on
     double profile_steady_frames_ = 1.0;     // time_s / hop_s
     std::int64_t profile_start_frames_ = 0;  // frames of the running-mean start
+    std::vector<double> start_frames_;       // their powers, the band's bins frame after frame
+    double silence_ratio_ = 0.1;             // 10^(-silence_db / 10)
+    std::int64_t silence_hold_frames_ = 0;   // hold_s in frames
+    std::int64_t silent_frames_ = 0;         // frames of silence so far
     double beta_median_ = 1.0;               // beta at p = 0.5 for weights_
     int profile_region_bins_ = 0;
     std::vector<double> profile_;            // S(k), FS^2

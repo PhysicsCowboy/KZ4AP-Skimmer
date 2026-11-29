@@ -34,6 +34,7 @@ bool MonoWavRecorder::open(const std::filesystem::path& path, int rate, std::str
     }
     path_ = path;
     rate_ = rate;
+    error_.clear();
     frames_ = 0;
     clipped_ = 0;
     full_ = false;
@@ -70,13 +71,13 @@ void MonoWavRecorder::write_header() {
     if (frames_ > 0) file_.seekp(end);
 }
 
-void MonoWavRecorder::write(std::span<const float> samples) {
-    if (!file_.is_open() || samples.empty()) return;
+bool MonoWavRecorder::write(std::span<const float> samples) {
+    if (!file_.is_open() || samples.empty()) return true;
     std::size_t n = samples.size();
     if (frames_ * 2u + n * 2u > kMaxDataBytes) {
         full_ = true;
         n = static_cast<std::size_t>((kMaxDataBytes - frames_ * 2u) / 2u);
-        if (n == 0) return;
+        if (n == 0) return true;
     }
     buffer_.resize(n * 2u);
     for (std::size_t i = 0; i < n; ++i) {
@@ -89,11 +90,24 @@ void MonoWavRecorder::write(std::span<const float> samples) {
     }
     file_.seekp(0, std::ios::end);
     file_.write(reinterpret_cast<const char*>(buffer_.data()), static_cast<std::streamsize>(buffer_.size()));
+    if (file_) file_.flush();  // the bytes on disk now, so that a full disk shows here
+    if (!file_) return fail("could not write " + path_.string() + " (is the disk full?)");
     frames_ += n;
     if (frames_ - header_frames_ >= static_cast<std::uint64_t>(rate_) / 2u) {
         write_header();
         file_.flush();
+        if (!file_) return fail("could not write the header of " + path_.string());
     }
+    return true;
+}
+
+bool MonoWavRecorder::fail(const std::string& why) {
+    // The header counts only what was written before: rewritten if it can be, and the file closed either way.
+    error_ = why;
+    file_.clear();
+    write_header();
+    file_.close();
+    return false;
 }
 
 void MonoWavRecorder::close() {

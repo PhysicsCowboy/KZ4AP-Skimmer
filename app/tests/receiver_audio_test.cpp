@@ -330,3 +330,18 @@ TEST(PlainDecoder, TheAutomaticPaneGoesOnWithTheOtherStationAtATurnover) {
     // Nothing followed: no turnover.
     EXPECT_FALSE(turnover_pick(table, SignalFollow{}, 600.0));
 }
+
+// Another conversation 150 Hz from the followed one, within the pane's 250 Hz of the pitch, sends while the followed station is
+// silent: no turnover (kTurnoverHz), so its text is not spliced into the pane.
+TEST(PlainDecoder, AStationOfAnotherConversationIsNoTurnover) {
+    TrackTable table;
+    SignalFollow follow;
+    table.apply(born(1, 610.0));
+    table.apply(born(2, 760.0));
+    table.apply(sent(1, 610.0, "CQ DE A", 2.0));
+    ASSERT_TRUE(follow.follow(table, 1));
+    table.apply(sent(2, 760.0, "TEST DE ZZ ZZ", 4.0));
+    follow.update(table);
+    EXPECT_FALSE(turnover_pick(table, follow, 600.0));
+    EXPECT_EQ(follow.text(), "CQ DE A");
+}

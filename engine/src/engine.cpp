@@ -419,23 +419,28 @@ void Engine::process_hop(std::span<const Sample> hop) {
 }
 
 void Engine::give_detector_floor() {
-    // The hiss estimator's level per band bin (receiver profile), at least the bin's own S(k) / xi (so that a steady tone, whose
-    // own quantile reaches its power, opens no track: HissEstimator::own_floor_fs2), carried to the detector's bins: detector bin i of
-    // N_d = fft_factor x N lies at (i - N_d / 2) x fs / N_d Hz, in band bin N / 2 + round((i - N_d / 2) / fft_factor), and a
-    // bin fft_factor times narrower holds 1 / fft_factor of the noise (P[k] = |X[k]|^2 / (sum w)^2, derived; section 4).
+    // The hiss estimator's level per band bin (receiver profile), at least the bin's own floor c S(k) (so that a steady tone,
+    // whose own quantile reaches its power, opens no track: HissEstimator::own_floor_fs2), carried to the detector's bins.
     hiss_->levels_fs2(band_floor_fs2_);
     for (int k = hiss_->band_first(); k <= hiss_->band_last(); ++k)
         band_floor_fs2_[static_cast<std::size_t>(k)] = std::max(band_floor_fs2_[static_cast<std::size_t>(k)], hiss_->own_floor_fs2(k));
-    const int n = config_.fft_size;
-    const int factor = detector_spectrum_ ? config_.detector.fft_factor : 1;
-    const int nd = n * factor;
-    detector_floor_fs2_.resize(static_cast<std::size_t>(nd));
-    for (int i = 0; i < nd; ++i) {
-        const long k = n / 2 + std::lround(static_cast<double>(i - nd / 2) / factor);
-        detector_floor_fs2_[static_cast<std::size_t>(i)] =
-            k < 0 || k >= n ? 0.0 : band_floor_fs2_[static_cast<std::size_t>(k)] / factor;
-    }
+    detector_floor_fs2_ = receiver_detector_floor(band_floor_fs2_, hiss_->band_first(), hiss_->band_last(),
+                                                  detector_spectrum_ ? config_.detector.fft_factor : 1);
     detector_.set_floor_fs2(detector_floor_fs2_);
+}
+
+std::vector<double> receiver_detector_floor(const std::vector<double>& band_floor_fs2, int band_first, int band_last, int factor) {
+    const int n = static_cast<int>(band_floor_fs2.size());
+    if (n < 2 || factor < 1 || band_first < 0 || band_last >= n || band_last < band_first)
+        throw std::invalid_argument("receiver_detector_floor: a band of bins within the frame and a factor of at least 1");
+    const int nd = n * factor;
+    std::vector<double> out(static_cast<std::size_t>(nd));
+    for (int i = 0; i < nd; ++i) {
+        // Its band bin, clamped to the band: a detector bin beside the band's edge reads the edge's floor, never none.
+        const long k = std::clamp<long>(n / 2 + std::lround(static_cast<double>(i - nd / 2) / factor), band_first, band_last);
+        out[static_cast<std::size_t>(i)] = band_floor_fs2[static_cast<std::size_t>(k)] / factor;
+    }
+    return out;
 }
 
 void Engine::grant_replays() {

@@ -118,8 +118,9 @@ the owner runs them.
     defaults.
 20. `kz4ap-listen.exe IN.wav OUT.wav --khz F --start S --seconds 30` writes a
     clip; `kz4ap-resample.exe IN.wav OUT.wav` writes a copy.
-21. Receiver audio (*his say*: it opens a sound device). The receiver's line
-    out into the sound card's line in; `kz4ap-skimmer --plain`; **List
+21. Receiver audio (*his say*: it opens a sound device; on his station, where
+    the SDR and the receiver share one antenna, stop the SDR first). The
+    receiver's line out into the sound card's line in; `kz4ap-skimmer --plain`; **List
     devices**, pick the sound input the receiver feeds by its exact name; set
     **Channel** (on a K3's line out, for example, the main receiver is left),
     **CW pitch** to the receiver's, **Sideband** and **Dial** in kHz; any CW

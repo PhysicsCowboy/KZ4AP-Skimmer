@@ -33,6 +33,7 @@ std::optional<std::uint32_t> turnover_pick(const TrackTable& table, const Signal
     double best_end = 0.0;
     for (const TrackRow& r : table.rows()) {
         if (!r.live() || follow.is_row(r) || r.ends.empty() || !(std::abs(r.freq_hz - pitch_hz) <= kNearPitchHz)) continue;
+        if (!(std::abs(r.freq_hz - follow.freq_hz()) <= kTurnoverHz)) continue;  // another conversation
         std::size_t after = 0;
         const std::size_t n = std::min(r.symbols.size(), r.starts.size());
         for (std::size_t i = n; i-- > 0 && after < kTurnoverChars;) {

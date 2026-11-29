@@ -141,7 +141,7 @@ the band's (section 4): Hann-windowed FFTs of 4N points, bins of
 
 **Averaging and floor.** Each bin's power has a one-pole
 average, **τ = 1 s**, in linear power. The floor is the median of all
-averaged bins, every second frame; receiver audio: max(L(k), S(k)/ξ) per bin (8d; ξ = −ln 0.9), ÷4 (derived).
+averaged bins, every second frame; receiver audio: max(L(k), ½S(k)) per bin (8d), ÷4.
 
 **Finding a station.** A bin is a candidate when its average stands
 **7 dB** above the floor (dB SNR per fine bin), is the highest within
@@ -253,8 +253,8 @@ smallest, the 25th percentile (placeholders), is divided by its bias on noise,
 ENBW, 35.16 Hz (derived). A frame of exact zeros is not counted. The engine
 gives N₀ before each channel block; while N₀ = 0 samples are skipped.
 
-*Receiver audio* (noise in the filter only, AGC-scaled): per bin, S(k) tracks the **10%** quantile over time of
-the frame power p, ln S += η(q − [p < S]), τ **10 s** (Stahl 2000); L(k) = S̃(k) · median over R(k) of a(j)/S(j) ÷ β₅₀,
+*Receiver audio:* per bin, S(k) tracks the **10%** quantile over time of
+the frame power p, ln S += η(q − [p < S]), τ **10 s** (Stahl 2000), held while the band is 10 dB under it (≤ 120 s); L(k) = S̃(k) · median over R(k) of a(j)/S(j) ÷ β₅₀,
 S̃ S's median over ±2 bins, a the 1 s average (N₀'s 64 ms), R(k) the bins within ±500 Hz and ±10 dB of S̃(k), β₅₀ derived; N₀ = L/ENBW
 (heuristics; A.8d).
 
@@ -782,13 +782,18 @@ A receiver's audio output, as a sound card records it, decoded by the same chain
    −LO). `band_bins` takes the bins whose centers lie within it; the detector's candidates and followed peaks lie among them and
    its local floor (the lower quartile within ±1 kHz) is clipped to them; the hiss estimator's profile (A.8d) is kept over them.
    With `EngineConfig::receiver_audio` (every receiver-audio tool sets it; viterbi and segmental only) the floor is the profile's
-   (A.8d) and the detector takes, per detector bin i, max(L(k), S(k)/ξ)/4 at band bin k = N/2 + round((i − 2N)/4) (step 6b);
+   (A.8d) and the detector takes, per detector bin i, max(L(k), c S(k))/4 at band bin k = N/2 + round((i − 2N)/4), clamped to
+   the band (a bin beside a custom band's edge reads the edge's; `receiver_detector_floor`) (step 6b);
    without it the floor is the median of the range's bins, as before 2026-11-29 (the Matched, Envelope and bank decoders on audio).
    Both 0 (I/Q): the whole span and none of this (bit for bit).
-6b. **The detector on receiver audio.** S(k)/ξ, the bin's own quantile over ξ = −ln 0.9 = 0.1054 (derived: an exponential's
-   10% quantile is 0.1054 × its mean), is the bin's mean power were its frame power noise: a keyed station's bin keeps the noise
-   of its key-ups there, a steady tone (a sound card's or a receiver's own: the K3 recording's 1, 2 and 3 kHz) its own power, so
-   no track opens on it once the profile has risen to it (seconds, with the profile's decreasing step). A turnover
+6b. **The detector on receiver audio.** c S(k), c = **0.5** (`own_factor`; heuristic), the bin's own floor. A steady tone (a
+   sound card's or a receiver's own: the K3 recording's 1, 2 and 3 kHz) has S at its own power and stands 1/c = 3 dB over it,
+   under the 7 dB threshold: no track, at once for a tone present from the start (the profile's start quantile, A.8d), after
+   ln(0.40 p/S)/(η q) frames for one that starts later (about 56 s at 20 dB over the noise; derived). A keyed station's S is
+   −ln(1 − q/f) × the noise's mean for a key-up share f (derived), so c S stays under L while f ≥ 0.12 and the floor is L:
+   keyed stations lose nothing (measured: c S at a 50% keyed carrier −9.5 dB re the noise, within 1 dB of the derived;
+   `ReceiverProfile.TheOwnFloorStopsASteadyToneAndCostsAKeyedStationNothing`). The first form, max(L, S/ξ), raised a keyed
+   station's floor by 10 log₁₀(ξ′/ξ) = 3.3 dB at f = 0.5 (1.7–4.4 dB over f = 0.7–0.4; derived), its threshold with it. A turnover
    (`DetectorConfig::turnover_jump_db`, **6 dB**, set with `receiver_audio`): a track moves to the strongest qualifying peak
    within D (30 Hz) once it stands 6 dB above the track's own level (the highest bin within ±6 Hz of it), beyond the 12 Hz it
    follows otherwise, so that a QSO's answering station 12–30 Hz off is decoded at the channel's center; 6 dB: heuristic, the
@@ -836,8 +841,10 @@ A receiver's audio output, as a sound card records it, decoded by the same chain
    automatic, follows the live row nearest the pitch (p, or −p on the lower sideband) within **250 Hz** (`kNearPitchHz`), and moves
    to another if that one is nearer the pitch by more than **50 Hz** (`kSwitchMarginHz`), if its own has ended or left the
    250 Hz, or at a turnover (`turnover_pick`): another live row within the 250 Hz with **4** characters of its own (not word
-   spaces, not `heard_from` a neighbor) that started after the followed signal was last heard (`kTurnoverChars`; heuristic).
-   On automatic a move keeps the text shown (`SignalFollow::follow_on`), and the new row adds only its symbols that ended after
+   spaces, not `heard_from` a neighbor) that started after the followed signal was last heard, and within **60 Hz** of it
+   (`kTurnoverChars`, `kTurnoverHz`; heuristics: a QSO's other station is a few to tens of Hz off; one farther off is another
+   conversation). An automatic move to a signal more than 60 Hz from the followed one starts the pane afresh.
+   On automatic a move within 60 Hz keeps the text shown (`SignalFollow::follow_on`), and the new row adds only its symbols that ended after
    the followed signal was last heard (and after the last it gave before), so a stretch shown once is not shown again from a
    neighbor's channel. The waterfall's automatic floor is 5 dB below the rows' 90th percentile (`kReceiverAudioQuantile`), the
    filter's noise when the filter fills a tenth of the view or more (heuristic). **Record receiver audio** (`MonoWavRecorder`):
@@ -4308,20 +4315,30 @@ truth; `symbol_prior_on_air` off.
 - **The receiver profile** (`set_receiver_profile`, `EngineConfig::receiver_audio`; body section 8d), in order, per frame
   that is not all exact zeros, over the band's bins:
   1. Frame n's average a(k) as stage 2 (one-pole, 1 s).
-  2. S(k): for n ≤ ⌈1/α⌉ = 47 (the running mean's frames), S = ξ a, ξ = −ln(1 − q) = 0.10536 at q = 0.10 (derived: an
-     exponential's q-quantile over its mean). Then, on the frame power p, S ← S e^(η_n q) if p ≥ S, else S e^(−η_n (1 − q)),
+  2. S(k): for n ≤ ⌈1/α⌉ = 48 (the running mean's frames, 1.02 s), S = ξ a, ξ = −ln(1 − q) = 0.10536 at q = 0.10 (derived: an
+     exponential's q-quantile over its mean); at n = 48, S = the empirical q-quantile of those 48 frames (the ⌈q n⌉ = 5th
+     smallest), so that a steady tone present from the start has S at its power at once. Then, on the frame power p, S ← S e^(η_n q) if p ≥ S, else S e^(−η_n (1 − q)),
      floored at 10⁻³⁰ FS², with η_n = η max(1, (τ/hop)/n), η = hop / (τ ξ e^(−ξ)) = 0.0225 nepers per frame at τ = 10 s
      (derived: the expected step's slope at the quantile is η p(S) S = η ξ e^(−ξ) per neper of error for an exponential, so
      the relaxation time is τ; the 1/n gain is Robbins and Monro's (1951) decreasing step, standard for stochastic
      approximation of a quantile, as in quantile-based noise estimation, Stahl, Fischer and Bippus, ICASSP 2000). In steady
      state on noise the jitter of ln S is about √(η q (1 − q) / (2 ξ e^(−ξ))) = 0.10 nepers (0.45 dB; derived, linearized).
      The step falls fast (η(1 − q) a frame below S) and rises slowly (η q), so a keyed station's bin, key-up at least 10%
-     of its frames, keeps the noise of its key-ups, high by its key-down share: with key-up frames a share f, S/ξ is
-     −ln(1 − q/f)/ξ times the noise's mean, +3.3 dB at f = 0.5 (derived; tested).
+     of its frames, keeps the noise of its key-ups, high by its key-down share: with key-up frames a share f, S is
+     −ln(1 − q/f) times the noise's mean, 0.223 at f = 0.5 (derived; tested).
+     *Silence* (the receiver muted, transmitting or off, a cable out): while the band's frame power, summed over its bins, is
+     below **10 dB** (`silence_db`) under the profile's noise (Σ S/ξ), S holds, up to **120 s** (`hold_s`; then the drop is
+     the noise's own and is followed). On noise the sum is a Gamma variate of shape at least the filter's bins (13 for 300 Hz),
+     whose chance to fall 10 dB under its mean is about 10⁻⁸ a frame (derived), so it does not fire on noise. Without it
+     the profile fell η(1 − q) = 0.020 nepers a frame (4.1 dB/s) toward the card's floor; once the profile's shape was gone,
+     R(k) took the out-of-filter bins and N₀ and the detector's floor read 60–70 dB low for 10–25 s after the audio returned
+     (review of `rx-audio-2`). Measured (`ReceiverProfile.HoldsThroughSilenceAndReadsTheFilterAtOnceWhenItReturns`: a 300 Hz
+     filter 70 dB over its surroundings, 20 s and 60 s of silence at the card's floor): N₀ within 1 dB and the detector's level
+     within 2 dB 1.5 s after the return; with the hold off, N₀ more than 20 dB low. 10 dB, 120 s: heuristics.
   3. S̃(k): the median of S over k ± 2 bins clipped to the band (an odd count's middle, an even count's upper middle).
   4. R(k): the band's bins within ±⌊500 Hz/Δf⌋ = ±21 bins of k whose S(j) lies in [S̃(k)/10, 10 S̃(k)] (k itself always).
   5. L(k) = S̃(k) × (the value of rank ⌈|R|/2⌉ of a(j)/S(j) over R) / β₅₀, β₅₀ = Q(K, 0.5)/K, K the average's Gamma shape of
-     stage 4 (β₅₀ → 0.9963 in steady state; derived as β at p = 0.5). The detector's floor: max(L(k), S(k)/ξ) (A.1, step 6b).
+     stage 4 (β₅₀ → 0.9963 in steady state; derived as β at p = 0.5). The detector's floor: max(L(k), c S(k)), c = 0.5 (A.1, step 6b).
   6. N₀ = L_f(c)/ENBW at the channel's bin c (the band's nearest bin for a channel outside it), L_f as L but with a(j) a
      one-pole average of τ_f = **64 ms** (`level_s`, three hops; step max(α_f, 1/n), α_f = 1 − e^(−hop/τ_f) = 0.283) and its
      own β₅₀ (shape K_f = 5.8 in steady state, β₅₀ ≈ 0.94; derived as stage 4): an AGC lowers the filter's noise with the
@@ -5325,8 +5342,9 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Analytic filter | h(t) = w(t)[sinc t + j(1 − cos πt)/(πt)], Kaiser β = 8.078, 1 240 taps, transitions 200 Hz wide at 0 Hz and 24 kHz, design value 82 dB re the passband; center D + μ, μ the resampler's fraction of a sample; overlap-save, FFT 4 096 | `analytic_filter_taps`, `kAnalyticTransitionHz`, `kAnalyticAttenuationDb`, `AudioAnalytic` | form standard (sourced); Δ, A and the FFT size heuristic; the delay's removal derived |
 | Receiver audio's range searched | 100–3000 Hz unless the bench's `--passband-hz` (the app: no setting); bounds the detector's peaks and local floor and the receiver profile's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
 | Receiver profile (A.8d) | per band bin, the 10% quantile over time of the frame power, ln-domain stochastic approximation, τ 10 s, step × max(1, 469/n), ξ × running mean for the first 1 s; S̃ the median over ±2 bins; the level the median over ±500 Hz and ±10 dB re S̃ of a(j)/S(j), ÷ β₅₀, a the 1 s average for the detector and a 64 ms one for N₀ | `ReceiverProfileConfig` (`quantile`, `time_s`, `smooth_bins`, `region_hz`, `region_db`, `level_s`); `EngineConfig::receiver_audio`, `receiver_profile` | heuristic (values); the update's form sourced (Robbins–Monro 1951; Stahl et al. 2000); ξ, η and β₅₀ derived |
-| Receiver audio: detector floor and turnover | max(L(k), S(k)/ξ) per band bin, ÷ 4 on the detector's bins; a peak within D 6 dB over a track's level takes the track | `Engine::give_detector_floor`, `SignalDetector::set_floor_fs2`, `DetectorConfig::turnover_jump_db` | ÷ 4 and ξ derived; 6 dB heuristic |
-| Plain decoder: turnover | another live row within 250 Hz with 4 own characters started since the followed one was last heard; the text kept | `kTurnoverChars`, `turnover_pick`, `SignalFollow::follow_on` | heuristic |
+| Receiver audio: detector floor and turnover | max(L(k), 0.5 S(k)) per band bin, ÷ 4 on the detector's bins, clamped to the band; a peak within D 6 dB over a track's level takes the track | `Engine::give_detector_floor`, `receiver_detector_floor`, `ReceiverProfileConfig::own_factor`, `SignalDetector::set_floor_fs2`, `DetectorConfig::turnover_jump_db` | ÷ 4 derived; 0.5 and 6 dB heuristic |
+| Receiver profile: start and silence | the empirical 10% quantile of the first 48 frames; held while the band's power is 10 dB under the profile's noise, up to 120 s | `ReceiverProfileConfig::silence_db`, `hold_s` | heuristic (the hold's false-alarm chance derived) |
+| Plain decoder: turnover | another live row within 250 Hz of the pitch and 60 Hz of the followed one, with 4 own characters started since the followed one was last heard; the text kept | `kTurnoverChars`, `kTurnoverHz`, `turnover_pick`, `SignalFollow::follow_on` | heuristic |
 | Plain decoder: recording | the sound card's mono audio at its rate, 16-bit PCM WAV, header rewritten every 0.5 s of audio; refused while no sound card runs | `MonoWavRecorder`, `PlainWindow::start_recording` | heuristic (0.5 s) |
 | Receiver audio's waterfall scale | automatic floor 5 dB below the rows' 90th percentile instead of their median | `NoiseFloorTracker::kReceiverAudioQuantile` | heuristic |
 | Receiver audio live: ring | at least 4 s of audio, a power of two (5.46 s at 12 and 48 kHz); emptied on overflow (one gap, counted) | `AudioCapture::kRingS` | heuristic, as the SDR's |

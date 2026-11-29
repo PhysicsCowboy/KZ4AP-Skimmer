@@ -209,6 +209,13 @@ struct EngineConfig {
 // changes what it tries and sets as_given.
 void apply_path_defaults(EngineConfig& config);
 
+// Receiver audio: the detector's floor per detector bin, FS^2, from a floor per band bin (band_floor_fs2, N values; the hiss
+// estimator's level, at least the bin's own floor: Engine). Detector bin i of N_d = factor x N lies at (i - N_d / 2) x fs / N_d
+// Hz, in band bin N / 2 + round((i - N_d / 2) / factor), clamped to [band_first, band_last] (a bin beside a band's edge reads the
+// edge's floor), and a bin factor times narrower holds 1 / factor of the noise (P[k] = |X[k]|^2 / (sum w)^2, derived;
+// docs/signal-processing.md, section 4). Throws std::invalid_argument for a band outside the frame or a factor below 1.
+std::vector<double> receiver_detector_floor(const std::vector<double>& band_floor_fs2, int band_first, int band_last, int factor);
+
 // The milestone-1 pipeline (kept selectable; owner, 2026-09-29): the Envelope decoder and the
 // milestone-1 detector rules (frequency fixed at birth, bin attribution). CI (bench/smoke.sh) bounds its
 // smoke CER at 0.09 and checks that two runs agree; it does not pin bit-identity with milestone 1. That

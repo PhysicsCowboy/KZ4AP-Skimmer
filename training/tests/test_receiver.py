@@ -70,3 +70,17 @@ def test_the_set_is_a_jittered_grid_with_labels_per_qso(tmp_path):
     assert len(labels["signals"]) == 1 and len(labels["signals"][0]["transmissions"]) == 3
     stations = json.loads((tmp_path / "RX2-s1-c6-cw-fast-r0.stations.json").read_text())
     assert len(stations["signals"]) == 2
+
+
+def test_the_silence_group_mutes_each_turnover():
+    from kz4ap_synth.generate import plan_intervals
+    from kz4ap_synth.receiver import rx_silence_suite
+    recs = rx_silence_suite(seed=1)
+    assert len(recs) == 8
+    for r in recs:
+        plan = plan_intervals(r.specs, r.noise_seed)[0]
+        tx = [(r.specs[0].start_s + a, r.specs[0].start_s + b) for a, b in plan.transmissions]
+        assert len(r.mutes) == len(tx) - 1 == 2
+        for (start, end), (_, off), (on, _) in zip(r.mutes, tx, tx[1:]):
+            assert off < start < end < on
+            assert abs((end - start) - r.design["silence_s"]) < 0.01
