@@ -1,5 +1,5 @@
 // kz4ap-calls: the callsign stage over a recording, without the app: the list it reports, as CSV, and the stage's own CPU.
-//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--set NAME=VALUE]... [--dset NAME=VALUE]...
+//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--set NAME=VALUE]... [--dset NAME=VALUE]...
 //   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--set NAME=VALUE]...
 // --log keeps the decoder's events, so that --replay can try the stage's settings in seconds, on the same text.
 // --dset sets the segmental decoder's settings, as kz4ap-bench's --set does; --set is the stage's.
@@ -26,6 +26,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,7 +38,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 struct Options {
-    std::string wav, replay, out, known, log, candidates, readings, decoder = "segmental";
+    std::string wav, replay, out, known, log, candidates, readings, withdrawals, decoder = "segmental";
     std::optional<double> center_hz;  // --center-khz, Hz: overrides the recording's header and file name
     bool mirror = false;              // --mirror: the receiver's spectrum is mirrored (RecordingOptions::mirror)
     int threads = 4;
@@ -126,6 +127,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--log") o.log = next();
         else if (a == "--candidates") o.candidates = next();
         else if (a == "--readings") o.readings = next();
+        else if (a == "--withdrawals") o.withdrawals = next();
         else if (a == "--decoder") o.decoder = next();
         else if (a == "--threads") o.threads = std::stoi(next());
         else if (a == "--center-khz") o.center_hz = 1000.0 * std::stod(next());
@@ -191,10 +193,26 @@ int main(int argc, char** argv) {
         double stage_s = 0.0, channel_seconds = 0.0, stream_s = 0.0;
         std::optional<double> center_hz = o.center_hz;
         std::optional<std::int64_t> start_unix_ms;
+        // --withdrawals: each row that leaves the list, with the stream time it left (outside the stage's timed work).
+        std::ofstream withdrawals;
+        std::uint64_t seen_version = 0;
+        std::set<std::string> listed;
+        if (!o.withdrawals.empty()) {
+            withdrawals.open(o.withdrawals);
+            withdrawals << "base,withdrawn_s\n";
+        }
         const auto timed = [&](auto&& work) {
             const auto t0 = Clock::now();
             work();
             stage_s += std::chrono::duration<double>(Clock::now() - t0).count();
+            if (withdrawals.is_open() && stage.version() != seen_version) {
+                seen_version = stage.version();
+                std::set<std::string> now;
+                for (const auto& row : stage.calls()) now.insert(row.base);
+                for (const std::string& b : listed)
+                    if (!now.count(b)) withdrawals << b << ',' << stream_s << '\n';
+                listed.swap(now);
+            }
         };
         if (!o.replay.empty()) {
             std::ifstream in(o.replay);
