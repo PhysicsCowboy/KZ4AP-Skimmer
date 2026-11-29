@@ -57,10 +57,14 @@ add_library(kz4ap_app_qt STATIC
   src/known_call_downloader.hpp
   src/settings_store.cpp
   src/settings_store.hpp
+  src/spot_server.cpp
+  src/spot_server.hpp
 )
 set_target_properties(kz4ap_app_qt PROPERTIES AUTOMOC ON)
 target_include_directories(kz4ap_app_qt PUBLIC src)
 target_link_libraries(kz4ap_app_qt PUBLIC kz4ap_app_core Qt6::Network)
+# The program's version, for the spot server's sh/version.
+target_compile_definitions(kz4ap_app_qt PRIVATE KZ4AP_VERSION="${PROJECT_VERSION}")
 # Listening through the sound card (audio_output.hpp) needs Qt Multimedia; without it the app builds the same, and listening can
 # write only to a file (--listen-wav).
 find_package(Qt6 QUIET COMPONENTS Multimedia)
@@ -86,9 +90,12 @@ add_executable(kz4ap-skimmer
 set_target_properties(kz4ap-skimmer PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
 target_link_libraries(kz4ap-skimmer PRIVATE kz4ap_app_qt Qt6::Widgets)
 
-add_executable(kz4ap_app_qt_tests tests/known_call_downloader_test.cpp tests/settings_store_test.cpp tests/audio_output_test.cpp)
+add_executable(kz4ap_app_qt_tests tests/known_call_downloader_test.cpp tests/settings_store_test.cpp tests/audio_output_test.cpp
+               tests/spot_server_test.cpp)
 set_target_properties(kz4ap_app_qt_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(kz4ap_app_qt_tests PRIVATE kz4ap_app_qt GTest::gtest)
+# spot_server_test.cpp replays a recording made with the engine tests' keyed signals.
+target_include_directories(kz4ap_app_qt_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/tests)
 # It runs beside kz4ap-skimmer, whose build puts Qt's DLLs there; its tests are listed when ctest runs, after that.
 add_dependencies(kz4ap_app_qt_tests kz4ap-skimmer)
 gtest_discover_tests(kz4ap_app_qt_tests DISCOVERY_MODE PRE_TEST)

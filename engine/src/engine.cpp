@@ -2,6 +2,7 @@
 
 #include "kz4ap/bank_decoder.hpp"
 #include "kz4ap/segmental_decoder.hpp"
+#include "kz4ap/spots.hpp"
 #include "kz4ap/viterbi/hiss.hpp"
 #include "kz4ap/viterbi_decoder.hpp"
 #include "worker_pool.hpp"
@@ -152,6 +153,9 @@ Engine::Engine(const EngineConfig& config, EventBus& bus)
         const int n = config_.fft_size * config_.detector.fft_factor;
         detector_spectrum_.emplace(config_.sample_rate, n, n / 2, false);
     }
+    // A periodic Hann window's noise bandwidth, N sum w^2 / (sum w)^2 = 1.5 bins (derived; docs/signal-processing.md, section 4).
+    detector_noise_bandwidth_hz_ =
+        1.5 * config_.sample_rate / (static_cast<double>(config_.fft_size) * (detector_spectrum_ ? config_.detector.fft_factor : 1));
     if (config_.dc_block_s > 0.0) dc_alpha_ = 1.0 - std::exp(-1.0 / (config_.dc_block_s * config_.sample_rate));
     if (config_.decoder.front_end == FrontEnd::Segmental) {
         // A channel rate that is no whole multiple of the decoder's samples would fail deep inside it, in terms an operator cannot use.
@@ -689,8 +693,9 @@ void Engine::publish_update(std::uint32_t id, DecodeUpdate&& update) {
     if (update.chars.empty() && update.corrections.empty()) return;  // Envelope and Matched: corrections always empty
     attribute(id, update);
     const auto& channel = channels_.at(id);
-    bus_.publish(Event{DecodedTextEvent{id, channel.track.freq_hz, std::move(update.chars), update.wpm,
-                                        update.confidence, std::move(update.corrections)}});
+    const double snr_db = spots::snr_in_500_hz_db(channel.track.snr_db, detector_noise_bandwidth_hz_);
+    bus_.publish(Event{DecodedTextEvent{id, channel.track.freq_hz, std::move(update.chars), update.wpm, update.confidence,
+                                        std::move(update.corrections), static_cast<float>(snr_db)}});
 }
 
 }  // namespace kz4ap

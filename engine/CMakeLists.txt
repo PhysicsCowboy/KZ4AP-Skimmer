@@ -62,6 +62,8 @@ add_library(kz4ap_engine_core OBJECT
   src/track_evidence.cpp
   src/keying_coherence.cpp
   src/callsign.cpp
+  src/spots.cpp
+  src/cluster_session.cpp
   src/matched_front_end.cpp
   src/frequency_tracker.cpp
   src/bank_decoder.cpp
@@ -159,6 +161,8 @@ add_executable(kz4ap_engine_tests
   tests/live_listen_test.cpp
   tests/audio_input_test.cpp
   tests/impulse_blanker_test.cpp
+  tests/spots_test.cpp
+  tests/cluster_session_test.cpp
 )
 target_link_libraries(kz4ap_engine_tests PRIVATE kz4ap::engine GTest::gtest_main)
 # worker_pool_test.cpp tests the pool, which is private to the engine.

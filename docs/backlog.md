@@ -1931,10 +1931,21 @@ their own terms (its `SOURCES.md`) before reusing them.
 
 ## 5. Telnet spot server
 
-Spots in DX-cluster format for local logging and contest programs (spec §3,
-feature D). Not an RBN feed. Needs spots, so it follows section 3. manta's
-DX-cluster telnet server (port 7300, RBN `DX de` line format) is a reference
-for the line format and client handling.
+**Done (telnet-1, 2026-11-28).** Spots in DX-cluster format for local logging
+and contest programs (spec §3, feature D). Not an RBN feed. The engine's
+`SpotSource` and `ClusterSession` (`spots.hpp`, `cluster_session.hpp`), the
+app's `SpotServer` (Qt Network, port 7300 on this computer's loopback by
+default), the RBN's 75-column `DX de` line, a 10 min respot; signal-processing
+A.16, the user guide's "Spot server". Left for later:
+
+- **The SNR against the RBN's on real recordings:** ours is the averaged
+  power's plus 3.7 dB measured on synthetic CW (A.16); compare with the RBN's
+  and the other program's spots of the same stations, fading included.
+- **Tried with the logging programs themselves** (N1MM Logger+, DXLog,
+  Log4OM): only a telnet client and the tests' clients have connected; the
+  owner's try is the first.
+- **The RBN's comment columns** (`CW` at 40, the SNR ending at 47) are as
+  recalled, not checked against a capture of the RBN's feed.
 
 ## Later: RBN upload and the manta decision
 

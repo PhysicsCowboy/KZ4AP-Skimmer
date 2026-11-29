@@ -61,8 +61,7 @@ I/Q (fs) ─┬─► spectrum analyzer ─┬─► signal detector ─► trac
                                                 callsign stage ─► list of calls
 ```
 
-Input: the radio's band or a receiver's analytic audio (1); stations become *tracks* (4, 6), each a channel (7) and a
-decoder (8).
+Input (1): band or receiver audio; stations become *tracks* (4, 6), each a channel (7) and a decoder (8).
 
 ## 1. Input
 
@@ -123,7 +122,7 @@ convention of CW Skimmer and the Reverse Beacon Network. The synthetic
 recordings add complex white noise of σ = 0.02 FS. Per bin the noise bandwidth is one ENBW, 35.2 Hz
 (8.79 Hz on the detector's fine bins), so a carrier reads
 **11.5 dB** (17.6 dB) higher as an SNR per bin than as S₅₀₀ (derived, white
-noise; a keyed signal less, A.5).
+noise; a keyed signal less, A.5). Spots: a track's SNR per fine bin − 17.6 dB + 3.7 dB (measured; A.16).
 
 Appendix: A.5.
 
@@ -457,7 +456,6 @@ Scores are MAP, not probabilities (A.8e, "What a score is").
 | Viterbi | the whole text when the channel ends; front filter 8.000 ms |
 | Segmental | text every 0.25 s, corrected as it firms up; evidence lag ≤ 0.387 s (m = 1), 0.46 s (m = 3); final error rate about 0.75 s behind (measured, m = 1; A.8e) |
 | Track removal | about 6–7 s for the average to decay (S₅₀₀ = 20 dB), plus the 10 s timeout |
-| Listening (12) | 133 ms (measured, file output) |
 
 Other decoders: A.9.
 
@@ -5499,6 +5497,12 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | App: pane's successor | a live row, first track born after the followed signal's newest, started no earlier than 2 s before it was last heard (its latest symbol's end) | `SignalFollow::kSuccessorOverlapS` | heuristic (about the engine's 2 s replay) |
 | App: pane's earlier text | 16 384 bytes, the oldest cut at a word space | `SignalFollow::kMaxEarlierBytes` | heuristic (about 20 min at 30 WPM) |
 | App: calls on the waterfall | heard at their place (`CallRow::heard_s`) within 60 s of stream; white within 16 s; 3 lanes, 6 px between labels | `kCallLabelAgeS`, `kCallLabelRecentS`, `WaterfallWidget::kLabelLanes`, `kLabelGapPx` | heuristics (16 s: the picture's height at its first size, 380 rows at 23.4 rows/s, derived) |
+| Spots: the level with the text | 10 log₁₀(10^(L/10) − 1) + 10 log₁₀(B / 500 Hz), dB SNR in 500 Hz of the averaged power; B = 1.5 bins, 8.789 Hz on the segmental path's fine bins (−17.55 dB), 35.16 Hz elsewhere (−11.53 dB) | `DecodedTextEvent::snr_500_db`, `spots::snr_in_500_hz_db`, `Engine::detector_noise_bandwidth_hz_` | derived (white noise, a carrier inside the bin) (A.16) |
+| Spots: SNR | the highest level of the track's text within 60 s before its latest, + 3.7 dB, rounded to 1 dB | `SpotConfig::level_window_s`, `key_down_offset_db` | 3.7 dB measured (synthetic CW, 15 to 35 WPM: 2.8 to 4.5 dB); 60 s heuristic (A.16) |
+| Spots: track and speed | the nearest track within 100 Hz with a level and a speed, a dead one's kept 120 s; its latest nonzero WPM | `SpotConfig::track_hz`, `track_keep_s` | heuristic (A.16) |
+| Spots: respot | within 500 Hz of its last spot, again only on a reading 600 s after the spotted one; sooner on a reading after a move or a rising tag (none, DE, CQ) | `SpotConfig::respot_s`, `respot_hz` | 600 s sourced (the RBN's skimmers); 500 Hz heuristic; the rising tag sourced (A.16) |
+| Spots: which calls | every reported call by default; only those read calling CQ an option | `SpotConfig::cq_only`, `UserChoices::spot_cq_only` | the coordinator's brief: the list's own default (owner, 2026-11-18) |
+| Spot server | port 7300 on 127.0.0.1 and ::1 by default (every interface an option); 32 clients; 256 KiB unsent per client, then disconnected; 100 spots kept for `sh/dx` (10 by default, at most 100); a line 256 characters; 5 logins refused close | `UserChoices::spot_port`, `SpotServer::Options`, `SpotServer::kRecentSpots`, `ClusterSession::kMaxLineChars`, `kMaxLoginTries` | heuristics (7300 DXSpider's and manta's default; sh/dx's 10 DXSpider's) (A.16) |
 | Segmental: margins | off (0); a variant: a merge's runner-up within R (measured at 16 nats; at most 16.6); symbols matched by time (30 ms or half the shorter's length; 2 ms; 3 agreeing; 24 steps); published at half-nat steps | `rival_margin_nats`; `note_rival`, `confidence_level` | the update derived (soft-output Viterbi); the constants heuristic (A.8e) |
 | Segmental: error sign | a run of E's in one word, 5 to 16 (variant: from 4; 0 off), gaps max/min ≤ 1.5, marks ≤ 2, mean gap 1.5 to 4 T, mean mark 0.5 to 2.5 T, T the median own dot of the 16 letters before (at least 8), under half of them E, I, T; decided once followed | `ErrorSignRule` (`error_sign_*`), `read_error_signs` | heuristic (A.8e, "Error sign"); English's 0.29 E, I, T derived |
 
@@ -7392,3 +7396,92 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
   (60 ms at the start) runs dry after about 15 to 20 min, then (each underrun adds 20 ms of margin and refills to margin + 30 ms)
   about every 25 min and longer, each a gap of the refill, 80 ms or more (estimated, not measured: the device's clock against a recording's or the radio's is unknown
   until the device is tried). A faster source is cut, as above.
+
+## A.16 Spots and the DX-cluster line (`spots.hpp`, `cluster_session.hpp`, the app's `SpotServer`)
+
+The call list's calls as DX-cluster spots for local logging and contest programs (design §3, D; telnet-1). In no decoder's chain: it
+reads the callsign stage's rows and the engine's text events and changes nothing the engine or the stage does. Its one addition to
+the engine is the level each text event carries, `DecodedTextEvent::snr_500_db`. `engine/include/kz4ap/spots.hpp` (the spots and
+their line), `engine/include/kz4ap/cluster_session.hpp` (one client's protocol, bytes in and out), `app/src/spot_server.hpp` (Qt
+Network: the sockets only).
+
+### Exact form
+
+- **The level sent with the text.** Each text event carries snr_500_db = 10 log₁₀(10^(L/10) − 1) + 10 log₁₀(B / 500 Hz), dB SNR in
+  500 Hz, where L is the channel's `Track::snr_db` as the text goes out (10 log₁₀ of the averaged power of the strongest bin within
+  ±6 Hz over the floor, section 6 and A.6: (S + N)/N in one bin, dB) and B = 1.5 f_s/(k N) is that bin's noise bandwidth (the
+  periodic Hann window's 1.5 bins; k = 4 on the segmental path's fine bins, B = 8.789 Hz at every rate of 48 × 2^j kHz, so
+  10 log₁₀(B / 500 Hz) = −17.55 dB; k = 1 on the band's bins elsewhere, 35.16 Hz, −11.53 dB). NaN for L ≤ 0 dB. Derived: the floor
+  is the noise power of one bin, N₀B; a carrier of power P inside the bin reads P; so S/N = P/(N₀B) = 10^(L/10) − 1 in the bin and
+  P/(N₀ × 500 Hz) in 500 Hz. It is the averaged power's ratio, not the key-down carrier's (A.5). On the Envelope path and in oracle
+  mode nothing updates L after the birth: the birth's level (oracle: 0 dB, so NaN).
+- **A spot's SNR and speed.** `SpotSource` keeps per track the times and levels of its text events within `level_window_s` = 60 s
+  before its latest (an event's time: its newest symbol's end, or the stream clock for corrections only), its latest nonzero speed
+  and its latest frequency, and a dead track's for `track_keep_s` = 120 s of stream. A spot takes the track nearest the call's
+  frequency, within `track_hz` = 100 Hz, that has a level and a speed (of two as near, the one born first): SNR = round(the highest
+  level + `key_down_offset_db`), 3.7 dB, an estimate of S₅₀₀; speed = round(WPM). A call with no such track waits for a later pass.
+- **Which calls, and the tag.** Every row of `CallSearch::calls()`, signed, bare or named, as the list shows by default; with
+  `cq_only` (the Settings box) only rows with `CallRow::cq`. Tag: CQ with `CallRow::cq`; DE with `CallRow::de` and not CQ; else none.
+- **Respot.** Per base call the spot keeps the row's `last_s`, `freq_hz` and tag. A row is spotted again only after a reading since
+  (a greater `last_s`), and then if it lies more than `respot_hz` = 500 Hz from where it was last spotted, or its `last_s` is
+  `respot_s` = 600 s or more after the spotted reading's, or its tag has risen (none, then DE, then CQ).
+- **Frequency and time.** Center + `CallRow::freq_hz`, Hz, written in kHz to 0.1 kHz (`%.1f`); no spot while the stream's center
+  is unknown. The time: the stream's start (a recording's header, a live radio's first block) plus the stream clock, else the system
+  clock; written as the UTC hour and minute, truncated.
+- **When.** The app updates the spots on every third GUI tick (240 ms), after the call list's refresh, on the GUI's thread, only while
+  the server listens; the time counts in the report's `call_stage_cpu_s`.
+- **The line** (`format_line`), 75 columns, 1-based: `DX de ` 1–6; the skimmer's call and `-#:` from 7; the frequency right-aligned
+  to end at 24; two spaces; the call from 27, padded through 39; `CW` 40–41; the SNR right-aligned to end at 47; ` dB` 48–50; the
+  speed right-aligned to end at 54; ` WPM` 55–58; two spaces; the tag 61–62; spaces through 70; the time and `Z` 71–75. A field too
+  long pushes what follows only as far as it must, one space kept. Lines end in CR LF.
+  `DX de N0CALL-#:  14025.0  K1ABC        CW    12 dB  25 WPM  CQ        1234Z`
+- **The session** (`ClusterSession`). On connecting: a greeting and `Please enter your call: `. The login is the first word of the
+  first line that is not empty, in upper case: 3 to 20 letters, digits, `/` or `-`, a letter and a digit among them; 5 refused close
+  the connection. Then a greeting and the prompt `<call> de <skimmer>-# 28-Nov-2026 1234Z >`, after every answer. Commands, in
+  either case, their words split at spaces and slashes: `sh/dx [n] [call]` (also `show/dx`, `sh dx`, `sh/dx/n`, `sh/fdx`): the latest
+  n spots (10, at most 100), of calls starting with `call` if given, oldest first, as DX lines; `set/skimmer`, and `set/noskimmer` or
+  `unset/skimmer` (the client's spots on or off); `sh/version`; `help`; `bye` (also `quit`, `q`, `exit`, `logout`). Any other
+  `set`, `unset`, `accept`, `reject` or `clear` is acknowledged and changes nothing; anything else is answered as unknown. Telnet's
+  commands (IAC …, RFC 854) are removed and never answered; a line ends at CR, LF, CR LF or CR NUL; backspace and delete remove a
+  character; other control characters are dropped; a line keeps its first 256 characters.
+- **The server** (`SpotServer`, Qt Network, the GUI's thread). Listens on 127.0.0.1 and ::1 (where the system has IPv6), or on every
+  interface with the option, port 7300 by default; at most 32 clients, more refused with a line. Each write goes to the system's
+  socket buffer at once (`flush`, never waiting); a client whose unsent bytes would pass 256 KiB is disconnected (design §7), so
+  none waits for another; the engine runs on its own thread, behind the display feed, and never waits for the GUI. The last 100
+  spots are kept for `sh/dx`. A port that cannot be had is the status line's message, not an error dialog.
+
+### Provenance
+
+- **The line's columns.** The DX-cluster form's frequency ending at column 24, call from 27 and time at 71–75, 75 characters in all:
+  measured on the other skimmer program's telnet output in our replays (CW Skimmer 2.1; all 1 891 spot lines of the 2026-11-18 20 m
+  replay are 75 characters, frequency, call, SNR and time in those columns; `build/cwskimmer-replay/`, git-ignored). Its comment
+  has no mode, the SNR ending at 43. The RBN's lines add `CW` at 40–41 and move the rest of the comment 4 columns on, as manta's
+  telnet server writes them (`docs/research/manta-notes.md`, "RBN `DX de` format"): as recalled, not checked against a capture of the
+  RBN's own feed, which no agent connects to. Logging programs are taken to read the line by its words and the `-#` as a skimmer's
+  mark (an assumption, not tested against N1MM Logger+, DXLog or Log4OM).
+- **Respot.** 10 min: the RBN's skimmers (`docs/research/2026-11-28-rbn-spot-tagging.md`, finding 7; sourced). 500 Hz: the window
+  that note measured it in (heuristic). The rising tag: the other program's practice of a spot posted untagged and again with CQ once
+  running is seen (that note, finding 5; sourced).
+- **3.7 dB.** Measured (telnet-1, 2026-11-28; `SpotSnr.TheEnginesLevelOnAKeyedCarrierOfKnownSnr` runs 12 of the 36 cases, each
+  within 1 dB once corrected): the segmental path at 48 kHz, complex white noise of σ = 0.02 FS, 4 texts each sent twice (`CQ CQ DE
+  K1ABC K1ABC K`, `TEST K1ABC K1ABC TEST K1ABC`, `K1ABC 5NN 05 TU K1ABC`, `DE K1ABC QTH BOSTON NAME JOE`; key-down 50 to 52% of the
+  time, −2.8 to −3.0 dB), at 15, 25 and 35 WPM and S₅₀₀ 10, 20 and 30 dB. The highest level of a run read below S₅₀₀ by 2.90 dB at
+  15 WPM, 3.84 dB at 25 and 4.39 dB at 35 (means over texts and levels; range 2.76 to 4.52 dB; within 0.15 dB from 10 to 30 dB); the
+  mean of the 36, 3.71 dB. As A.5 derives: slow keying keeps its sidebands inside the 8.8 Hz bin, the averaged power then being the
+  key-down power times the duty cycle; faster keying puts more of them outside, towards the carrier line alone (D², −5.8 dB at
+  D = 0.51).
+- **60 s, 100 Hz, 120 s.** Heuristics: the level read while the station sends rather than in the pause after an over; tracks are at
+  least 30 Hz apart on the app's path; the stage reads text 10 s old and reports a call up to a few overs later.
+- **Port 7300.** Heuristic: DXSpider cluster nodes' default and manta's (recalled); the RBN's own telnet feed is on 7000 (recalled).
+- **256 KiB, 32 clients, 100 spots, sh/dx's 10.** Heuristics (sh/dx's 10 is DXSpider's default, recalled).
+
+### Limitations
+
+- The SNR is the averaged power's plus a constant: on clean signals up to about 0.9 dB off between 15 and 35 WPM (measured above),
+  more for a duty cycle far from one half (a tuning carrier, a run of dits), and under fading the highest of 60 s takes a fade's peak
+  where the RBN's SNR is averaged over the fading. Not yet compared with the RBN's or the other program's SNRs on real recordings
+  (A.5, "Limitations").
+- A call only named by another station is spotted at that station's frequency, as the list places it.
+- A spot cannot be taken back: a call the stage later withdraws for a variant stays spotted.
+- A recording's spots carry its own times, hours or days old, which a logging program may treat as stale.
+- No spots while the center frequency is unknown, nor in decoder-only mode.
