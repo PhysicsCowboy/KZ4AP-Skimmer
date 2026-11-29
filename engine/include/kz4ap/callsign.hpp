@@ -132,7 +132,7 @@ struct CallReading {
     std::string other_base;  // ParsedCall::other_base
     Reading reading = Reading::Whole;
     Role role = Role::Unknown;
-    bool doubled = false;  // the same word is right before or after it
+    bool doubled = false;  // the same word is right before or after it (the reading log's column; nothing the stage decides reads it)
     std::size_t first_word = 0;  // the words it came from: first, and the one after its last
     std::size_t last_word = 0;
     double start_s = 0;
@@ -143,13 +143,14 @@ struct CallReading {
     double margin_nats = kUnknownMargin;
     static constexpr double kUnknownMargin = -1.0;
     // A joined reading whose first word is a call by itself (K4VR T: K4VRT, its first word K4VR): that call's base, the fragment the
-    // same transmission also gives as a whole word (CallSearchConfig::joined_covers); empty otherwise, and when the words after it
-    // are only K and R, sign-offs and rogers far more often than a call's last letters.
+    // same transmission also gives as a whole word (CallSearchConfig::extension_ratio's carrier points leave such joins out); empty
+    // otherwise, and when the words after it are only K and R, sign-offs and rogers far more often than a call's last letters.
     std::string covers;
-    // A stripped reading's characters taken off the front (EIK0HBN: EI; XW3RJ: X); empty for any other reading.
+    // A stripped reading's characters taken off the front (EIK0HBN: EI); empty for any other reading.
     std::string stripped_front;
     // In a call's place in an ordinary QSO: DE right before it or right after it, or the same word right before or after it (sent
-    // twice); a sign-off after it alone is none (CallSearchConfig::cw_word_evidence). Past its repeats and stray E, T, I.
+    // twice); a sign-off after it alone is none. Past its repeats and stray E, T, I. Written to the reading log only (kz4ap-calls
+    // --readings); nothing the stage decides reads it.
     bool qso_frame = false;
     // Read as the station calling CQ (cq-flag-1; a heuristic, read only into CallRow::cq). Past its repeats and stray E, T, I, the
     // word before it is CQ or TEST (CQ K1ABC, TEST K1ABC, CQ TEST K1ABC), or DX, POTA, SOTA or an event word (is_cq_event_word) after
@@ -192,15 +193,9 @@ struct SegmentationCosts {
     double de_before_nats = 2.7726;
     double de_after_nats = 1.0;
     double sign_off_nats = 1.5;
-    // When 0, a K or KN after a call that would also make it a longer call (AK4J K, AK4JK) gives no evidence; 1 counts it as any.
-    double ambiguous_sign_off = 0.0;
-    // When 0, a copy of a call right after a keyword that would also make it a longer call (TTW7QKW7Q: W7Q K W7Q, or W7Q KW7Q)
-    // gains no evidence as a repeat: which it is, the costs decide by a few nats, and the station is as likely the longer call
-    // (KW7Q, the K of its first copy garbled). 1 counts it as any repeat. Heuristic, the ambiguous K's rule turned around (call-form-1).
-    double ambiguous_repeat = 0.0;
     // nats: a call on the path is believed when its evidence (its copies after the first, the DE beside them, the K after them;
     // a call's first copy is none, since noise text has many call forms) reaches this, and the whole path's gain (the word against
-    // noise) reaches word_min_nats. A DE before it is enough, a DE after it only with an unambiguous K, a repeat always. Heuristic.
+    // noise) reaches word_min_nats. A DE before it is enough, a DE after it only with a K, a repeat always. Heuristic.
     double believe_nats = 2.5;
     double word_min_nats = 0.0;
     // Words longer than this are not cut (CPU; heuristic).
@@ -239,13 +234,6 @@ struct ReadOptions {
     // shorter than the call over at least two periods and the whole call (L 9 6LL 9 6LL: L96LL; 5RE 5RE: 5RE5RE): periodic text, no
     // call, as in segment_word. A call sent twice (N 5 JJ N 5 JJ) has the call's own period and stays. Heuristic (call-form-1).
     int joined_periodic = 0;
-    // When not 0, an X in front of a call is also read as TU run onto it, a stripped reading (XW3RJ: W3RJ, 0.5 point), as a stray
-    // E, T or I is: T (-) and U (..-) with their letter space lost are X (-..-) (derived), and TU before his own call ends a
-    // runner's every QSO in a contest. The half point is stripped_points, a heuristic; chosen by measurement (call-arb-1).
-    int x_as_tu = 0;
-    // When not 0, a call after CQ and one contest or event word (is_cq_event_word: CQ CWT K5NN, CQ SST W1AW, CQ SKCC N1MM) has the role
-    // Sender, as after CQ itself: the station calling CQ in the event. A heuristic (calls-list-1's review).
-    int cq_event = 0;
     // When above 0, a call whose frame has a gap between its words longer than this many word spaces (7 dits each, the dit the call's
     // word's length over its length in dits) is not the CQ's sender (CallReading::cq; review of cq-flag-1). 0 off. A heuristic.
     double cq_max_gap_spaces = 0.0;
@@ -287,7 +275,7 @@ class KnownCalls {
 public:
     KnownCalls() = default;
     // Throws std::runtime_error for a text with a NUL byte (a binary file, such as CW Skimmer's MASTER.DTA) or with no line whose first
-    // word has a call's form: such a list matches nothing, and with named_listed_only it would refuse every call named once, silently.
+    // word has a call's form: such a list matches nothing, silently.
     static KnownCalls read(std::istream& in);
     // Throws std::runtime_error when the file cannot be read, or as read does, naming the file.
     static KnownCalls read_file(const std::string& path);
@@ -315,7 +303,7 @@ struct CallSearchConfig {
     double variant_hz = 150.0;
     // s: and within this of it. Heuristic, as window_s.
     double variant_s = 1800.0;
-    // Points needed to report: an unlisted call that is framed (DE, CQ, 5NN beside it, or sent twice), an unlisted bare one, a listed framed
+    // Points needed to report: an unlisted call that is framed (DE, CQ, 5NN beside it: a role), an unlisted bare one, a listed framed
     // one, a listed bare one. A whole word scores 1, a stripped reading stripped_points, a joined one joined_points. Heuristics, chosen by measurement; CW
     // Skimmer's Normal level is 2, 3 or 5 repeats by pattern, 1 for its watch list. An unlisted bare call and a listed one need the same; the list still weighs against rivals.
     double points_framed = 2.0;
@@ -339,12 +327,6 @@ struct CallSearchConfig {
     // A call that is the start of another, or starts with it, whatever their distance (K5N and K5NXY, KX9F and KX9FK), is a near variant at
     // distance 1, when not 0. Heuristic, chosen by measurement.
     double prefix_held = 1.0;
-    // When not 0, a reported call that loses at one place is withdrawn only if its rival's best is above its own best, or its readings
-    // more than variant_hz from that place do not pass by themselves; at 0, any local defeat withdraws it. Heuristic, chosen by a hand test and measurement.
-    // Read only with pool_places 0.
-    double withdraw_own_place = 1.0;
-    // A call sent twice in a row counts as framed, when not 0. Heuristic, chosen by measurement.
-    double doubled_is_framed = 1.0;
     // A rival must have this many times the points of a listed call to hold it back; a listed rival holds back an unlisted call at equal points.
     double known_rival_factor = 3.0;
     // A correction that changes text already read has it read again, when not 0: the new reading adds, and what the old text gave stays, since
@@ -352,10 +334,6 @@ struct CallSearchConfig {
     double reread_corrected = 1.0;
     // s: a track's text is kept this far back for that. Heuristic: corrections reached 165 to 206 s on real 40 m (appendix A.12).
     double history_s = 200.0;
-    // With a known-call list, a word named by another passes alone (points_named) only for a listed call, when not 0: CW Skimmer's single
-    // repetition is for its lists. Heuristic, chosen by measurement (appendix A.12): on the two 2017 recordings tuned on, with CW
-    // Skimmer's MASTER.DTA, 13 misreadings fewer for 3 confirmed calls.
-    double named_listed_only = 1.0;
     // A call of one letter after its digit (K1T) is held back by a call two edits away with the same prefix and digit (K1BX) and more
     // than this many times its points within variant_hz; 0 leaves such pairs to the rule of edit distance 1 (where K1T and K1BX are no
     // pair). Heuristic, chosen by measurement: the four fragments of the two 2017 recordings tuned on go, nothing else changes.
@@ -364,8 +342,8 @@ struct CallSearchConfig {
     // that is named at one place and signs at another, is read independently at each (CW Skimmer counts a call's repeats per decoder, so
     // this goes past it). Occurrences that overlap in time count once wherever they are (one transmission), and an occurrence at a place
     // where a better-supported variant holds the call back counts for that variant, not for it. The same pooled support decides whether a
-    // reported call that loses at one place leaves the list, and is reported, on these pooled points alone (in place of withdraw_own_place's
-    // test). Heuristic, motivated by the evidence rule (independent readings add, one transmission counts once): readings at different places
+    // reported call that loses at one place leaves the list, and is reported, on these pooled points alone (at 0, any defeat at one place
+    // withdraws it). Heuristic, motivated by the evidence rule (independent readings add, one transmission counts once): readings at different places
     // are not independent when the decoder misreads a call the same way at each (real30's K0HBN for IK0HBN), and the whole band and window_s
     // as its scope are choices. On by default, chosen by measurement (rob-1; appendix A.12).
     double pool_places = 1.0;
@@ -432,29 +410,13 @@ struct CallSearchConfig {
     // never left out of its own pooled support by a weaker rival. Without it, on the 2026-11-18 CWT, E5EB (never reported) held
     // G5EB and junk candidates of these forms held S58M and others. Heuristic (calls-list-1's review; appendix A.12).
     double form_rival_reported = 1.0;
-    // ReadOptions::cq_event.
-    double cq_event_signed = 1.0;
     // ReadOptions::joined_periodic; on since call-form-1.
     double joined_periodic = 1.0;
-    // ReadOptions::x_as_tu; on since call-arb-1: on the 2026-11-18 CWT W3RJ (116 RBN skimmers) was withdrawn for XW3RJ (2), its
-    // TU W3RJ run together, and listed again only at 3 455 s on 40 m.
-    double x_as_tu = 1.0;
-    // A transmission read both as a fragment's whole word and as a joined reading that starts with it (K4VR T: K4VR at 1 point,
-    // K4VRT at joined_points; CallReading::covers) counts, in the comparison of the two calls as near variants (held_at), 3, the
-    // default: for the longer only, the fragment's occurrence left out, when the longer has points of its own at this place
-    // outside the transmissions it covers, else for both; 1: for the longer only, always; 2: for neither, unless neither then has
-    // any points, when both count; 0: for both, each at its points (the fragment wins every such transmission, 1 against 0.75).
-    // The report test is unchanged. Heuristic, chosen by measurement (call-arb-1): 1 lost window-confirmed calls read with a stray
-    // letter after them (W6SX E, HC5A M), and covering a shorter joined reading too (K 4VR T) lost more (HB9T, KZ8R, K8BZ).
-    double joined_covers = 3.0;
-    // Points the longer call needs at the place outside the transmissions it covers for joined_covers 3 to take them: more than
-    // one reading, two joined ones at least (1.5). Heuristic (review of call-arb-1: above 0, any one reading of the longer call took
-    // a real call's transmissions; at 1.0, one whole word still did, the reviewer's probe W1AW T against one QRZ W1AWT).
+    // Points the longer call needs on the carrier for the extension and element rules (extension_ratio, element_ratio): more than
+    // one reading, two joined ones at least (1.5). Heuristic, from the rule of call-arb-1 that first used it (its review: above 0,
+    // any one reading of the longer call took a real call's transmissions; at 1.0, one whole word still did, the reviewer's probe
+    // W1AW T against one QRZ W1AWT).
     double covers_own_points = 1.5;
-    // A stripped reading made by taking a stray off the front counts flat, without the listed weight (known_rival_factor), in the
-    // arbitration: 1, the default, when an X was taken (x_as_tu: a listed F4ABC at 8 x 0.5 x 3 points beat XF4ABC at 8); 2 also
-    // for E, T, I; 0 never. Heuristic (ruled on review of call-arb-1).
-    double flat_stripped = 1.0;
     // Points an unlisted call of three characters (one letter, a digit, one letter: a 1x1, N4A, W6S, K1A; is_short_call) needs to
     // be reported, as pooled or local points are tested: short_points_signed when some occurrence counted had the role Sender (DE
     // N4A, CQ ... N4A, N4A K), else short_points; the rules for any call (points_framed, points_bare, tiny_points) still apply, so
@@ -499,15 +461,7 @@ struct CallSearchConfig {
     double truncation_s = 120.0;
     double contained_weight = 0.5;
     // Words of CW (ParsedCall::cw_word, the 5NN words: R5NN, DJ5NN): what goes wrong is the report run onto a word (UR 5NN read
-    // UR5NN). Every occurrence counts toward the bar (cw_word_points, cw_word_points_signed), and at 1 the bar is also passed when
-    // occurrences in a call's place in an ordinary QSO (CallReading::qso_frame: DE before or after it, or sent twice) come from at
-    // least cw_word_frame_overs overs: occurrences in a frame that start within over_gap_s of the end of the one before are one
-    // over, so a call sent twice in one over counts once. Frames of casual QSOs and contests alike. The owner's ruling (frames of
-    // ordinary QSO practice, adding evidence only); the review's (an over counts once, two overs needed, a sign-off alone no
-    // frame). Heuristics: 2 overs, any framed call's two points; 10 s, a pause no shorter than a turn's (the other station's over).
-    double cw_word_evidence = 1.0;
-    double cw_word_frame_overs = 2.0;
-    double over_gap_s = 10.0;
+    // UR5NN). Every occurrence counts toward the bar (cw_word_points, cw_word_points_signed).
     // ---- Short busts (short-busts-1).
     //
     // Pooling across places (pool_places) only for a call that chance text makes rarely: nats, its characters costing at least
@@ -555,7 +509,7 @@ struct CallSearchConfig {
     // transmissions where the two readings differ, ties to L: derived for equal chances of a tail lost (a fade, a reading before the
     // last letter, a word space inside the call) and of letters added that make a longer call; the chances are not measured.
     double extension_ratio = 1.0;
-    // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X is T and U (x_as_tu): when not 0, a word with a `$` in
+    // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X (-..-) is T and U: when not 0, a word with a `$` in
     // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
     // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).
     double merged_split = 1.0;
@@ -632,7 +586,7 @@ struct CallRow {
     bool known = false;       // on the known-call list
     bool heard = false;       // some reading was not named by another: the station itself was heard
     // Some reading had the role Sender (signed): after DE, CQ, TEST and the like, or before K, KN, AR and the like (Role). Unlike an
-    // occurrence's framing, a word named by another or sent twice does not set it. Every reading counts, at any place and time, held by
+    // occurrence's framing, a word named by another does not set it. Every reading counts, at any place and time, held by
     // a variant or not, so that it never goes back to false. The CSV's column `framed`; is_signed reads it.
     bool framed = false;
     // Some reading of it was read as the station calling CQ (CallReading::cq), at any place and time, held by a variant or not, so
@@ -688,10 +642,8 @@ private:
         Role role = Role::Unknown;
         bool framed = false;
         bool own = false;   // some reading of it was not Role::Named: the station itself was heard here (CallRow::heard_s)
-        bool flat = false;  // its points are a flat stripped reading's (CallSearchConfig::flat_stripped)
         std::string covers;  // CallReading::covers of a joined reading it holds, the first one
         bool sender = false;  // some reading of it had the role Sender (CallSearchConfig::short_points_signed, cut_number_points_signed)
-        bool qso = false;  // some reading of it was in a QSO's frame (CallReading::qso_frame)
         bool word = false;     // some reading of it was a whole or glued word (CallSearchConfig::extension_tiny_tail)
     };
     struct Candidate {
@@ -716,7 +668,6 @@ private:
         bool framed = false;
         bool cq = false;  // CallRow::cq
         bool de = false;  // CallRow::de
-        bool covers = false;  // some occurrence covers a fragment (Occurrence::covers)
         // Its form's marks (ParsedCall): the forms with their own bar when unlisted (CallSearchConfig::unusual_form and the like).
         bool special = false;
         bool unusual = false;
@@ -738,14 +689,11 @@ private:
         double points = 0;
         bool framed = false;
         bool named = false;  // a whole or glued word named by another (CallSearchConfig::points_named)
-        double flat = 0;     // of points, those of flat occurrences (Occurrence::flat)
         bool sender = false;  // some occurrence counted is Occurrence::sender
-        // What each form's bar weighs (CallSearchConfig::truncation_evidence, cw_word_evidence): every occurrence, a contained one
-        // at contained_weight (truncation_points; clean_sender, a signed one not contained); the overs of occurrences in a QSO's
-        // frame (frame_overs).
+        // What the truncation forms' bars weigh (CallSearchConfig::truncation_evidence): every occurrence, a contained one at
+        // contained_weight (truncation_points; clean_sender, a signed one not contained).
         double truncation_points = 0;
         bool clean_sender = false;
-        double frame_overs = 0;
     };
 
     void read_track(TrackText& track, bool all);
@@ -791,15 +739,9 @@ private:
     void after_reading(const Candidate& candidate, const Occurrence* touched, double now_s);
     // After a withdrawal: the unreported 1x1 and prefix-digit calls inside the withdrawn call, judged again (truncation_evidence).
     void recheck_fragments(double now_s);
-    // The overs of these occurrences in a QSO's frame (CallSearchConfig::over_gap_s).
-    double frame_overs(std::vector<const Occurrence*> occurrences) const;
-    // Whether a better-supported near variant holds the call back at this place (CallSearchConfig::variant_hz); the best such rival's best
-    // is added to rival_best, and the reported calls it beats here to beaten, when given.
-    bool held_at(const Candidate& candidate, double freq_hz, double now_s, double* rival_best, std::vector<Candidate*>* beaten);
-    // The points, within variant_hz of this place and window_s of now_s, of the fragment's occurrences that a joined occurrence of
-    // the longer call covers (one transmission: they overlap in time within same_place_hz), and of those covering occurrences
-    // (CallSearchConfig::joined_covers).
-    std::pair<double, double> covered_points(const Candidate& fragment, const Candidate& longer, double freq_hz, double now_s) const;
+    // Whether a better-supported near variant holds the call back at this place (CallSearchConfig::variant_hz); the reported calls
+    // it beats here added to beaten, when given (then every rival is weighed, not only up to the first that holds it).
+    bool held_at(const Candidate& candidate, double freq_hz, double now_s, std::vector<Candidate*>* beaten);
     // The call's support over the whole band (CallSearchConfig::pool_places): its occurrences within window_s of now_s, one per
     // transmission, leaving out those at places where it is held.
     // weigh: a contained occurrence weighed down (truncation_evidence); false, as if no call contained it.
@@ -812,8 +754,6 @@ private:
     // Whether the call passes on the support its tests use: pooled, or for a call that does not pool, at some one place; the
     // support that passed in out.
     bool stands(const Candidate& candidate, double now_s, bool weigh = true, Support* out = nullptr);
-    // Whether the call's readings more than variant_hz from this place pass by themselves, at any one place.
-    bool stands_elsewhere(const Candidate& candidate, double freq_hz, double now_s) const;
     void report(Candidate& candidate, double now_s);
     void withdraw(Candidate& candidate);
     void update_row(const Candidate& candidate);
