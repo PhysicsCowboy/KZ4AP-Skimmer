@@ -149,8 +149,12 @@ namespace kz4ap::viterbi {
 //      1c. S_n(k): the same quantile over the bin's key-up frames only (a frame over kKeyDownRatio x S_n is a key-down), which
 //      stages 2-4 read in place of S, so that a keyed station's own bins keep their noise's quantile; h(k), the share of such
 //      frames, leaves keyed bins out of R(k).
-//      1d. A shape change (a new filter, a radio come on): when mismatch_bins bins' share of frames under S, over mismatch_s, is
-//      under 0.02 or over 0.8, the profile starts afresh (the 48-frame start, the 1/n steps).
+//      1d. A shape change (a new filter, a radio come on): when mismatch_bins bins, in runs of 4 or more adjacent bins, have had
+//      their share of frames under S (over mismatch_s) under 0.02, or over 0.8, for mismatch_s on end, the profile starts afresh
+//      (the 48-frame start, the 1/n steps). A station's bins (tonal ones, their power's moments M2 / M1^2 under 1.4, and those
+//      their Hann leakage lifts by a twentieth of the noise or more) never count, and are no neighbor's noise in R(k) when
+//      lifted by a quarter or more; a pumped frame (the passband's noise as a whole under -6 dB re its profile: an AGC's
+//      pumping, QSK's muting) within bridge_s of one that was not is learned into neither S, S_n nor the shares.
 //      docs/signal-processing.md, A.8d, has the derivations and measurements.
 //   2. Its value at a channel, S~(k): the median of S_n over k +/- smooth_bins (clipped to the band), which a carrier's own
 //      bin or two do not move.
@@ -176,8 +180,8 @@ struct ReceiverProfileConfig {
     double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1b)
     double silence_contrast_db = 10.0;  // dB re the band's lowest noise: in silence no bin's average stands over it (stage 1b)
     double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1b)
-    double bridge_s = 0.5;      // s: frames this soon after a silent one are held too (a sidetone's key-downs; stage 1b)
-    double mismatch_s = 1.0;    // s: the time constant of each bin's share of frames under its S (stage 1d)
+    double bridge_s = 0.5;      // s: frames this soon after a silent or unpumped one are held too (stages 1b, 1d)
+    double mismatch_s = 1.0;    // s: the time constant of each bin's share under S and moments, and the mismatch's hold (stage 1d)
     int mismatch_bins = 4;      // bins: mismatched bins that make the profile start afresh (stage 1d)
     double own_factor = 0.5;    // c: the detector's own floor c S(k) (own_floor_fs2)
 };
@@ -235,6 +239,8 @@ public:
     // key-up share f, so c S stays under the noise level L while f >= 0.12 (0.5 xi' < 1; derived): the detector's floor, the
     // larger of L and c S, is then L, and keyed stations lose nothing. 0 without a profile or outside the band.
     double own_floor_fs2(int index) const;
+    // The same, given the bin's level_fs2 (computed once for both by the engine).
+    double own_floor_fs2(int index, double level) const;
     // Shape changes the profile has started afresh for (stage 1d).
     std::int64_t profile_restarts() const { return restarts_; }
     // The band's first and last frame bin (set_band).
@@ -285,6 +291,17 @@ private:
     std::vector<double> restart_mean_;       // each bin's mean since the (re)start, FS^2
     std::vector<double> keyed_;              // each bin's key-down share h (stage 1c)
     std::vector<double> below_;              // each bin's share of frames under S (stage 1d)
+    std::vector<double> moment1_, moment2_;  // each bin's power's first and second moments over mismatch_s (stage 1d), FS^2, FS^4
+    std::vector<unsigned char> tonal_;       // a tonal bin (stage 1d)
+    std::vector<unsigned char> station_;     // a station's bin: tonal, or in its main lobe or skirt (stage 1d)
+    std::vector<int> tonal_bins_;            // scratch: the tonal bins' indices (stage 1d)
+    std::vector<double> lift_;               // each bin's most lift by a tonal bin's leakage, a share of its noise (stage 1d)
+    template <class Power>
+    double lift_of(int k, const std::vector<int>& sources, const Power& power) const;
+    std::vector<double> gains_;              // scratch: the passband's p / S_n (stage 1d)
+    int since_unpumped_ = 0;                 // frames since one not pumped (stage 1d)
+    int mismatched_frames_ = 0;              // frames the shape test has failed on end (stage 1d)
+    int profile_mismatch_frames_ = 0;        // mismatch_s in frames
     double silence_ratio_ = 0.1;             // 10^(-silence_db / 10)
     std::int64_t silence_hold_frames_ = 0;   // hold_s in frames
     std::int64_t silent_frames_ = 0;         // frames of silence so far

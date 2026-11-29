@@ -4348,11 +4348,33 @@ truth; `symbol_prior_on_air` off.
        L 2.0–3.7 dB high (measured on RX2-s1-c2-ssb-off-r0: −56.6 to −54.8 against the noise's −58.5 dB re 1 FS² per bin; main's
        passband median −59.05, 0.55 dB low). Weak keyed energy under 50 S_n (a partner's keying sidelobes 30–50 Hz off) still
        counts as key-up and lifts S_n there a little; see the limitation in the results note on silent tracks fading.
-     - *1d, a shape change* (a new filter, a radio come on, QSK ending): each bin's share of frames under its S, averaged over
-       **1 s** (`mismatch_s`), is q on its own noise; when **4** bins (`mismatch_bins`) read under 0.02 or over 0.8, the profile
-       starts afresh (the 48-frame start and the 1/n schedule again). On noise the share's standard deviation is
-       √(q(1 − q) α/2) = 0.031 (derived), so 0.02 and 0.8 are 2.6 and 23 deviations away. Restarts are counted
-       (`profile_restarts`).
+     - *1d, a shape change* (a new filter, a radio come on): each bin's share of frames under its S, averaged over **1 s**
+       (`mismatch_s`), is q on its own noise; under **0.02** or over **0.8** the bin is mismatched. On noise the share's standard
+       deviation is √(q(1 − q) α/2) = 0.031 (derived), so 0.02 and 0.8 are 2.6 and 23 deviations away, and over 124 bins a
+       few cross 0.02 at any time. The profile therefore starts afresh (the 48-frame start and the 1/n schedule again) only when
+       **4** or more bins (`mismatch_bins`) lie in runs of **4** or more adjacent bins mismatched the same way (94 Hz, about the
+       narrowest CW filter; heuristic) and that has held for **1 s** (`mismatch_s`) on end (a tone's bins turn tonal, below,
+       within 1.6 s of its onset, as fast as its far leakage takes a share under 0.02; heuristic). Two things never count:
+       - *a station's bins.* A bin is *tonal* when its power's moments over 1 s give M₂/M₁² under **1.4**: on noise
+         (exponential) the ratio is 2, a steady tone 1, a tone keyed down a share h of the frames 1/h, a tone T over noise N
+         1 + N²/(T + N)² (derived); 1.4 lies between (heuristic). A bin k is a *station's* when tonal or lifted by a tonal bin
+         j's leakage by **0.05** of its noise (S_n/ξ) or more: by M₁(j) when beside it (a tone between the two), else by
+         0.14 M₁(j)/(|k − j| − ½)⁶, the band spectrum's Hann window putting 0.14/d⁶ of a tone's power d ≥ 2 bins off its
+         center (derived; the tone taken half a bin nearer, the worst case). A lift of 0.1 N already takes a bin's share under
+         0.02 (P(0.1 + E < ξ) ≈ 0.005 for E exponential, derived); 0.05 is a margin of 2 (heuristic). Over a filter 70 dB
+         above its surroundings a 20 dB tone's leakage stands over the card's floor 30 bins away (derived), so no fixed
+         main-lobe margin does. A station's bin not itself keyed (h ≤ 0.15, lifted in every frame) holds S_n, so its
+         leakage is not learned as noise; R(k) leaves out tonal bins and those lifted by **0.25** of their noise or more
+         (1 dB; heuristic), k itself too, while 3 or more remain.
+       - *pumped frames.* The median over the passband's bins that are not tonal (S_n/ξ over 10 × the card's floor) of
+         p/S_n, divided by ln 2/ξ = 6.58 (its value on noise, derived), is the frame's gain; under **¼** (−6 dB re the
+         profile; heuristic) the frame is pumped (an AGC pumped by a strong station, the receiver muted in a QSK key-down).
+         Within **0.5 s** (`bridge_s`) of a frame that was not, it is learned into neither S nor S_n nor the shares: a scale
+         that comes and goes with keying. A drop that lasts (a gain step down, SSB to a CW filter) is learned after 0.5 s.
+       Before these rules (second review of `rx-audio-2`) a tune carrier at 20, 40 and 60 dB per bin restarted the profile and
+       lifted N₀ by about +8, +25 and +45 dB, a station keyed 90% at 40 dB by +25 dB, AGC pumping and QSK sidetones by +8 to
+       +40 dB for 1.2–2.4 s (the reviewer's figures; the test below read +8.1, +26.5, +46.3 and +26.3 dB before the fix, measured). Restarts are
+       counted (`profile_restarts`).
      Measured (`ReceiverProfile` tests; a keyed station, a 300 Hz filter 70 dB over its surroundings unless stated): silence of
      20 s and 60 s: N₀ within 1 dB and the floor within 2 dB 1.5 s after the return; semi break-in with a sidetone 40 dB over the
      noise, 15 s and 60 s: within 2 dB 1.5 s after reception resumes; QSK, 20 s: within 2 dB after 4 s; a filter switched SSB
@@ -4360,9 +4382,17 @@ truth; `symbol_prior_on_air` off.
      quantile's scatter); gain steps of ±20 dB: within 2 dB after 6 s (the detector's 1 s average keeps 100 e^(−6) = +1 dB of a
      20 dB step down; derived); a radio silent for 15 s at the start, then on: within 2 dB after 6 s. The first silence rule
      (the band 10 dB under its noise, held 120 s) froze the profile on a filter change (N₀ about 69 dB low for 20–60 s) and kept
-     the own floor 11 dB over the noise for 119 s after a gain step down (review of `rx-audio-2`). Values: heuristics.
+     the own floor 11 dB over the noise for 119 s after a gain step down (review of `rx-audio-2`). Strong signals
+     (`StrongSignalsAreNoShapeChange`, the tone half a bin off a bin's center, from 10 s to 25 s): tune carriers at 20, 40
+     and 60 dB, a station keyed 90% at 40 dB, AGC pumping 26 dB with 80 ms recovery under a 40 dB station keyed 50% and 90%,
+     QSK sidetones at 40 and 60 dB with the receiver muted 70 dB: no restart on seeds 61–70; N₀ at the tone's bin within a
+     mean of 1.5 dB and a 95th percentile of 4 dB of the noise where the noise can be seen (the carriers at 20 and 40 dB, the
+     dashes, the AGC's key-ups from 0.15 s), and in every case from 1 s after the tone ends. At 60 dB the carrier's leakage
+     stands over the noise across the 300 Hz filter (+1.5 dB at its edges, derived) and N₀ reads it; through QSK and the 40 ms
+     key-ups of the AGC's dashes N₀'s 64 ms average holds the key-downs. Values: heuristics.
   3. S̃(k): the median of S over k ± 2 bins clipped to the band (an odd count's middle, an even count's upper middle).
-  4. R(k): the band's bins within ±⌊500 Hz/Δf⌋ = ±21 bins of k whose S(j) lies in [S̃(k)/10, 10 S̃(k)] (k itself always).
+  4. R(k): the band's bins within ±⌊500 Hz/Δf⌋ = ±21 bins of k whose S(j) lies in [S̃(k)/10, 10 S̃(k)] (k itself always,
+     unless a station's by 1d), keyed bins and 1d's stations left out while 3 or more remain.
   5. L(k) = S̃(k) × (the value of rank ⌈|R|/2⌉ of a(j)/S(j) over R) / β₅₀, β₅₀ = Q(K, 0.5)/K, K the average's Gamma shape of
      stage 4 (β₅₀ → 0.9963 in steady state; derived as β at p = 0.5). The detector's floor: max(L(k), c S(k)), c = 0.5 (A.1, step 6b).
   6. N₀ = L_f(c)/ENBW at the channel's bin c (the band's nearest bin for a channel outside it), L_f as L but with a(j) a
@@ -5369,7 +5399,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Receiver audio's range searched | 100–3000 Hz unless the bench's `--passband-hz` (the app: no setting); bounds the detector's peaks and local floor and the receiver profile's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
 | Receiver profile (A.8d) | per band bin, the 10% quantile over time of the frame power, ln-domain stochastic approximation, τ 10 s, step × max(1, 469/n), ξ × running mean for the first 1 s; S̃ the median over ±2 bins; the level the median over ±500 Hz and ±10 dB re S̃ of a(j)/S(j), ÷ β₅₀, a the 1 s average for the detector and a 64 ms one for N₀ | `ReceiverProfileConfig` (`quantile`, `time_s`, `smooth_bins`, `region_hz`, `region_db`, `level_s`); `EngineConfig::receiver_audio`, `receiver_profile` | heuristic (values); the update's form sourced (Robbins–Monro 1951; Stahl et al. 2000); ξ, η and β₅₀ derived |
 | Receiver audio: detector floor and turnover | max(L(k), 0.5 S(k)) per band bin, ÷ 4 on the detector's bins, clamped to the band; a peak within D 6 dB over a track's level takes the track | `Engine::give_detector_floor`, `receiver_detector_floor`, `ReceiverProfileConfig::own_factor`, `SignalDetector::set_floor_fs2`, `DetectorConfig::turnover_jump_db` | ÷ 4 derived; 0.5 and 6 dB heuristic |
-| Receiver profile: start, silence, own keying, shape change | the empirical 10% quantile of the first 48 frames; held while the band is 10 dB under its noise with no bin 10 dB over the card's floor, bridged 0.5 s, up to 120 s; S_n the same quantile over key-up frames (under 50 S_n), keyed bins (h > 0.15) out of R(k); restarted when 4 bins' share under S (1 s) is under 0.02 or over 0.8 | `ReceiverProfileConfig::silence_db`, `silence_contrast_db`, `bridge_s`, `hold_s`, `mismatch_s`, `mismatch_bins` | heuristic (the false-alarm chances and the bias derived) |
+| Receiver profile: start, silence, own keying, shape change | the empirical 10% quantile of the first 48 frames; held while the band is 10 dB under its noise with no bin 10 dB over the card's floor, bridged 0.5 s, up to 120 s; S_n the same quantile over key-up frames (under 50 S_n), keyed bins (h > 0.15) out of R(k); restarted when 4 bins in runs of 4 or more have had their share under S (1 s) under 0.02 or over 0.8 for 1 s, stations' bins (M₂/M₁² < 1.4, or lifted 0.05 N by a tonal bin's Hann leakage) left out (out of R(k) at a lift of 0.25 N), frames pumped under −6 dB re the profile within 0.5 s of one that was not learned into nothing | `ReceiverProfileConfig::silence_db`, `silence_contrast_db`, `bridge_s`, `hold_s`, `mismatch_s`, `mismatch_bins` | heuristic (the false-alarm chances and the bias derived) |
 | Plain decoder: turnover | another live row within 250 Hz of the pitch and 60 Hz of the followed one, with 4 own characters started since the followed one was last heard; the text kept | `kTurnoverChars`, `kTurnoverHz`, `turnover_pick`, `SignalFollow::follow_on` | heuristic |
 | Plain decoder: recording | the sound card's mono audio at its rate, 16-bit PCM WAV, header rewritten every 0.5 s of audio; refused while no sound card runs | `MonoWavRecorder`, `PlainWindow::start_recording` | heuristic (0.5 s) |
 | Receiver audio's waterfall scale | automatic floor 5 dB below the rows' 90th percentile instead of their median | `NoiseFloorTracker::kReceiverAudioQuantile` | heuristic |

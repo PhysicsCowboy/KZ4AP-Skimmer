@@ -423,7 +423,8 @@ void Engine::give_detector_floor() {
     // whose own quantile reaches its power, opens no track: HissEstimator::own_floor_fs2), carried to the detector's bins.
     hiss_->levels_fs2(band_floor_fs2_);
     for (int k = hiss_->band_first(); k <= hiss_->band_last(); ++k)
-        band_floor_fs2_[static_cast<std::size_t>(k)] = std::max(band_floor_fs2_[static_cast<std::size_t>(k)], hiss_->own_floor_fs2(k));
+        band_floor_fs2_[static_cast<std::size_t>(k)] =
+            std::max(band_floor_fs2_[static_cast<std::size_t>(k)], hiss_->own_floor_fs2(k, band_floor_fs2_[static_cast<std::size_t>(k)]));
     detector_floor_fs2_ = receiver_detector_floor(band_floor_fs2_, hiss_->band_first(), hiss_->band_last(),
                                                   detector_spectrum_ ? config_.detector.fft_factor : 1);
     detector_.set_floor_fs2(detector_floor_fs2_);

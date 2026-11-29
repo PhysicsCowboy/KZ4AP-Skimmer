@@ -47,9 +47,8 @@ bool MonoWavRecorder::open(const std::filesystem::path& path, int rate, std::str
     return true;
 }
 
-void MonoWavRecorder::write_header() {
+std::vector<unsigned char> MonoWavRecorder::header() const {
     // RIFF/WAVE, format tag 1 (integer PCM), one channel, 16 bits: 44 bytes, the sizes those of what is written so far.
-    header_frames_ = frames_;
     const auto data = static_cast<std::uint32_t>(frames_ * 2u);
     std::vector<unsigned char> h;
     h.reserve(44);
@@ -65,6 +64,12 @@ void MonoWavRecorder::write_header() {
     put16(h, 16u);                                      // bits
     for (const char c : {'d', 'a', 't', 'a'}) h.push_back(static_cast<unsigned char>(c));
     put32(h, data);
+    return h;
+}
+
+void MonoWavRecorder::write_header() {
+    header_frames_ = frames_;
+    const std::vector<unsigned char> h = header();
     const auto end = file_.tellp();
     file_.seekp(0);
     file_.write(reinterpret_cast<const char*>(h.data()), static_cast<std::streamsize>(h.size()));
@@ -111,11 +116,14 @@ bool MonoWavRecorder::fail(const std::string& why) {
     const std::uintmax_t size = std::filesystem::file_size(path_, e);
     const std::uint64_t on_disk = e || size < 44u ? 0u : static_cast<std::uint64_t>((size - 44u) / 2u);
     frames_ = std::min(frames_, on_disk);
+    // The recording's own stream is closed (nothing of it can be flushed after this); the header is rewritten by a stream of its
+    // own, closed at once.
     std::fstream fix(path_, std::ios::binary | std::ios::in | std::ios::out);
     if (fix.is_open()) {
-        file_.swap(fix);  // write_header writes to file_
-        write_header();
-        file_.close();
+        const std::vector<unsigned char> h = header();
+        fix.seekp(0);
+        fix.write(reinterpret_cast<const char*>(h.data()), static_cast<std::streamsize>(h.size()));
+        fix.close();
     }
     return false;
 }

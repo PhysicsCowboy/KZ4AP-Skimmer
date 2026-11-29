@@ -7,11 +7,14 @@
 
 #include <gtest/gtest.h>
 
-#include <cmath>
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
-#include <utility>
+#include <numbers>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace kz4ap;
@@ -382,4 +385,130 @@ TEST(ReceiverProfile, ASidetoneWhileTransmittingIsNotLearned) {
     const auto qsk = transmitting(20.0, true);
     EXPECT_NEAR(qsk[2], 0.0, 2.0) << "QSK: N0 at 4 s";
     EXPECT_NEAR(qsk[3], 0.0, 2.0) << "QSK: floor at 4 s";
+}
+
+namespace {
+
+// A Hann window's power response to a tone d bins off a bin's center, relative to its peak.
+double hann_leak(double d) {
+    if (std::abs(d) < 1e-9) return 1.0;
+    if (std::abs(std::abs(d) - 1.0) < 1e-9) return 0.25;
+    const double x = std::numbers::pi * d;
+    const double w = std::sin(x) / x / (1.0 - d * d);
+    return w * w;
+}
+
+// N0's errors at a tone's bin, dB re the noise as it is in that frame: their mean and their 95th percentile in magnitude.
+struct Errors {
+    std::vector<double> db;
+    double mean() const {
+        double s = 0.0;
+        for (const double e : db) s += e;
+        return db.empty() ? 0.0 : s / static_cast<double>(db.size());
+    }
+    double p95() const {
+        std::vector<double> a;
+        for (const double e : db) a.push_back(std::abs(e));
+        std::sort(a.begin(), a.end());
+        return a.empty() ? 0.0 : a[a.size() * 95 / 100];
+    }
+};
+
+struct Strong {
+    int restarts = 0;
+    Errors during, after;
+};
+
+// The second re-review's cases: 30 s through a 300 Hz filter 70 dB above its surroundings (the card's floor); from 10 s to 25 s a
+// tone of power signal(t) (FS^2) half a bin above 600 Hz, its leakage a Hann window's (the worst case: its sidelobes highest),
+// and the filter's noise times noise_gain(t). N0 at the tone's bin is read over the frames from 11 s to 25 s where during(t)
+// holds, and from 26 s on (the tone gone a second, N0's 64 ms average long clear of it).
+Strong strong(const std::function<double(double)>& signal, const std::function<double(double)>& noise_gain,
+              const std::function<bool(double)>& during) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    const int c = bin_of(600.0);
+    HissEstimator hiss(kRate, kFft, config());
+    hiss.set_band(100.0, 3000.0);
+    hiss.set_receiver_profile(ReceiverProfileConfig{});
+    std::mt19937 rng(61);
+    std::exponential_distribution<double> exp1(1.0);
+    Strong out;
+    for (double t = 0.0; t < 30.0; t += kHopS) {
+        SpectrumFrame f;
+        f.power_fs2.resize(kFft);
+        f.power_db.resize(kFft);
+        const bool on = t >= 10.0 && t < 25.0;
+        const double s = on ? signal(t) : 0.0;
+        const double g = on ? noise_gain(t) : 1.0;
+        for (int k = 0; k < kFft; ++k) {
+            const double noise = filter_noise(k, kIn, kOut);
+            double p = (noise > kOut ? noise * g : noise) * exp1(rng);
+            if (std::abs(k - c) < 200) p += s * hann_leak(k - c - 0.5) / hann_leak(0.5);
+            f.power_fs2[static_cast<std::size_t>(k)] = static_cast<float>(p);
+            f.power_db[static_cast<std::size_t>(k)] = static_cast<float>(10.0 * std::log10(p + 1e-20));
+        }
+        hiss.push(f);
+        const double e = 10.0 * std::log10(hiss.noise_density_fs2_per_hz(c - kFft / 2) * kEnbwHz / (kIn * g));
+        if (t >= 11.0 && on && during(t)) out.during.db.push_back(e);
+        if (t >= 26.0) out.after.db.push_back(e);
+    }
+    out.restarts = static_cast<int>(hiss.profile_restarts());
+    return out;
+}
+
+}  // namespace
+
+// Strong signals are no shape change (stage 1d): a tune carrier at 20, 40 and 60 dB over the noise per bin; a keyed station at
+// 40 dB with 90% of its frames key-down; an AGC that pumps the filter's noise 26 dB down in each key-down of a 40 dB station (dots,
+// and 90% dashes) and lets it back with an 80 ms time constant; a QSK sidetone at 40 and 60 dB with the receiver muted (70 dB down)
+// in its key-downs. None starts the profile afresh. N0 at the tone (no signal: mean -0.4 dB, 95th percentile 1.5 dB) reads the
+// noise within a mean of 1.5 dB and a 95th percentile of 4 dB while the tone is there, where the noise can be seen: through the
+// tune carriers at 20 and 40 dB and the dashes, and from 0.15 s into the AGC's key-ups (dots). At 60 dB the carrier's leakage
+// stands over the noise in the whole 300 Hz filter (+1.5 dB at its edges, derived), and in the 40 ms key-ups of the AGC's dashes
+// and through QSK N0's 64 ms average holds the key-downs: there, only no restart. A second after the tone ends, N0 reads the
+// noise again in every case (mean 1.5 dB, 95th percentile 4 dB): nothing was learned that lasts.
+TEST(ReceiverProfile, StrongSignalsAreNoShapeChange) {
+    constexpr double kIn = 1e-6;
+    const auto always = [](double) { return true; };
+    const auto never = [](double) { return false; };
+    const auto one = [](double) { return 1.0; };
+    const auto tone = [&](double db) { return kIn * std::pow(10.0, db / 10.0); };
+    const auto near = [](const Errors& e, const std::string& what) {
+        EXPECT_LT(std::abs(e.mean()), 1.5) << what;
+        EXPECT_LT(e.p95(), 4.0) << what;
+    };
+    for (const double db : {20.0, 40.0, 60.0}) {
+        const Strong r = strong([&](double) { return tone(db); }, one, db < 50.0 ? always : never);
+        const std::string what = "tune " + std::to_string(static_cast<int>(db)) + " dB";
+        EXPECT_EQ(r.restarts, 0) << what;
+        if (db < 50.0) near(r.during, what + ", during");
+        near(r.after, what + ", after");
+    }
+    {
+        const auto dashes = [](double t) { return std::fmod(t, 0.40) < 0.36; };  // 90% key-down
+        const Strong r = strong([&](double t) { return dashes(t) ? tone(40.0) : 0.0; }, one, always);
+        EXPECT_EQ(r.restarts, 0) << "dashes";
+        near(r.during, "dashes, during");
+        near(r.after, "dashes, after");
+    }
+    for (const double down : {0.24, 0.36}) {
+        const double period = down == 0.24 ? 0.48 : 0.40;
+        const auto keyed = [=](double t) { return std::fmod(t, period) < down; };
+        const auto pumped = [=](double t) {  // the AGC's gain on the noise: -26 dB in a key-down, back with 80 ms
+            return keyed(t) ? 0.0025 : 1.0 - (1.0 - 0.0025) * std::exp(-(std::fmod(t, period) - down) / 0.08);
+        };
+        const auto settled = [=](double t) { return down == 0.24 && std::fmod(t, period) >= down + 0.15; };
+        const Strong r = strong([&](double t) { return keyed(t) ? tone(40.0) : 0.0; }, pumped, settled);
+        const std::string what = "AGC, key-down share " + std::to_string(down / period);
+        EXPECT_EQ(r.restarts, 0) << what;
+        if (down == 0.24) near(r.during, what + ", during");
+        near(r.after, what + ", after");
+    }
+    for (const double db : {40.0, 60.0}) {
+        const auto dots = [](double t) { return std::fmod(t, 0.48) < 0.24; };
+        const Strong r = strong([&](double t) { return dots(t) ? tone(db) : 0.0; }, [&](double t) { return dots(t) ? 1e-7 : 1.0; }, never);
+        const std::string what = "QSK " + std::to_string(static_cast<int>(db)) + " dB";
+        EXPECT_EQ(r.restarts, 0) << what;
+        near(r.after, what + ", after");
+    }
 }

@@ -43,6 +43,24 @@ constexpr std::size_t kMinUnkeyed = 3;  // heuristic
 // mismatched (heuristics: a new steady carrier reads 0, a bin whose noise has gone 1).
 constexpr double kMismatchLow = 0.02;
 constexpr double kMismatchHigh = 0.8;
+// Stage 1d: a station's bin is tonal, its power's 1 s moments M2 / M1^2 under kTonal (derived: 2 for noise, exponential; 1 for
+// a steady tone; 1/h for a tone keyed down a share h of the frames; 1 + N^2/(T+N)^2 for a tone T over noise N). kTonal = 1.4
+// between them: heuristic. A tonal bin, the bins beside it (kLobeBins: a tone between two bins) and those its leakage reaches
+// (kSkirt) are a station's: they never count toward a shape change, and are no neighbor's noise in R(k).
+constexpr double kTonal = 1.4;
+constexpr int kLobeBins = 1;
+// Stage 1d: a pumped frame, the passband's noise as a whole under kPumped x its profile (an AGC's pumping by a strong station, a
+// receiver muted in a QSK key-down), within bridge_s of a frame that was not, is learned into neither S nor S_n and left out of
+// the shape test: a scale that comes and goes with keying, not a shape. kPumped = 1/4 (-6 dB re the profile): heuristic. The median of p / S_n over the passband's
+// bins that are not tonal is divided by ln 2 / xi = 6.58 (its value on noise, derived) to give that gain.
+constexpr double kPumped = 0.25;
+// Stage 1d: the shortest run of adjacent mismatched bins that counts, 4 bins = 94 Hz (about the narrowest CW filter's width):
+// heuristic.
+constexpr int kRunBins = 4;
+constexpr double kSkirt = 0.05;  // a lift of a twentieth of the noise: half the 0.1 that mismatches, a margin of 2 (heuristic)
+// Stage 4: R(k) leaves out a tonal bin and those a tonal bin's leakage lifts by a quarter of their noise or more (1 dB: a bin
+// lifted less reads its a / S_n at most 1 dB high): heuristic.
+constexpr double kRegionLift = 0.25;
 
 bool positive_and_finite(double x) { return x > 0.0 && std::isfinite(x); }
 
@@ -179,6 +197,26 @@ double HissEstimator::beta_of(const Weights& weights) const {
     return gamma_quantile(shape, fraction_) / shape;
 }
 
+template <class Power>
+double HissEstimator::lift_of(int k, const std::vector<int>& sources, const Power& power) const {
+    // Stage 1d's reach: the most that any source bin j's power lifts bin k through the band spectrum's Hann window, as a share of
+    // k's noise (S_n / xi): 0.14 / d^6 of a tone's power d bins off its center (derived, d >= 2), the tone taken half a bin nearer
+    // (the worst case); a bin beside a source (within kLobeBins) by as much as the source's own power (a tone between the two).
+    double most = 0.0;
+    const double noise = profile_noise_[static_cast<std::size_t>(k)] / profile_xi_;
+    for (const int j : sources) {
+        if (j == k) continue;
+        const int d = std::abs(k - j);
+        if (d <= kLobeBins) {
+            most = std::max(most, power(j) / noise);
+            continue;
+        }
+        const double e = static_cast<double>(d) - 0.5;
+        most = std::max(most, 0.14 * power(j) / (e * e * e * e * e * e * noise));
+    }
+    return most;
+}
+
 void HissEstimator::push(const SpectrumFrame& frame) {
     if (frame.power_db.size() != average_.size())
         throw std::invalid_argument("hiss: the frame must hold fft_size bins");
@@ -221,6 +259,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
     };
     const auto bins = static_cast<std::size_t>(band_last_ - band_first_ + 1);
     const double q = profile_config_.quantile;
+    double card = 0.0;  // the card's own floor, FS^2 (stage 1b)
     if (profile_frames_ >= profile_start_frames_) {
         // Silence (stage 1b): a frame with the whole band near the card's floor, in the filter and out of it alike (the receiver
         // muted, transmitting, off). Its shape is no noise to learn: everything holds, through the frames within bridge_s after such
@@ -239,7 +278,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
         expected /= profile_xi_;
         const auto rank = std::max<std::ptrdiff_t>(0, static_cast<std::ptrdiff_t>(std::ceil(0.1 * static_cast<double>(noise.size()))) - 1);
         std::nth_element(noise.begin(), noise.begin() + rank, noise.end());
-        const double card = noise[static_cast<std::size_t>(rank)] / profile_xi_;  // the band's lowest noise: the card's own floor
+        card = noise[static_cast<std::size_t>(rank)] / profile_xi_;  // the band's lowest noise: the card's own floor
         const bool silent = band < expected * silence_ratio_ && highest < card * silence_contrast_;
         since_silent_ = silent ? 0 : since_silent_ + 1;
         const bool holding = silent || (silent_frames_ > 0 && since_silent_ <= silence_bridge_frames_);
@@ -247,6 +286,12 @@ void HissEstimator::push(const SpectrumFrame& frame) {
         if (holding && silent_frames_ <= silence_hold_frames_) return;  // all held, S~ too
     }
     ++profile_frames_;
+    for (int k = band_first_; k <= band_last_; ++k) {  // stage 1d's moments, over mismatch_s
+        const auto i = static_cast<std::size_t>(k);
+        const double p = power_at(k);
+        moment1_[i] += profile_below_alpha_ * (p - moment1_[i]);
+        moment2_[i] += profile_below_alpha_ * (p * p - moment2_[i]);
+    }
     const auto n_frames = static_cast<double>(profile_frames_);
     const double hit_step = std::max(profile_hit_alpha_, 1.0 / n_frames);  // the key-down share's average (stage 1c)
     if (profile_frames_ <= profile_start_frames_) {
@@ -278,27 +323,84 @@ void HissEstimator::push(const SpectrumFrame& frame) {
         const double eta = profile_eta_ * std::max(1.0, profile_steady_frames_ / n_frames);
         const double up = std::exp(eta * q);
         const double down = std::exp(-eta * (1.0 - q));
-        int mismatched = 0;
+        // Stage 1d's tonal bins, from the moments over mismatch_s.
+        for (int k = band_first_; k <= band_last_; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            const double m1 = moment1_[i], m2 = moment2_[i];
+            tonal_[i] = m1 > 0.0 && m2 < kTonal * m1 * m1 ? 1 : 0;
+        }
+        // A pumped frame (stage 1d: an AGC pumped by a strong station, a receiver muted in a QSK key-down), within bridge_s of one
+        // that was not, is a scale that comes and goes with keying: S and S_n hold through it and it is left out of the shape test.
+        gains_.clear();
+        for (int k = band_first_; k <= band_last_; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            if (!tonal_[i] && profile_noise_[i] > profile_xi_ * card * silence_contrast_) gains_.push_back(power_at(k) / profile_noise_[i]);
+        }
+        bool pumped = false;
+        if (gains_.size() >= static_cast<std::size_t>(kMinUnkeyed)) {
+            const auto mid = gains_.begin() + static_cast<std::ptrdiff_t>(gains_.size() / 2);
+            std::nth_element(gains_.begin(), mid, gains_.end());
+            pumped = *mid * profile_xi_ / std::log(2.0) < kPumped;
+        }
+        since_unpumped_ = pumped ? since_unpumped_ + 1 : 0;
+        const bool learn = !pumped || since_unpumped_ > silence_bridge_frames_;
         for (int k = band_first_; k <= band_last_; ++k) {
             const auto i = static_cast<std::size_t>(k);
             const double p = power_at(k);
             double& s = profile_[i];
             const bool below = p < s;
-            below_[i] += profile_below_alpha_ * ((below ? 1.0 : 0.0) - below_[i]);
             const bool key_down = p > kKeyDownRatio * profile_noise_[i];  // against the noise's own quantile
             keyed_[i] += hit_step * ((key_down ? 1.0 : 0.0) - keyed_[i]);
+            if (!learn) continue;
+            below_[i] += profile_below_alpha_ * ((below ? 1.0 : 0.0) - below_[i]);
             // Stage 1c: S_n, the same quantile of the key-up frames only (a frame over kKeyDownRatio x S is a station's key-down),
-            // so that a keyed station's own bins keep their noise's quantile, not its mixture's, -ln(1 - q / f) / xi times it.
-            if (!key_down) {
+            // so that a keyed station's own bins keep their noise's quantile, not its mixture's, -ln(1 - q / f) / xi times it. A
+            // station's bin by stage 1d that is not itself keyed (lifted by a tone's leakage in every frame: last frame's mark) holds
+            // its S_n, so that no tone's leakage is learned as noise; a keyed one goes on learning from its key-ups.
+            if (!key_down && !(station_[i] && keyed_[i] <= kKeyedBin)) {
                 double& sn = profile_noise_[i];
                 sn = std::max(p < sn ? sn * down : sn * up, kProfileFloorFs2);
             }
             s = std::max(below ? s * down : s * up, kProfileFloorFs2);
-            if (below_[i] < kMismatchLow || below_[i] > kMismatchHigh) ++mismatched;
         }
-        // A shape change (stage 1d): a new filter, a radio come on: bins persistently above or below their profile. Learned afresh.
-        if (mismatched >= profile_config_.mismatch_bins) {
+        // A shape change (stage 1d): a new filter, a radio come on: bins persistently above or below their profile, stations'
+        // bins (tonal ones, those beside them and those their leakage reaches) left out, pumped frames not counted. Learned afresh.
+        // Only runs of kRunBins or more adjacent bins mismatched the same way count: a filter's passband or edge, never one bin's
+        // below-share wandering on noise alone (its 1 s average's standard deviation, sqrt(alpha q (1 - q) / (2 - alpha)), is 0.03).
+        // A station: its tonal bins and the bins beside them, and any bin that a tonal bin's leakage could lift by
+        // kSkirt x its noise or more: the band spectrum's Hann window puts 0.14 / d^6 of a tone's power d bins off its center
+        // (derived, d >= 2; the tone taken half a bin nearer, the worst case), and a lift of 0.1 x the noise already takes a bin's
+        // below-share under kMismatchLow. Each tonal bin's power is its 1 s mean, the bin's noise its S_n / xi.
+        tonal_bins_.clear();
+        for (int k = band_first_; k <= band_last_; ++k)
+            if (tonal_[static_cast<std::size_t>(k)]) tonal_bins_.push_back(k);
+        const auto mean_of = [&](int j) { return moment1_[static_cast<std::size_t>(j)]; };
+        for (int k = band_first_; k <= band_last_; ++k) {
+            const auto i = static_cast<std::size_t>(k);
+            lift_[i] = tonal_[i] ? std::numeric_limits<double>::infinity() : lift_of(k, tonal_bins_, mean_of);
+            station_[i] = lift_[i] >= kSkirt ? 1 : 0;
+        }
+        int mismatched = 0, run = 0, run_sign = 0;
+        for (int k = band_first_; k <= band_last_ + 1; ++k) {
+            int sign = 0;
+            if (k <= band_last_) {
+                const auto i = static_cast<std::size_t>(k);
+                sign = station_[i] ? 0 : below_[i] < kMismatchLow ? 1 : below_[i] > kMismatchHigh ? -1 : 0;
+            }
+            if (sign != 0 && sign == run_sign) {
+                ++run;
+                continue;
+            }
+            if (run >= kRunBins) mismatched += run;
+            run = sign != 0 ? 1 : 0;
+            run_sign = sign;
+        }
+        // The mismatch must hold for mismatch_s on end (a tone's onset: its bins turn tonal within 1.6 s, as its far leakage over a
+        // deep filter's surroundings takes their below-share under kMismatchLow; heuristic).
+        mismatched_frames_ = mismatched >= profile_config_.mismatch_bins ? mismatched_frames_ + 1 : 0;
+        if (mismatched_frames_ > profile_mismatch_frames_) {
             profile_frames_ = 0;
+            mismatched_frames_ = 0;
             ++restarts_;
             std::fill(restart_mean_.begin(), restart_mean_.end(), 0.0);
             std::fill(keyed_.begin(), keyed_.end(), 0.0);
@@ -349,6 +451,14 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     restart_mean_.assign(static_cast<std::size_t>(fft_size_), 0.0);
     keyed_.assign(static_cast<std::size_t>(fft_size_), 0.0);
     below_.assign(static_cast<std::size_t>(fft_size_), config.quantile);
+    moment1_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    moment2_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    tonal_.assign(static_cast<std::size_t>(fft_size_), 0);
+    station_.assign(static_cast<std::size_t>(fft_size_), 0);
+    lift_.assign(static_cast<std::size_t>(fft_size_), 0.0);
+    since_unpumped_ = 0;
+    mismatched_frames_ = 0;
+    profile_mismatch_frames_ = static_cast<int>(std::ceil(config.mismatch_s / hop_s));
     const double fast_decay = hop_s / config.level_s;
     fast_alpha_ = -std::expm1(-fast_decay);
     fast_settled_frames_ = static_cast<std::int64_t>(std::ceil(1.0 / fast_alpha_) + std::ceil(kSettleNepers / (2.0 * fast_decay)) + 1.0);
@@ -371,14 +481,18 @@ double HissEstimator::profile_level(int index, std::vector<double>& scratch, boo
     const double lowest = center / span, highest = center * span;
     scratch.clear();
     const int lo = std::max(band_first_, index - profile_region_bins_), hi = std::min(band_last_, index + profile_region_bins_);
-    // A keyed bin (a station's, its sidebands': stage 1c's share of key-down frames over kKeyedBin) is no neighbor's noise (k itself
-    // stays, as before), and if fewer than kMinUnkeyed bins are left (a strong station's sidebands over a narrow filter), all stay.
+    // A keyed bin (a station's, its sidebands': stage 1c's share of key-down frames over kKeyedBin) or a station's by stage 1d (tonal,
+    // or in a tone's main lobe or within its leakage's reach: its 10% quantile lifted with its mean, its a / S_n low) is no
+    // neighbor's noise (k itself stays unless it is a station's by stage 1d), and if fewer than kMinUnkeyed bins are left (a strong station's sidebands over a
+    // narrow filter), all stay.
     for (const bool unkeyed_only : {true, false}) {
         scratch.clear();
         for (int j = lo; j <= hi; ++j) {
             const double s = profile_noise_[static_cast<std::size_t>(j)];
             if (j != index && (s < lowest || s > highest)) continue;
-            if (j != index && unkeyed_only && keyed_[static_cast<std::size_t>(j)] > kKeyedBin) continue;
+            if (j == index && unkeyed_only && lift_[static_cast<std::size_t>(j)] >= kRegionLift) continue;
+            if (j != index && unkeyed_only && (keyed_[static_cast<std::size_t>(j)] > kKeyedBin || lift_[static_cast<std::size_t>(j)] >= kRegionLift))
+                continue;
             scratch.push_back(average[static_cast<std::size_t>(j)] / s);
         }
         if (scratch.size() >= kMinUnkeyed) break;
@@ -442,10 +556,15 @@ double HissEstimator::level_fs2(int index) const {
 
 double HissEstimator::own_floor_fs2(int index) const {
     if (!profile_on_ || index < band_first_ || index > band_last_ || frames_ == 0) return 0.0;
+    return own_floor_fs2(index, level_fs2(index));
+}
+
+double HissEstimator::own_floor_fs2(int index, double level) const {
+    if (!profile_on_ || index < band_first_ || index > band_last_ || frames_ == 0) return 0.0;
     // Scaled with the noise now (rho = xi L / S~, 1 when the noise is as the profile has it), never up: a gain step down or a hold
     // through silence leaves no own floor over the new noise.
     const double center = profile_smooth_[static_cast<std::size_t>(index)];
-    const double rho = center > kProfileFloorFs2 ? profile_xi_ * level_fs2(index) / center : 1.0;
+    const double rho = center > kProfileFloorFs2 ? profile_xi_ * level / center : 1.0;
     return profile_config_.own_factor * profile_[static_cast<std::size_t>(index)] * std::min(1.0, rho);
 }
 

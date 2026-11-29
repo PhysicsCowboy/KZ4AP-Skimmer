@@ -42,6 +42,7 @@ public:
     const std::filesystem::path& path() const { return path_; }
 
 private:
+    std::vector<unsigned char> header() const;
     void write_header();
     bool fail(const std::string& why);
 
