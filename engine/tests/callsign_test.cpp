@@ -5240,7 +5240,7 @@ TEST(CqFalse2, NoPairWithAnotherCallASignOffOrAWordBetween) {
 }
 
 TEST(CqFalse2, ALongerCopyTakesOnePairedReadingAtMost) {
-    // (a) A longer word between two different short copies of it in one over (K3X K3XYN K3XY, each a call it extends) takes one
+    // (a) A longer word between two different short copies of it in one over (DL3X DL3XYZ DL3XY, each a call it extends) takes one
     // paired reading, the one before it; (b) with the same short copy on both sides (K3XY K3XYN K3XY) it takes none: the call sent
     // twice around a junk word; (c) a sign-off glued on the longer copy (KA1RXK: KA1RX and K) gives none.
     const auto pairs = [](const std::string& text, const std::string& base) {
@@ -5253,9 +5253,9 @@ TEST(CqFalse2, ALongerCopyTakesOnePairedReadingAtMost) {
             if (r.paired && r.base == base) out.push_back(r);
         return out;
     };
-    const auto a = pairs("DE K3X K3XYN K3XY K ", "K3XYN");
+    const auto a = pairs("DE DL3X DL3XYZ DL3XY K ", "DL3XYZ");
     ASSERT_EQ(a.size(), 1u);
-    EXPECT_NEAR(a[0].start_s, 0.3, 1e-9);  // K3X's times
+    EXPECT_NEAR(a[0].start_s, 0.3, 1e-9);  // DL3X's times
     EXPECT_TRUE(pairs("DE K3XY K3XYN K3XY K ", "K3XYN").empty());
     EXPECT_TRUE(pairs("DE KA1R KA1RXK ", "KA1RXK").empty());
     EXPECT_TRUE(pairs("DE KA1R KA1RXKN ", "KA1RXKN").empty());
