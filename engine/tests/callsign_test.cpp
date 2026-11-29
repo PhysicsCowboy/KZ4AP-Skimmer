@@ -725,15 +725,13 @@ TEST(CallSearch, TwoNearCallsFarApartAreTwoStations) {
 
 // Words with a call's form in conversation (G5RV, K3S, N1MM) are calls of their own shapes since the owner's ruling (2026-11-22:
 // "No on keeping the list of calls for now"): read twice, G5RV and N1MM (1x2 calls' shapes) are reported at the bar of any
-// call, K3S (a 1x1) at three readings: the ruling's cost, with the setting of the 5NN words (cw_word_form) whatever it is. With
-// the cheap bar (cheap_bare_nats 16, a variant) N1MM (13.26 nats as noise text, unframed) needs three readings too, G5RV (16.04)
-// not. The report glued to a keyword (TU5NN) is never reported without a signed reading, and from a list only (1) never.
+// call, K3S (a 1x1) at three readings: the ruling's cost, with the setting of the 5NN words (cw_word_form) whatever it is. The
+// report glued to a keyword (TU5NN) is never reported without a signed reading, and from a list only (1) never.
 TEST(CallSearch, CommonWordsAreNoCalls) {
-    const auto rows = [](double form, int times, double evidence = 1.0, double cheap = 0.0) {
+    const auto rows = [](double form, int times, double evidence = 1.0) {
         CallSearchConfig config;
         config.cw_word_form = form;
         config.cw_word_evidence = evidence;
-        config.cheap_bare_nats = cheap;
         Stage s(config);
         s.born(1, 1000.0);
         for (int i = 0; i < times; ++i) s.text(1, 1000.0, "UR 5NN ANT G5RV RIG K3S LOG N1MM TU5NN ", 10.0 * i);
@@ -749,8 +747,6 @@ TEST(CallSearch, CommonWordsAreNoCalls) {
             EXPECT_EQ(rows(form, 2, evidence), (std::vector<std::string>{"G5RV", "N1MM"})) << form << evidence;
             EXPECT_EQ(rows(form, 3, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
             EXPECT_EQ(rows(form, 8, evidence), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
-            EXPECT_EQ(rows(form, 2, evidence, 16.0), (std::vector<std::string>{"G5RV"})) << form << evidence;
-            EXPECT_EQ(rows(form, 3, evidence, 16.0), (std::vector<std::string>{"G5RV", "K3S", "N1MM"})) << form << evidence;
         }
     }
 }
@@ -948,31 +944,6 @@ TEST(CallSearch, AKnownCallNeedsOneFramedReadingOrTwoBareAndSpecialFormsNeedTheL
     EXPECT_EQ(s.row("OL50HQ"), nullptr);
 }
 
-TEST(CallSearch, AListedCallReadOnceBarePassesOnlyIfTheDecoderWasSureOfIt) {
-    // known_margin_nats, a variant (off by default), here at 8 nats: a probability of 0.9999 is a margin of ln(0.9999 / 0.0001) = 9.2 nats,
-    // 0.99 one of 4.6 nats; a probability of 1 says nothing (a decoder that keeps no margins), an unlisted call is not helped, and a stripped
-    // reading (half a point) is never sure.
-    auto known = std::make_shared<KnownCalls>();
-    known->add("K1ABC");
-    CallSearchConfig on;
-    on.known_margin_nats = 8.0;
-    const auto once = [&](float probability, const std::string& text, const std::string& call, std::shared_ptr<KnownCalls> list,
-                          CallSearchConfig config) {
-        Stage s(config, list);
-        s.born(1, 1000.0);
-        s.text(1, 1000.0, text, 0.0, probability);
-        s.search.advance(15.0);
-        return s.row(call) != nullptr;
-    };
-    EXPECT_TRUE(once(0.9999f, "E K1ABC T ", "K1ABC", known, on));
-    EXPECT_FALSE(once(0.99f, "E K1ABC T ", "K1ABC", known, on));
-    EXPECT_FALSE(once(1.0f, "E K1ABC T ", "K1ABC", known, on));
-    EXPECT_FALSE(once(0.9999f, "E W1XYZ T ", "W1XYZ", known, on));
-    EXPECT_FALSE(once(0.9999f, "E K1ABC T ", "K1ABC", nullptr, on));
-    EXPECT_FALSE(once(0.9999f, "E EK1ABC T QRL QRL E EK1ABC T ", "K1ABC", known, on));  // stripped twice: 1 point, never sure
-    EXPECT_FALSE(once(0.9999f, "E K1ABC T ", "K1ABC", known, CallSearchConfig{}));  // the default: off
-}
-
 TEST(CallSearch, WithAListAWordNamedOncePassesOnlyListed) {
     // named_listed_only: CW Skimmer repeats once for its lists only. With points_named at 1 (not the default since rob-1), without a list
     // the named word passes alone; with the default, a listed call named once passes as framed (points_known), an unlisted one does not.
@@ -1031,19 +1002,11 @@ TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefi
     two.far_variant_ratio = 3.0;
     EXPECT_FALSE(run(two, "K1BX", 7));
     // More than two edits apart (K1T and K1BXY, three) is no pair. (K1BXYZ, four, has no US form since call-form-1.) The element rule
-    // alone holds K1T there (an 11-element cut), at 1:1; with element_short_ratio 2, a call of 3 characters needs twice the points.
+    // alone holds K1T there (an 11-element cut), at 1:1.
     CallSearchConfig no_elements;
     no_elements.element_ratio = 0.0;
     EXPECT_TRUE(run(no_elements, "K1BXY", 7));
     EXPECT_FALSE(run(CallSearchConfig{}, "K1BXY", 3));
-    CallSearchConfig short_ratio;
-    short_ratio.element_short_ratio = 2.0;
-    EXPECT_TRUE(run(short_ratio, "K1BXY", 5));
-    EXPECT_FALSE(run(short_ratio, "K1BXY", 6));
-    // With element_max_lost 5, K1BXY's 11 elements beyond K1T's hold nothing.
-    CallSearchConfig max_lost;
-    max_lost.element_max_lost = 5.0;
-    EXPECT_TRUE(run(max_lost, "K1BXY", 7));
 }
 
 TEST(Readings, AMaidenheadLocatorGivesNoCall) {
@@ -1362,103 +1325,18 @@ TEST(CallsCsv, TimesInUtcWhenTheStreamsStartIsKnown) {
     EXPECT_NE(csv.find(",2017-08-21T18:00:12.343Z,2017-08-21T19:00:00.093Z,0,0\n"), std::string::npos);
 }
 
-TEST(Words, ANeighborsSymbolsEndAWordAndBelongToNone) {
-    // KQ2RP's track: his call, then his runner's TU W1AW heard through the skirt, glued on (DecodedSymbol::heard_from).
+TEST(Words, ANeighborsSymbolsStayInTheWord) {
+    // KQ2RP's track: his call, then his runner's TU W1AW heard through the skirt, glued on (DecodedSymbol::heard_from): one word.
     std::vector<DecodedSymbol> s = symbols("KQ2RPTUW1AW CQ");
     for (std::size_t i = 5; i < 11; ++i) s[i].heard_from = 9;
     const auto all = words_of(s);
     ASSERT_EQ(all.size(), 2u);
     EXPECT_EQ(all[0].text, "KQ2RPTUW1AW");
-    const auto own = words_of(s, true);
-    ASSERT_EQ(own.size(), 2u);
-    EXPECT_EQ(own[0].text, "KQ2RP");
-    EXPECT_EQ(own[0].last, 5u);
-    EXPECT_EQ(own[1].text, "CQ");
-    EXPECT_EQ(own[1].first, 12u);
+    EXPECT_EQ(all[1].text, "CQ");
 }
 
-TEST(CallSearch, ANeighborsTextOnATrackIsReadOnlyOnTheNeighborsTrack) {
-    // The runner's call heard on his caller's track, 45 Hz away: not read there where the runner's own track holds the same symbols at
-    // the same times; read with skip_neighbors_text 0, and read where the runner's track holds something else then (a second reading).
-    for (const int mode : {0, 1, 2}) {  // 0: skip, the runner holds it; 1: skip, the runner holds other text; 2: no skip
-        CallSearchConfig c;
-        c.skip_neighbors_text = mode == 2 ? 0.0 : 1.0;
-        Stage stage(c);
-        std::vector<std::pair<std::string, double>> read;
-        stage.search.set_reading_log([&](const CallReading& r, double f) { read.emplace_back(r.base, f); });
-        stage.born(1, 2000.0);
-        stage.born(2, 2045.0);
-        DecodedTextEvent e{};
-        e.track_id = 2;
-        e.freq_hz = 2045.0;
-        e.chars = symbols("KQ2RP TU W1AW W1AW", 1.0);
-        for (std::size_t i = 6; i < e.chars.size(); ++i)
-            if (e.chars[i].text != " ") e.chars[i].heard_from = 1;
-        // The runner's own track: the same symbols at the same times, or another reading of them.
-        stage.text(1, 2000.0, mode == 1 ? "       TU W1AX W1AX" : "       TU W1AW W1AW", 0.9);
-        stage.search.apply(e);
-        stage.died(2);
-        stage.died(1);
-        stage.search.finish();
-        const bool own = std::any_of(read.begin(), read.end(), [](const auto& r) { return r.first == "KQ2RP"; });
-        const bool there = std::any_of(read.begin(), read.end(), [](const auto& r) { return r.first == "W1AW" && r.second == 2045.0; });
-        EXPECT_TRUE(own) << mode;
-        EXPECT_EQ(there, mode != 0) << mode;
-    }
-}
-TEST(CallSearch, AFrameWordPartlyHeardFromANeighborIsReadWholeAndKeepsTheRole) {
-    // Review 18's case (KC2LRC-2): W7QDM's own track reads "TEST W7QDM", but its "TES" is given to a track 27 Hz away that heard the
-    // keying more strongly and holds the same three letters. The stage never acts on part of a word: TEST stays whole, so the call is
-    // still the sender's. (The variant skip_neighbors_text 1; off by default.)
-    CallSearchConfig on;
-    on.skip_neighbors_text = 1.0;
-    Stage stage(on);
-    std::vector<std::pair<CallReading, double>> read;
-    stage.search.set_reading_log([&](const CallReading& r, double f) { read.emplace_back(r, f); });
-    stage.born(1, 1973.0);
-    stage.born(2, 2000.0);
-    stage.text(1, 1973.0, "TES", 1.0);
-    DecodedTextEvent e{};
-    e.track_id = 2;
-    e.freq_hz = 2000.0;
-    e.chars = symbols("TEST W7QDM", 1.0);
-    for (std::size_t i = 0; i < 3; ++i) e.chars[i].heard_from = 1;
-    stage.search.apply(e);
-    stage.died(2);
-    stage.died(1);
-    stage.search.finish();
-    const auto it = std::find_if(read.begin(), read.end(), [](const auto& r) { return r.first.base == "W7QDM"; });
-    ASSERT_NE(it, read.end());
-    EXPECT_EQ(it->first.role, Role::Sender);
-}
-
-TEST(CallSearch, AWholeWordHeardFromANeighborIsSkippedEvenBesideTheTracksOwn) {
-    // The same, its whole word "TEST" given to the neighbor, which holds it: skipped, so W7QDM is bare on this track (the neighbor's
-    // track reads the frame). The variant skip_neighbors_text 1.
-    CallSearchConfig on;
-    on.skip_neighbors_text = 1.0;
-    Stage stage(on);
-    std::vector<std::pair<CallReading, double>> read;
-    stage.search.set_reading_log([&](const CallReading& r, double f) { read.emplace_back(r, f); });
-    stage.born(1, 1973.0);
-    stage.born(2, 2000.0);
-    stage.text(1, 1973.0, "TEST", 1.0);
-    DecodedTextEvent e{};
-    e.track_id = 2;
-    e.freq_hz = 2000.0;
-    e.chars = symbols("TEST W7QDM", 1.0);
-    for (std::size_t i = 0; i < 4; ++i) e.chars[i].heard_from = 1;
-    stage.search.apply(e);
-    stage.died(2);
-    stage.died(1);
-    stage.search.finish();
-    const auto it = std::find_if(read.begin(), read.end(), [](const auto& r) { return r.first.base == "W7QDM" && r.second == 2000.0; });
-    ASSERT_NE(it, read.end());
-    EXPECT_EQ(it->first.role, Role::Unknown);
-}
 TEST(CallSearch, ANeighborsTextIsReadByDefault) {
-    // skip_neighbors_text is off by default (review 18): every symbol is read, as before copy-2, whatever heard_from says.
-    EXPECT_EQ(CallSearchConfig{}.skip_neighbors_text, 0.0);
+    // Every symbol is read, as before copy-2, whatever heard_from says (review 18).
     Stage stage;
     std::vector<std::pair<std::string, double>> read;
     stage.search.set_reading_log([&](const CallReading& r, double f) { read.emplace_back(r.base, f); });
@@ -2152,7 +2030,6 @@ TEST(CallSearch, ACutNumbersShapeNeedsItsBar) {
     const auto run = [](double form, int times) {
         CallSearchConfig config;
         config.cut_number_form = form;
-        config.cheap_bare_nats = 0.0;  // 2T7A and 4T4T (14.65, 13.96 nats) are cheap: the plain bar of 2 is the one compared here
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
         s->born(2, 3000.0);
@@ -2664,17 +2541,6 @@ TEST(FormBars, TheDefaults) {
     EXPECT_EQ(d.form_rival_reported, 1.0);
     EXPECT_EQ(d.cq_event_signed, 1.0);
     EXPECT_EQ(d.cq_max_gap_spaces, 10.0);
-    EXPECT_EQ(d.cq_exchange_rule, 0.0);
-    // frames-1: the loose frames on, the buffer off, the cheap bar off (the coordinator's ruling on frames-1's review).
-    EXPECT_EQ(d.frame_near_keyword, 1.0);
-    EXPECT_EQ(d.frame_gap, 1.0);
-    EXPECT_EQ(d.frame_fragment, 1.0);
-    EXPECT_EQ(d.frame_pair, 1.0);
-    EXPECT_EQ(d.frame_exchange, 1.0);
-    EXPECT_EQ(d.frame_sign_off, 1.0);
-    EXPECT_EQ(d.frame_buffer_chars, 0.0);
-    EXPECT_EQ(d.loose_frames, 1.0);
-    EXPECT_EQ(d.cheap_bare_nats, 0.0);
 }
 
 // ---- BK run together, the abbreviation BK as one symbol (branches calls-list-1, bk-text-1)
@@ -2865,13 +2731,11 @@ TEST(FormEvidence, ACallEndingInKWithALongGapNeedsOnlyItsBar) {
 
 // Running text that names a logger and an antenna with a call's form: since the owner's ruling (2026-11-22, "No on keeping the list
 // of calls for now") they are calls of their own shapes, so read twice (any call's bar) they are reported, once not, with the frame
-// rule or without: the ruling's cost, which the false-call checks on casual-QSO recordings measure. With the cheap bar
-// (cheap_bare_nats 16, a variant) K9AY (15.34 nats as noise text) and N1MM (13.26), read bare, need three readings.
+// rule or without: the ruling's cost, which the false-call checks on casual-QSO recordings measure.
 TEST(FormEvidence, RunningTextCountsAsBefore) {
-    const auto run = [](double evidence, int times, double cheap = 0.0) {
+    const auto run = [](double evidence, int times) {
         CallSearchConfig config;
         config.cw_word_evidence = evidence;
-        config.cheap_bare_nats = cheap;
         Stage s(config);
         s.born(1, 1000.0);
         for (int i = 0; i < times; ++i) s.text(1, 1000.0, "RIG HR IS K3 ES ANT IS K9AY LOOP ES LOG IS N1MM LOGGER HW ", 20.0 * i);
@@ -2884,8 +2748,6 @@ TEST(FormEvidence, RunningTextCountsAsBefore) {
     for (const double evidence : {1.0, 0.0}) {
         EXPECT_TRUE(run(evidence, 1).empty()) << evidence;
         EXPECT_EQ(run(evidence, 2), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
-        EXPECT_TRUE(run(evidence, 2, 16.0).empty()) << evidence;
-        EXPECT_EQ(run(evidence, 3, 16.0), (std::vector<std::string>{"K9AY", "N1MM"})) << evidence;
     }
 }
 
@@ -3158,21 +3020,11 @@ TEST(FormEvidence, OversAreToldByTheirPauseInEitherTrackOrder) {
 
 // ---- short-busts-1
 
-TEST(ShortBusts, NoiseTextCostAndMorseNearness) {
+TEST(ShortBusts, NoiseTextCost) {
     // E 2.10 nats, a digit 4.88, a letter of three elements 3.49, of four 4.18 (noise_char_nats).
     EXPECT_NEAR(noise_text_nats("E5E"), 9.08, 0.01);
     EXPECT_NEAR(noise_text_nats("K1A"), 11.16, 0.01);
     EXPECT_NEAR(noise_text_nats("KR8L"), 16.04, 0.01);
-    EXPECT_TRUE(morse_near("MA2SON", "WA2SON"));   // W (.--) for M (--): the leading dit lost
-    EXPECT_TRUE(morse_near("UA3KSF", "VA3KSF"));   // V (...-) for U (..-)
-    EXPECT_FALSE(morse_near("K1ABC", "K1NBC"));    // A (.-) for N (-.): two elements differ
-    EXPECT_FALSE(morse_near("K1ABC", "K1XBC"));    // A for X: far apart
-    EXPECT_TRUE(morse_near("WB4HR", "WB4HRL"));    // a letter dropped at the end
-    EXPECT_TRUE(morse_near("K0FUX", "IK0FUX"));    // at the start
-    EXPECT_FALSE(morse_near("N0AC", "N0C"));       // inside
-    EXPECT_TRUE(morse_near("K1ABS", "K1ABH"));     // S (...) for H (....)
-    EXPECT_TRUE(morse_near("K1ABR", "K1ABW"));     // R (.-.) for W (.--): one element flipped
-    EXPECT_FALSE(morse_near("K1ABR", "K1ABK"));    // R (.-.) for K (-.-): all three differ
 }
 
 TEST(ShortBusts, ACallChanceTextMakesOftenIsJudgedAtOnePlace) {
@@ -3229,44 +3081,6 @@ TEST(ShortBusts, ALocalCallLeavesWhenNoOnePlacePasses) {
     };
     EXPECT_TRUE(run(0.0));
     EXPECT_FALSE(run(12.0));
-}
-
-TEST(ShortBusts, AnEstablishedRivalHeardHereHoldsAGarbleReadMoreOftenHere) {
-    // W1ABC signs six times at 1 kHz; at 5 kHz it is read once, and M1ABC (its W's leading dit lost) twice. Locally M1ABC wins, 2
-    // against 1; an established rival (6 >= 2 x 2, heard within 30 Hz) holds it. A far edit (W1XBC) is held only with any kind.
-    const auto run = [](double ratio, double kinds, const std::string& garble) {
-        CallSearchConfig config;
-        config.established_ratio = ratio;
-        config.established_kinds = kinds;
-        Stage s(config);
-        s.born(1, 1000.0);
-        s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
-        s.search.advance(30.0);
-        EXPECT_NE(s.row("W1ABC"), nullptr);
-        s.born(2, 5000.0);
-        s.text(2, 5000.0, "W1ABC ", 40.0);
-        s.text(2, 5010.0, garble + " ", 60.0);
-        s.text(2, 5010.0, garble + " ", 80.0);
-        s.search.advance(120.0);
-        return s.row(garble) != nullptr;
-    };
-    EXPECT_TRUE(run(0.0, 1.0, "M1ABC"));
-    EXPECT_FALSE(run(2.0, 1.0, "M1ABC"));
-    EXPECT_TRUE(run(4.0, 1.0, "M1ABC"));   // 6 < 4 x 2
-    EXPECT_TRUE(run(2.0, 1.0, "W1XBC"));
-    EXPECT_FALSE(run(2.0, 0.0, "W1XBC"));
-}
-
-TEST(ShortBusts, AnEstablishedRivalNotHeardHereHoldsNothing) {
-    CallSearchConfig config;
-    config.established_ratio = 2.0;
-    Stage s(config);
-    s.born(1, 1000.0);
-    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
-    s.born(2, 5000.0);
-    s.text(2, 5000.0, "M1ABC M1ABC ", 40.0);
-    s.search.advance(120.0);
-    EXPECT_NE(s.row("M1ABC"), nullptr);
 }
 
 TEST(ShortBusts, ATruncationOfAnyFormWeighsHalfBesideItsReportedLongerCall) {
@@ -3371,7 +3185,6 @@ TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
     const auto run = [](double min_nats) {
         CallSearchConfig config;
         config.pool_min_nats = min_nats;
-        config.cheap_bare_nats = 0.0;  // N4EE is cheap too: the bar of 2 is the one this tests
         Stage s(config);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "N4EE ", 0.0);
@@ -3438,22 +3251,6 @@ TEST(ShortBusts, AFragmentOfAnyFormIsJudgedAgainWhenItsContainerLeaves) {
     EXPECT_NE(s.row("WB4HR"), nullptr);
 }
 
-TEST(ShortBusts, AnEstablishedRivalHeardBeyondItsRadiusButWithinTheVariantsHoldsNothing) {
-    // W1ABC heard 90 Hz from M1ABC's place: within variant_hz (150 Hz), beyond established_hz (30 Hz). The local comparison decides.
-    CallSearchConfig config;
-    config.established_ratio = 2.0;
-    Stage s(config);
-    s.born(1, 1000.0);
-    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
-    s.born(2, 5100.0);
-    s.text(2, 5100.0, "W1ABC ", 40.0);
-    s.born(3, 5010.0);
-    s.text(3, 5010.0, "M1ABC ", 60.0);
-    s.text(3, 5010.0, "M1ABC ", 80.0);
-    s.search.advance(120.0);
-    EXPECT_NE(s.row("M1ABC"), nullptr);
-}
-
 TEST(ShortBusts, TruncationOfAnyFormIsAStartOrAnEndNotAnInnerPiece) {
     // B4HR lies inside WB4HRL, neither its start nor its end: read twice at 1 kHz beside WB4HRL's own reading, it counts in full.
     Stage s;
@@ -3488,106 +3285,6 @@ TEST(ShortBusts, ADitRunAtOneIsFromAListOnly) {
 }
 
 // ---- short-busts-2
-
-TEST(ShortBusts2, RepeatsMustComeWithinTheSpan) {
-    // K1ABC (pooled) and W8T (at one place) read bare, the second reading gap_s after the first. Without a span, 2 points anywhere
-    // in the window pass K1ABC; with repeat_span_s 120 its two readings must start within 120 s. W8T needs its three there likewise.
-    const auto run = [](double span_s, const std::string& call, int readings, double gap_s, bool far) {
-        CallSearchConfig config;
-        config.repeat_span_s = span_s;
-        Stage s(config);
-        for (int k = 0; k < readings; ++k) {
-            const double f = far ? 1000.0 + 5000.0 * k : 1000.0;
-            s.born(static_cast<std::uint32_t>(k + 1), f);
-            s.text(static_cast<std::uint32_t>(k + 1), f, call + " ", gap_s * k);
-        }
-        s.search.advance(gap_s * readings + 30.0);
-        return s.row(call) != nullptr;
-    };
-    EXPECT_TRUE(run(0.0, "K1ABC", 2, 600.0, false));
-    EXPECT_FALSE(run(120.0, "K1ABC", 2, 600.0, false));
-    EXPECT_TRUE(run(120.0, "K1ABC", 2, 60.0, false));
-    EXPECT_TRUE(run(120.0, "K1ABC", 2, 60.0, true));    // pooled: two places, within the span
-    EXPECT_FALSE(run(120.0, "K1ABC", 2, 130.0, true));
-    EXPECT_TRUE(run(0.0, "W8T", 3, 200.0, false));
-    EXPECT_FALSE(run(120.0, "W8T", 3, 200.0, false));
-    EXPECT_TRUE(run(120.0, "W8T", 3, 50.0, false));
-}
-
-TEST(ShortBusts2, ASpannedCallIsNotWithdrawnByItsOwnAge) {
-    // Reported on two readings 60 s apart; read once more 900 s later. With repeat_span_s 120 the early pair still passes within the
-    // window, so the row stays.
-    CallSearchConfig config;
-    config.repeat_span_s = 120.0;
-    Stage s(config);
-    s.born(1, 1000.0);
-    s.text(1, 1000.0, "K1ABC ", 0.0);
-    s.text(1, 1000.0, "K1ABC ", 60.0);
-    s.search.advance(100.0);
-    ASSERT_NE(s.row("K1ABC"), nullptr);
-    s.text(1, 1000.0, "K1ABC ", 960.0);
-    s.search.advance(1000.0);
-    EXPECT_NE(s.row("K1ABC"), nullptr);
-}
-
-TEST(ShortBusts2, AnUnprovenTrackTakesBackItsReadings) {
-    // K1ABC read twice on track 1, which then dies: proven, the row stays; unproven, with unproven_takes_back, it leaves, unless
-    // another track read the same transmission (track 2 at 1 010 Hz, the second reading), when that occurrence stays and one
-    // reading elsewhere (track 3) brings it back to its two points.
-    const auto run = [](double take_back, bool proven, bool shared) {
-        CallSearchConfig config;
-        config.unproven_takes_back = take_back;
-        Stage s(config);
-        s.born(1, 1000.0);
-        s.text(1, 1000.0, "K1ABC ", 0.0);
-        s.text(1, 1000.0, "K1ABC ", 20.0);
-        if (shared) {
-            s.born(2, 1010.0);
-            s.text(2, 1010.0, "K1ABC ", 20.0);
-        }
-        s.search.advance(45.0);
-        EXPECT_NE(s.row("K1ABC"), nullptr);
-        TrackEvent e{};
-        e.kind = TrackEvent::Kind::Died;
-        e.track.id = 1;
-        e.proven = proven;
-        s.search.apply(e);
-        s.search.advance(46.0);
-        if (shared) {
-            s.born(3, 1000.0);
-            s.text(3, 1000.0, "K1ABC ", 60.0);
-            s.search.advance(90.0);
-        }
-        return s.row("K1ABC") != nullptr;
-    };
-    EXPECT_TRUE(run(0.0, false, false));
-    EXPECT_TRUE(run(1.0, true, false));
-    EXPECT_FALSE(run(1.0, false, false));
-    EXPECT_TRUE(run(1.0, false, true));
-}
-
-TEST(ShortBusts2, ACheapCallReadBareNeedsMore) {
-    // K5IU costs 14.65 nats as noise text, K1ABC 19.52. With cheap_bare_nats 16 K5IU read bare twice (an unrelated word after it,
-    // so not sent twice) is not reported, three times it is, and signed twice it is (the framed bar); K1ABC read bare twice still is.
-    // The pair frame is off here: K5IU OK K5IU OK is the call and the next word resent, a loose frame (frames-1), below.
-    EXPECT_NEAR(noise_text_nats("K5IU"), 14.65, 0.01);
-    const auto run = [](double nats, const std::string& text, const std::string& call, int times, double pair = 0.0) {
-        CallSearchConfig config;
-        config.cheap_bare_nats = nats;
-        config.frame_pair = pair;
-        Stage s(config);
-        s.born(1, 1000.0);
-        for (int k = 0; k < times; ++k) s.text(1, 1000.0, text, 20.0 * k);
-        s.search.advance(20.0 * times + 30.0);
-        return s.row(call) != nullptr;
-    };
-    EXPECT_TRUE(run(0.0, "K5IU OK ", "K5IU", 2));
-    EXPECT_FALSE(run(16.0, "K5IU OK ", "K5IU", 2));
-    EXPECT_TRUE(run(16.0, "K5IU OK ", "K5IU", 3));
-    EXPECT_TRUE(run(16.0, "DE K5IU ", "K5IU", 2));
-    EXPECT_TRUE(run(16.0, "K1ABC OK ", "K1ABC", 2));
-    EXPECT_TRUE(run(16.0, "K5IU OK ", "K5IU", 2, 1.0));  // the default: loosely framed by the pair
-}
 
 TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
     // The arbitration's rivals come from an index, not a scan. K5N beside K5NXY is two deletions from it, so the deletion keys find
@@ -3663,228 +3360,16 @@ TEST(ShortBusts2, PruningEmptiesTheIndex) {
     EXPECT_EQ(s.search.index_entries(), 0u);
 }
 
-TEST(ShortBusts2, ACheapCallIsOneStrictlyBelowTheThreshold) {
-    // A call whose cost equals cheap_bare_nats is not cheap: K5IU read bare twice with the threshold at K5IU's own cost is reported.
-    CallSearchConfig config;
-    config.cheap_bare_nats = noise_text_nats("K5IU");
-    Stage s(config);
-    s.born(1, 1000.0);
-    s.text(1, 1000.0, "K5IU OK ", 0.0);
-    s.text(1, 1000.0, "K5IU OK ", 20.0);
-    s.search.advance(70.0);
-    EXPECT_NE(s.row("K5IU"), nullptr);
-}
-
-// ---- Frames tolerant of one garbled word (frames-1)
-
-namespace {
-
-// The loose frame's bits of the first reading of `base` in `text`, with each kind's option as given (frame_pair: its level); -1
-// when there is no reading of it.
-int loose_bits(const std::string& text, const std::string& base, int keyword, int gap, int fragment, int pair, int exchange, int sign_off) {
-    const std::vector<DecodedSymbol> s = symbols(text);
-    const std::vector<Word> w = words_of(s);
-    ReadOptions options;
-    options.frame_near_keyword = keyword;
-    options.frame_gap = gap;
-    options.frame_fragment = fragment;
-    options.frame_pair = pair;
-    options.frame_exchange = exchange;
-    options.frame_sign_off = sign_off;
-    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-        if (r.base == base) return r.loose_frame;
-    return -1;
-}
-int all_loose(const std::string& text, const std::string& base) { return loose_bits(text, base, 1, 1, 1, 1, 1, 1); }
-
-// A stage's settings with every loose frame off but the garbled keyword's, at `keyword`.
-CallSearchConfig keyword_frame_only(double keyword) {
-    CallSearchConfig config;
-    config.frame_near_keyword = keyword;
-    config.frame_gap = config.frame_fragment = config.frame_pair = config.frame_exchange = config.frame_sign_off = 0.0;
-    config.frame_buffer_chars = 0.0;
-    return config;
-}
-
-}  // namespace
-
-TEST(Frames1, WordsOneEditFromAKeyword) {
-    // CQ one edit off with a Q in it, or Morse-near (C -.-. read K -.-, or the C lost); DE Morse-near or run together (B -...);
-    // TEST one edit off. The keywords themselves, other keywords, tiny words and common words a letter away (CW, CU, OK) are none.
-    for (const char* w : {"NQ", "Q", "CQQ", "ECQ", "KQ", "CK"}) EXPECT_TRUE(near_cq(w)) << w;
-    for (const char* w : {"CQ", "CW", "CU", "C", "QRZ", "TEST", "E"}) EXPECT_FALSE(near_cq(w)) << w;
-    for (const char* w : {"B", "D", "NE", "SE", "DI", "DEK", "IDE"}) EXPECT_TRUE(near_de(w)) << w;
-    for (const char* w : {"DE", "GE", "E", "OK", "ME", "TU", "DX"}) EXPECT_FALSE(near_de(w)) << w;
-    for (const char* w : {"TES", "EST", "TETT", "TESTT"}) EXPECT_TRUE(near_test(w)) << w;
-    for (const char* w : {"TEST", "TE", "BEST5", "QRZ"}) EXPECT_FALSE(near_test(w)) << w;
-}
-
-TEST(Frames1, AGarbledKeywordBeforeTheCall) {
-    EXPECT_EQ(loose_bits("NQ NQ W1AW OK ", "W1AW", 1, 0, 0, 0, 0, 0), kLooseKeyword);
-    EXPECT_EQ(loose_bits("B W1AW OK ", "W1AW", 1, 0, 0, 0, 0, 0), kLooseKeyword);
-    EXPECT_EQ(loose_bits("TES W1AW OK ", "W1AW", 1, 0, 0, 0, 0, 0), kLooseKeyword);
-    EXPECT_EQ(loose_bits("NQ NQ W1AW OK ", "W1AW", 0, 1, 1, 1, 1, 1), 0);  // its option off
-    // CQ garbled before an event word (K0EJ on the 2026-11-18 CWT: E Q CWT K0EJ), past the stray E.
-    EXPECT_EQ(loose_bits("E Q CWT K0EJ NU1D ", "K0EJ", 1, 0, 0, 0, 0, 0), kLooseKeyword);
-    EXPECT_EQ(loose_bits("OK CWT K0EJ NU1D ", "K0EJ", 1, 0, 0, 0, 0, 0), 0);
-    EXPECT_EQ(all_loose("OK W1AW OK ", "W1AW"), 0);
-}
-
-TEST(Frames1, AKeywordOneWordBeforeTheCall) {
-    EXPECT_EQ(loose_bits("CQ OK W1AW TU ", "W1AW", 0, 1, 0, 0, 0, 0), kLooseGap);
-    EXPECT_EQ(loose_bits("DE N1A N1AO T N TEST ", "N1AO", 0, 1, 0, 0, 0, 0), kLooseGap);
-    EXPECT_EQ(loose_bits("TU OK W1AW TU ", "W1AW", 0, 1, 0, 0, 0, 0), 0);
-    EXPECT_EQ(loose_bits("CQ TU W1AW TU ", "W1AW", 0, 1, 0, 0, 0, 0), 0);  // a keyword between: its own frame or none
-}
-
-TEST(Frames1, AFragmentOfTheCallBesideIt) {
-    // N1AO on 20 m 2026-11-24: NQ NQ DE N1A N1AO T N TEST, and Q T N1AO N1A M TEST. The fragment is not framed by the call.
-    EXPECT_EQ(loose_bits("NQ NQ DE N1A N1AO T N TEST ", "N1AO", 0, 0, 1, 0, 0, 0), kLooseFragment);
-    EXPECT_EQ(loose_bits("Q T N1AO N1A M TEST ", "N1AO", 0, 0, 1, 0, 0, 0), kLooseFragment);
-    EXPECT_EQ(loose_bits("Q T N1AO N1A M TEST ", "N1A", 0, 0, 1, 0, 0, 0), 0);
-    EXPECT_EQ(loose_bits("OK 1AO N1AO OK ", "N1AO", 0, 0, 1, 0, 0, 0), kLooseFragment);  // its end
-    EXPECT_EQ(loose_bits("OK N1 N1AO OK ", "N1AO", 0, 0, 1, 0, 0, 0), 0);                // two characters are no fragment
-}
-
-TEST(Frames1, TheCallAndAnotherWordSentAgain) {
-    // K3WW on KC2LRC 2017-08-21: K3WW EN34NW K3WW EN34NW (a call and its grid square), each copy.
-    const std::string text = "K3WW EN34NW K3WW EN34NW ";
-    const std::vector<DecodedSymbol> s = symbols(text);
-    const std::vector<Word> w = words_of(s);
-    ReadOptions options;
-    options.frame_pair = 1;
-    int copies = 0;
-    for (const CallReading& r : read_calls(w, 0, w.size(), s, options)) {
-        EXPECT_EQ(r.base, "K3WW");
-        EXPECT_EQ(r.loose_frame, kLoosePair);
-        ++copies;
-    }
-    EXPECT_EQ(copies, 2);
-    EXPECT_EQ(loose_bits("K3WW EN34NW K3WW OK ", "K3WW", 0, 0, 0, 1, 0, 0), 0);           // the other word not sent again
-    EXPECT_EQ(loose_bits("K3WW EN34NW K3WW OK ", "K3WW", 0, 0, 0, 2, 0, 0), kLoosePair);  // at 2 the call again is enough
-    EXPECT_EQ(loose_bits("K3WW OK W1AW OK ", "K3WW", 0, 0, 0, 2, 0, 0), 0);
-}
-
-TEST(Frames1, TheCwtExchangeAfterTheCall) {
-    // A runner's reply to K0EJ in the CWT, a name and a number: K0EJ JIM 1.
-    EXPECT_EQ(loose_bits("K0EJ JIM 1 TU ", "K0EJ", 0, 0, 0, 0, 1, 0), kLooseExchange);
-    EXPECT_EQ(loose_bits("K0EJ JIM 2345 ", "K0EJ", 0, 0, 0, 0, 1, 0), kLooseExchange);
-    EXPECT_EQ(loose_bits("K0EJ JIM OK ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);      // no number
-    EXPECT_EQ(loose_bits("K0EJ UR 599 ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);      // a keyword is no name (UR names it already)
-    EXPECT_TRUE(is_call("3B8CF"));
-    EXPECT_EQ(loose_bits("K0EJ JIM 3B8CF ", "K0EJ", 0, 0, 0, 0, 1, 0), 0);  // a call is no number
-}
-
-TEST(Frames1, SignOffsRunTogetherAfterTheCall) {
-    // EA7TG on 40 m 2026-11-23: G EA7TG ARK.
-    EXPECT_EQ(loose_bits("G EA7TG ARK ", "EA7TG", 0, 0, 0, 0, 0, 1), kLooseSignOff);
-    EXPECT_EQ(loose_bits("G EA7TG KK ", "EA7TG", 0, 0, 0, 0, 0, 1), kLooseSignOff);
-    EXPECT_EQ(loose_bits("G EA7TG AR ", "EA7TG", 0, 0, 0, 0, 0, 1), 0);  // one sign-off: an exact frame, not a loose one
-    EXPECT_EQ(loose_bits("G EA7TG ARX ", "EA7TG", 0, 0, 0, 0, 0, 1), 0);
-}
-
-TEST(Frames1, CqOrTestWithinTheBuffer) {
-    // The RBN's documented rule in kind: CQ or TEST anywhere within CW Skimmer's buffer (frame_buffer_chars), not only beside the
-    // call, before it or after it; a word space counts one character.
-    const auto bits = [](const std::string& text, std::size_t chars) {
-        const std::vector<DecodedSymbol> s = symbols(text);
-        const std::vector<Word> w = words_of(s);
-        ReadOptions options;
-        options.frame_buffer_chars = chars;
-        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-            if (r.base == "W1AW") return r.loose_frame;
-        return -1;
-    };
-    EXPECT_EQ(bits("CQ AB CD EF W1AW OK ", 12), kLooseBuffer);  // CQ 12 characters back: EF_ CD_ AB_ CQ_
-    EXPECT_EQ(bits("CQ AB CD EF W1AW OK ", 11), 0);
-    EXPECT_EQ(bits("OK W1AW AB TEST ", 8), kLooseBuffer);       // after it: AB_ TEST_
-    EXPECT_EQ(bits("OK W1AW AB TEST ", 0), 0);
-    EXPECT_EQ(bits("DE AB W1AW OK ", 256), 0);                  // DE is no CQ keyword
-}
-
-TEST(Frames1, ALooseFrameMeetsTheCheapBarAsAFrame) {
-    // K5IU (14.65 nats) read twice with a garbled CQ before it: with cheap_bare_nats 16 it needs 3 points bare, 2 framed. A loose
-    // frame counts as framed (loose_frames 1), not with loose_frames 0 or with the kind's option off.
-    const auto run = [](double keyword, double loose) {
-        CallSearchConfig config = keyword_frame_only(keyword);
-        config.cheap_bare_nats = 16.0;
-        config.loose_frames = loose;
-        Stage s(config);
-        s.born(1, 1000.0);
-        s.text(1, 1000.0, "NQ K5IU OK ", 0.0);
-        s.text(1, 1000.0, "NQ K5IU OK ", 20.0);
-        s.search.advance(70.0);
-        return s.row("K5IU") != nullptr;
-    };
-    EXPECT_TRUE(run(1.0, 1.0));
-    EXPECT_FALSE(run(0.0, 1.0));
-    EXPECT_FALSE(run(1.0, 0.0));
-}
-
-TEST(Frames1, ALooseFrameSurvivesAMergedReading) {
-    // One transmission read by two tracks 10 Hz apart is one occurrence: the first track's reading makes it, unframed, and the
-    // second's merges into it. Only the second is loosely framed (NQ before K5IU); the occurrence keeps the frame, so K5IU (14.65
-    // nats, cheap at 16) read so twice passes at the framed bar of 2.
-    const auto run = [](const std::string& second_lead) {
-        CallSearchConfig config = keyword_frame_only(1.0);
-        config.cheap_bare_nats = 16.0;
-        Stage s(config);
-        s.born(1, 1000.0);
-        s.born(2, 1010.0);
-        for (int k = 0; k < 2; ++k) {
-            s.text(1, 1000.0, "OK K5IU OK ", 20.0 * k);
-            s.text(2, 1010.0, second_lead + " K5IU OK ", 20.0 * k);
-        }
-        s.search.advance(80.0);
-        return s.row("K5IU") != nullptr;
-    };
-    EXPECT_TRUE(run("NQ"));
-    EXPECT_FALSE(run("OK"));
-}
-
-TEST(Frames1, ALooseFrameSignsNothing) {
-    // A 1x1 needs 3 points bare, 2 signed: a garbled CQ before W6S twice leaves it at the bare bar, and the List's Signed unset.
-    const auto run = [](const std::string& lead, int times) {
-        const CallSearchConfig config = keyword_frame_only(1.0);
-        Stage s(config);
-        s.born(1, 1000.0);
-        for (int k = 0; k < times; ++k) s.text(1, 1000.0, lead + " W6S TU ", 20.0 * k);  // TU: no joined W6SOK
-        s.search.advance(20.0 * times + 50.0);
-        const CallRow* row = s.row("W6S");
-        return row == nullptr ? -1 : (row->framed ? 1 : 0);
-    };
-    EXPECT_EQ(run("NQ", 2), -1);
-    EXPECT_EQ(run("NQ", 3), 0);
-    EXPECT_EQ(run("CQ", 2), 1);
-}
-
-TEST(Frames1, ALooseFrameDoesNotLowerAListedCallsBar) {
-    // A listed call framed needs 1 point (points_known), bare 2 (points_known_bare): a loose frame leaves it at 2.
-    const auto run = [](const std::string& lead) {
-        const CallSearchConfig config = keyword_frame_only(1.0);
-        auto known = std::make_shared<KnownCalls>();
-        known->add("K5IU");
-        Stage s(config, known);
-        s.born(1, 1000.0);
-        s.text(1, 1000.0, lead + " K5IU OK ", 0.0);
-        s.search.advance(50.0);
-        return s.row("K5IU") != nullptr;
-    };
-    EXPECT_FALSE(run("NQ"));
-    EXPECT_TRUE(run("CQ"));
-}
-
 // ---- The CQ flag (cq-flag-1)
 
 namespace {
 
 // Whether some reading of `base` in `text` is read as the station calling CQ: 1 or 0, -1 when there is no reading of it.
-int cq_flag(const std::string& text, const std::string& base, int garbled = 0) {
+int cq_flag(const std::string& text, const std::string& base) {
     const std::vector<DecodedSymbol> s = symbols(text);
     const std::vector<Word> w = words_of(s);
     ReadOptions options;
     options.segment_joined = 1;
-    options.cq_garbled = garbled;
     int found = -1;
     for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
         if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
@@ -3925,22 +3410,15 @@ TEST(CqFlag1, GluedJoinedStrippedAndSegmentedReadings) {
     EXPECT_EQ(cq_flag("TUDEK8DXK8DXK ", "K8DX"), 0);
 }
 
-TEST(CqFlag1, AGarbledCqOnlyAsTheVariant) {
-    for (const char* text : {"NQ W1AW ", "NQ DE W1AW ", "TES W1AW ", "Q CWT W1AW "}) {
-        EXPECT_EQ(cq_flag(text, "W1AW"), 0) << text;
-        EXPECT_EQ(cq_flag(text, "W1AW", 1), 1) << text;
-    }
-    EXPECT_EQ(cq_flag("OK W1AW ", "W1AW", 1), 0);
+TEST(CqFlag1, AGarbledCqIsNone) {
+    for (const char* text : {"NQ W1AW ", "NQ DE W1AW ", "TES W1AW ", "Q CWT W1AW "}) EXPECT_EQ(cq_flag(text, "W1AW"), 0) << text;
 }
 
 TEST(CqFlag1, TheRowsFlagsAndTheCsvColumns) {
     // A call read once calling CQ keeps the flag through readings that are not; a call only answering never gets it; a call read
-    // after DE is flagged DE, calling CQ or not; one read only bare is neither. The flags change no call: the same rows, points and
-    // signing with the garbled CQ's variant on or off.
-    const auto run = [](double garbled) {
-        CallSearchConfig config;
-        config.cq_garbled = garbled;
-        auto s = std::make_unique<Stage>(config);
+    // after DE is flagged DE, calling CQ or not; one read only bare is neither; a garbled CQ flags nothing.
+    const auto run = [] {
+        auto s = std::make_unique<Stage>();
         s->born(1, 1000.0);
         s->text(1, 1000.0, "CQ CQ DE K1ABC K1ABC K ", 0.0);
         s->text(1, 1000.0, "K1ABC DE W1AW K ", 20.0);
@@ -3952,7 +3430,7 @@ TEST(CqFlag1, TheRowsFlagsAndTheCsvColumns) {
         s->search.advance(300.0);
         return s;
     };
-    const auto off = run(0.0), on = run(1.0);
+    const auto off = run();
     ASSERT_NE(off->row("K1ABC"), nullptr);
     ASSERT_NE(off->row("W1AW"), nullptr);
     ASSERT_NE(off->row("K2XYZ"), nullptr);
@@ -3966,16 +3444,6 @@ TEST(CqFlag1, TheRowsFlagsAndTheCsvColumns) {
     EXPECT_FALSE(off->row("W1AW")->cq);
     EXPECT_TRUE(off->row("W1AW")->framed);
     EXPECT_FALSE(off->row("K2XYZ")->cq);
-    EXPECT_TRUE(on->row("K2XYZ")->cq);
-    ASSERT_EQ(off->search.calls().size(), on->search.calls().size());
-    for (const CallRow& r : off->search.calls()) {
-        const CallRow* other = on->row(r.base);
-        ASSERT_NE(other, nullptr) << r.base;
-        EXPECT_EQ(r.points, other->points) << r.base;
-        EXPECT_EQ(r.framed, other->framed) << r.base;
-        EXPECT_EQ(r.de, other->de) << r.base;
-        EXPECT_EQ(r.freq_hz, other->freq_hz) << r.base;
-    }
     std::vector<CallRow> rows = off->search.calls();
     std::sort(rows.begin(), rows.end(), [](const CallRow& a, const CallRow& b) { return a.base < b.base; });
     const std::string csv = calls_csv(rows);
@@ -4008,35 +3476,29 @@ TEST(CqFlag1, TheSenderAfterDe) {
         EXPECT_EQ(de(text, "W1AW"), 0) << text;
 }
 
-TEST(CqFlag1, TheTurnVariants) {
-    // The review's case: a runner's TEST, then after the caller's turn the caller's call and a report. Off by default, so read as a CQ;
-    // with cq_exchange_rule a call followed by a report or an exchange is not the CQ's sender, and with cq_max_gap_spaces a frame
-    // with a gap longer than that many word spaces is none (7 dits a space, the dit from the call's own word).
-    const auto flag = [](const std::string& text, const std::string& base, int exchange, double gap) {
+TEST(CqFlag1, TheTurnGap) {
+    // The review's case: a runner's TEST, then after the caller's turn the caller's call and a report. read_calls's own default 0,
+    // so read as a CQ; with cq_max_gap_spaces a frame with a gap longer than that many word spaces is none (7 dits a space, the dit
+    // from the call's own word).
+    const auto flag = [](const std::string& text, const std::string& base, double gap) {
         const std::vector<DecodedSymbol> s = symbols(text);
         const std::vector<Word> w = words_of(s);
         ReadOptions options;
         options.segment_joined = 1;
-        options.cq_exchange_rule = exchange;
         options.cq_max_gap_spaces = gap;
         int found = -1;
         for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
             if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
         return found;
     };
-    EXPECT_EQ(flag("TEST W3ABC 5NN ", "W3ABC", 0, 0.0), 1);
-    for (const char* text : {"TEST W3ABC 5NN ", "TEST W3ABC W3ABC 599 ", "CQ W3ABC ENN ", "TEST W3ABC R5NN ", "TEST W3ABC JIM 12 ",
-                             "TESTW3ABC5NN "})
-        EXPECT_EQ(flag(text, "W3ABC", 1, 0.0), 0) << text;
-    for (const char* text : {"CQ TEST W3ABC W3ABC TEST ", "CQ W3ABC K ", "CQ DE W3ABC W3ABC ", "TEST W3ABC "})
-        EXPECT_EQ(flag(text, "W3ABC", 1, 0.0), 1) << text;
+    EXPECT_EQ(flag("TEST W3ABC 5NN ", "W3ABC", 0.0), 1);
     const std::string pause(30, ' ');  // 30 symbols of 0.1 s: 3 s, about 51 of W3ABC's word spaces (0.059 s at 0.5 s for 59 dits)
-    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0, 0.0), 1);
-    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0, 3.0), 0);
-    EXPECT_EQ(flag("TEST W3ABC K ", "W3ABC", 0, 3.0), 1);                 // one space: 0.1 s, 1.7 word spaces
-    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 3.0), 0);    // a gap anywhere in the frame
-    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 0, 60.0), 1);
-    EXPECT_EQ(flag("CQ" + pause + "CQW3ABC K ", "W3ABC", 0, 3.0), 1);      // the glued CQ is the frame, no gap inside a word
+    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 0.0), 1);
+    EXPECT_EQ(flag("TEST" + pause + "W3ABC K ", "W3ABC", 3.0), 0);
+    EXPECT_EQ(flag("TEST W3ABC K ", "W3ABC", 3.0), 1);                 // one space: 0.1 s, 1.7 word spaces
+    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 3.0), 0);    // a gap anywhere in the frame
+    EXPECT_EQ(flag("CQ" + pause + "DE W3ABC K ", "W3ABC", 60.0), 1);
+    EXPECT_EQ(flag("CQ" + pause + "CQW3ABC K ", "W3ABC", 3.0), 1);      // the glued CQ is the frame, no gap inside a word
 }
 
 TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
@@ -4175,28 +3637,17 @@ double candidate_points(const Stage& s, const std::string& base) {
 
 }  // namespace
 
-TEST(CallsTrunc1, AJoinIsReadAgainWhenItsLastLetterArrives) {
-    // A041's mechanism: a letter-spaced call whose first letter settles before its last is decoded. Read once, the join sees K B 8 B G
-    // and gives KB8BG; with join_reread, the U read later joins the words before it, and KB8BGU is read too.
-    const auto run = [](double reread) {
-        CallSearchConfig config;
-        config.join_reread = reread;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->text(1, 1000.0, "CQ DE K B 8 B G ", 0.0);
-        s->search.advance(12.0);  // settled to 2 s: every word so far
-        s->text(1, 1000.0, "U K ", 1.7);
-        s->search.advance(30.0);
-        return s;
-    };
-    const auto off = run(0.0), on = run(1.0);
-    EXPECT_TRUE(has_candidate(*off, "KB8BG"));
-    EXPECT_FALSE(has_candidate(*off, "KB8BGU"));
-    EXPECT_TRUE(has_candidate(*on, "KB8BG"));
-    EXPECT_TRUE(has_candidate(*on, "KB8BGU"));
-    // The words read before give nothing again: KB8BG's one transmission is one occurrence, 0.75 points.
-    EXPECT_DOUBLE_EQ(candidate_points(*on, "KB8BG"), 0.75);
-    EXPECT_DOUBLE_EQ(candidate_points(*on, "KB8BGU"), 0.75);
+TEST(CallsTrunc1, AJoinIsReadOnceWithTheWordsThenSettled) {
+    // A041's mechanism, a limitation (A.12): a letter-spaced call whose first letter settles before its last is decoded. Read once,
+    // the join sees K B 8 B G and gives KB8BG; the U read later does not join the words before it.
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "CQ DE K B 8 B G ", 0.0);
+    s.search.advance(12.0);  // settled to 2 s: every word so far
+    s.text(1, 1000.0, "U K ", 1.7);
+    s.search.advance(30.0);
+    EXPECT_TRUE(has_candidate(s, "KB8BG"));
+    EXPECT_FALSE(has_candidate(s, "KB8BGU"));
 }
 
 TEST(CallsTrunc1, OnlyTheLongestJoinUnlessItAddsOnlySignOffs) {
@@ -4279,32 +3730,24 @@ TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
     EXPECT_NE(s.row("WB0ODW"), nullptr);
 }
 
-TEST(CallsTrunc1, APrefixTieGoesToTheLongerCall) {
-    // A020: WB3F read twice, then WB3FNJ twice at the same place, 2 points each. By default the tie goes to the earlier, WB3F; with
-    // prefix_tie_longer to the longer, which takes the row.
-    const auto run = [](double longer) {
-        CallSearchConfig config;
-        config.prefix_tie_longer = longer;
-        config.extension_ratio = 0.0;  // the tie alone: the extension rule would give WB3FNJ the place too
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->text(1, 1000.0, "DE WB3F K ", 0.0);
-        s->text(1, 1000.0, "DE WB3F K ", 30.0);
-        s->text(1, 1000.0, "DE WB3FNJ K ", 60.0);
-        s->text(1, 1000.0, "DE WB3FNJ K ", 90.0);
-        s->search.advance(200.0);
-        return s;
-    };
-    EXPECT_NE(run(0.0)->row("WB3F"), nullptr);
-    EXPECT_EQ(run(0.0)->row("WB3FNJ"), nullptr);
-    EXPECT_EQ(run(1.0)->row("WB3F"), nullptr);
-    EXPECT_NE(run(1.0)->row("WB3FNJ"), nullptr);
-    // Not for a stray letter added: W6SX against W6SXI (an I, which no stripping takes off the end) stays the earlier's. Since
-    // cq-false-1 an I read inside the word is a tail for the extension rule (extension_tiny_tail), but at extension_tiny_ratio 1.5 two
-    // words of W6SXI against W6SX's two of its own hold nothing: W6SX keeps the place either way.
+TEST(CallsTrunc1, APrefixTieGoesToTheEarlierCall) {
+    // A020: WB3F read twice, then WB3FNJ twice at the same place, 2 points each. The tie goes to the earlier, WB3F.
+    CallSearchConfig config;
+    config.extension_ratio = 0.0;  // the tie alone: the extension rule would give WB3FNJ the place
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE WB3F K ", 0.0);
+    s.text(1, 1000.0, "DE WB3F K ", 30.0);
+    s.text(1, 1000.0, "DE WB3FNJ K ", 60.0);
+    s.text(1, 1000.0, "DE WB3FNJ K ", 90.0);
+    s.search.advance(200.0);
+    EXPECT_NE(s.row("WB3F"), nullptr);
+    EXPECT_EQ(s.row("WB3FNJ"), nullptr);
+    // A stray letter added: W6SX against W6SXI (an I, which no stripping takes off the end) stays the earlier's. Since cq-false-1 an
+    // I read inside the word is a tail for the extension rule (extension_tiny_tail), but at extension_tiny_ratio 1.5 two words of
+    // W6SXI against W6SX's two of its own hold nothing: W6SX keeps the place either way.
     const auto stray = [](double tiny) {
         CallSearchConfig config;
-        config.prefix_tie_longer = 1.0;
         config.extension_tiny_tail = tiny;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4406,33 +3849,10 @@ TEST(CallsTrunc1, ACqAfterAnotherCallFlagsNoAnswer) {
     EXPECT_EQ(flag("K0AD TESTW8TDA ", "W8TDA", 1), 0);
 }
 
-TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromItsSupport) {
-    // A049: one reading flagged CQ at 0 s, then two bare readings 4 kHz away an hour later report the call. By default the row takes
-    // the CQ flag and the first time from every reading; with row_flags_supported only from the occurrences that reported it.
-    const auto run = [](double supported) {
-        CallSearchConfig config;
-        config.row_flags_supported = supported;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, 5000.0);
-        s->text(1, 1000.0, "CQ K1ABC ", 0.0);
-        s->text(2, 5000.0, "K1ABC ", 3600.0);
-        s->text(2, 5000.0, "K1ABC ", 3630.0);
-        s->text(2, 5000.0, "CQ K1ABC ", 3700.0);  // after the report, a CQ reading where nothing holds it
-        s->search.advance(3800.0);
-        return s;
-    };
-    const auto before = run(0.0), after = run(1.0);
-    ASSERT_NE(before->row("K1ABC"), nullptr);
-    ASSERT_NE(after->row("K1ABC"), nullptr);
-    EXPECT_TRUE(before->row("K1ABC")->cq);
-    EXPECT_NEAR(before->row("K1ABC")->first_s, 0.3, 1e-9);
-    EXPECT_NEAR(after->row("K1ABC")->first_s, 3600.0, 1e-9);
-    EXPECT_TRUE(after->row("K1ABC")->cq);  // from the reading at 3 700 s
-    // Without that last reading, no CQ flag.
-    CallSearchConfig config;
-    config.row_flags_supported = 1.0;
-    Stage s(config);
+TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromEveryReading) {
+    // A049: one reading flagged CQ at 0 s, then two bare readings 4 kHz away an hour later report the call. The row takes the CQ flag
+    // and the first time from every reading.
+    Stage s;
     s.born(1, 1000.0);
     s.born(2, 5000.0);
     s.text(1, 1000.0, "CQ K1ABC ", 0.0);
@@ -4440,25 +3860,21 @@ TEST(CallsTrunc1, ARowsFlagsAndFirstTimeComeFromItsSupport) {
     s.text(2, 5000.0, "K1ABC ", 3630.0);
     s.search.advance(3700.0);
     ASSERT_NE(s.row("K1ABC"), nullptr);
-    EXPECT_FALSE(s.row("K1ABC")->cq);
-    EXPECT_FALSE(s.row("K1ABC")->de);
+    EXPECT_TRUE(s.row("K1ABC")->cq);
+    EXPECT_NEAR(s.row("K1ABC")->first_s, 0.3, 1e-9);
 }
 
 TEST(CallsTrunc1, TheDefaults) {
     // On by the measurement of calls-trunc-1 (A.12): the longest join, the extension rule at ratio 1, the $ split into V U, no CQ
-    // flag after another call's CQ or TEST; variants off: the prefix tie to the longer, joins read again, a row's flags from its window.
+    // flag after another call's CQ or TEST.
     const CallSearchConfig c;
     EXPECT_EQ(c.join_longest, 1.0);
     EXPECT_EQ(c.extension_ratio, 1.0);
-    EXPECT_EQ(c.prefix_tie_longer, 0.0);  // a variant since the review of calls-trunc-1
     EXPECT_EQ(c.merged_split, 1.0);
     EXPECT_EQ(c.cq_after_call, 1.0);
-    EXPECT_EQ(c.join_reread, 0.0);
-    EXPECT_EQ(c.row_flags_supported, 0.0);
     const ReadOptions o;  // read_calls's own defaults: the rules before
     EXPECT_EQ(o.join_longest, 0);
     EXPECT_EQ(o.cq_after_call, 0);
-    EXPECT_EQ(o.join_reread_from, 0u);
     // At the stage's defaults an answerer after the runner's call and TEST is listed and not flagged CQ; the runner is.
     Stage s;
     s.born(1, 1000.0);
@@ -4469,33 +3885,6 @@ TEST(CallsTrunc1, TheDefaults) {
     ASSERT_NE(s.row("K0AD"), nullptr);
     EXPECT_FALSE(s.row("W8TDA")->cq);
     EXPECT_TRUE(s.row("K0AD")->cq);
-}
-
-TEST(CallsTrunc1, ARowsFlagsFromItsWindowOrOnlyFromItsCountedSupport) {
-    // K1ABC read once after CQ at 1 000 Hz, where K1ABD, one edit away, is read four times and holds it; then twice bare at 5 000 Hz
-    // within the window, which reports it. At 1 the window's every occurrence gives the row its flags, held or not; at 2 only those
-    // the report counted, so the CQ reading K1ABD held gives none.
-    const auto run = [](double mode) {
-        CallSearchConfig config;
-        config.row_flags_supported = mode;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, 5000.0);
-        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "DE K1ABD K ", 20.0 * i);
-        s->text(1, 1000.0, "CQ K1ABC ", 100.0);
-        s->text(2, 5000.0, "K1ABC ", 300.0);
-        s->text(2, 5000.0, "K1ABC ", 330.0);
-        s->search.advance(400.0);
-        return s;
-    };
-    const auto window = run(1.0), counted = run(2.0), before = run(0.0);
-    ASSERT_NE(window->row("K1ABC"), nullptr);
-    ASSERT_NE(counted->row("K1ABC"), nullptr);
-    EXPECT_TRUE(before->row("K1ABC")->cq);
-    EXPECT_TRUE(window->row("K1ABC")->cq);
-    EXPECT_NEAR(window->row("K1ABC")->first_s, 100.3, 1e-9);
-    EXPECT_FALSE(counted->row("K1ABC")->cq);
-    EXPECT_NEAR(counted->row("K1ABC")->first_s, 300.0, 1e-9);
 }
 
 TEST(CallsTrunc1, TheStagePassesJoinLongestToTheReader) {
@@ -4546,14 +3935,9 @@ TEST(CallsTrunc1, AStrayLetterAddedIsNoTail) {
 }
 
 TEST(CallsElem1, TheDefaults) {
-    // On by the measurement of calls-elem-1 (A.12): the element rule at ratio 1; variants off: one element added, single readings
-    // not pooled.
+    // On by the measurement of calls-elem-1 (A.12): the element rule at ratio 1.
     const CallSearchConfig c;
     EXPECT_EQ(c.element_ratio, 1.0);
-    EXPECT_EQ(c.element_added, 0.0);
-    EXPECT_EQ(c.pool_min_place, 0.0);
-    EXPECT_EQ(c.element_max_lost, 0.0);
-    EXPECT_EQ(c.element_short_ratio, 0.0);
 }
 
 TEST(CallsElem1, ElementStringsAndRuns) {
@@ -4574,10 +3958,8 @@ TEST(CallsElem1, ElementStringsAndRuns) {
     EXPECT_FALSE(element_cut("W5E", "W5E"));
     EXPECT_FALSE(element_cut("W5WMQ", "W5E"));
     EXPECT_FALSE(element_cut("K1ABC", "W1AW"));
-    // One element added (A046: a dot in NE's letter gap reads B): only with added.
+    // One element added (A046: a dot in NE's letter gap reads B) is no cut.
     EXPECT_FALSE(element_cut("B5A", "NE5A"));
-    EXPECT_TRUE(element_cut("B5A", "NE5A", true));
-    EXPECT_TRUE(element_cut("EA3U", "EA3FZT", true));
 }
 
 namespace {
@@ -4707,262 +4089,14 @@ TEST(CallsElem1, ElementCutEdgeCases) {
     EXPECT_EQ(element_string("W1AW/P"), ".--|.----|.-|.--|-..-.|.--.");
 }
 
-TEST(CallsElem1, OneElementAddedOnlyWithTheVariant) {
-    // A046: NE5A read B5A, a dot in NE's letter gap. B5A signed twice passes the 1x1's signed bar; NE5A's elements hold B5A's only
-    // with one element taken out, so only with element_added.
-    const auto run = [](double added) {
-        CallSearchConfig config;
-        config.element_ratio = 1.0;
-        config.element_added = added;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        double t = 0.0;
-        for (int i = 0; i < 4; ++i, t += 20.0) {
-            s->text(1, 1000.0, "CQ NE5A ", t);
-            s->search.advance(t + 15.0);
-        }
-        for (int i = 0; i < 2; ++i, t += 20.0) {
-            s->text(1, 1000.0, "DE B5A K ", t);
-            s->search.advance(t + 15.0);
-        }
-        s->search.advance(t + 60.0);
-        return s;
-    };
-    EXPECT_NE(run(0.0)->row("B5A"), nullptr);
-    EXPECT_EQ(run(1.0)->row("B5A"), nullptr);
-    EXPECT_NE(run(1.0)->row("NE5A"), nullptr);
-}
-
-TEST(CallsElem1, SingleReadingsDoNotPoolWithTheOption) {
-    // K1XYZ read bare once at each of three places, kHz apart: pooled over the band, 3 points pass the bare bar of 2. With
-    // pool_min_place 2 a place needs two transmissions of it before its readings pool: none here.
-    const auto run = [](double min_place, bool twice_at_one) {
-        CallSearchConfig config;
-        config.pool_min_place = min_place;
-        auto s = std::make_unique<Stage>(config);
-        const double places[] = {1000.0, 3000.0, 5000.0};
-        for (std::uint32_t k = 0; k < 3; ++k) {
-            s->born(k + 1, places[k]);
-            s->text(k + 1, places[k], "K1XYZ ", 30.0 * k);
-        }
-        if (twice_at_one) s->text(1, 1000.0, "K1XYZ ", 100.0);
-        s->search.advance(200.0);
-        return s;
-    };
-    EXPECT_NE(run(0.0, false)->row("K1XYZ"), nullptr);
-    EXPECT_EQ(run(2.0, false)->row("K1XYZ"), nullptr);
-    // Two transmissions at 1 000 Hz: those two pool (2 points), the single readings elsewhere do not.
-    EXPECT_NE(run(2.0, true)->row("K1XYZ"), nullptr);
-}
-
-namespace {
-// The CQ flag of a call's readings in a constructed text (the most of them: a row's flag is any reading's), with the lookback
-// (ReadOptions::cq_lookback_chars) at `chars`; -1 when the call is not read. The frame's rules as at the stage's defaults.
-int lookback_flag(const std::string& text, const std::string& base, std::size_t chars, int after = 0, int repeats = 0) {
-    const std::vector<DecodedSymbol> s = symbols(text);
-    const std::vector<Word> w = words_of(s);
-    ReadOptions options;
-    options.segment_joined = 1;
-    options.cq_after_call = 1;
-    options.cq_max_gap_spaces = 10.0;
-    options.cq_lookback_chars = chars;
-    options.cq_lookback_after = after;
-    options.cq_lookback_repeats = repeats;
-    int found = -1;
-    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-        if (r.base == base) found = std::max(found, r.cq ? 1 : 0);
-    return found;
-}
-}  // namespace
-
-TEST(CqRbn1, TheRbnKeywordsAnywhereInTheLookback) {
-    // CQ, TEST and QRZ (the RBN's first keywords) and words made of keywords run together, where the frame takes none: QRZ, TEST
-    // before an event word, CQDE, CQCWT, a keyword further back than the frame reads (the texts of CW Skimmer's CQ-tagged calls the
-    // frame missed on the D1a recordings, in kind).
-    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
-             {"QRZ W1AW ", "W1AW"}, {"TEST CWT N2YO ", "N2YO"}, {"CQ CQ CQDE NR1R NR1R K ", "NR1R"}, {"QRL? CQCWT K3QP ", "K3QP"},
-             {"CQCQCQ BE T WZ6T WZ6TK ", "WZ6T"}, {"CQ SEQP CQ S KP VE3KP ", "VE3KP"}, {"CQPOTADE KL7NL ", "KL7NL"},
-             {"TESTDE AD5A VV ", "AD5A"}, {"CQ AB CD EF GH W1AW ", "W1AW"}}) {
-        EXPECT_EQ(lookback_flag(text, call, 0), 0) << text;
-        EXPECT_EQ(lookback_flag(text, call, 256), 1) << text;
-    }
-    // The limit: CQ 12 characters back (EF_ CD_ AB_ CQ_) is within 12, not 11.
-    EXPECT_EQ(lookback_flag("CQ AB CD EF W1AW ", "W1AW", 12), 1);
-    EXPECT_EQ(lookback_flag("CQ AB CD EF W1AW ", "W1AW", 11), 0);
-    // DE, TU, K and the event words alone are no CQ keywords; nor is a word of keywords without CQ, TEST or QRZ (DECWT).
-    for (const char* text : {"DE AB W1AW ", "TU W1AW ", "K W1AW OK ", "CWT AB W1AW ", "DECWT W1AW "})
-        EXPECT_EQ(lookback_flag(text, "W1AW", 256), 0) << text;
-}
-
-TEST(CqRbn1, FdSsNaOnlyRightBeforeTheCallUpOnlyRightAfterIt) {
-    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
-             {"SS N6TV N6TV ", "N6TV"}, {"FD W1AW ", "W1AW"}, {"NA K5AB K5AB ", "K5AB"}}) {
-        EXPECT_EQ(lookback_flag(text, call, 0), 0) << text;
-        EXPECT_EQ(lookback_flag(text, call, 256), 1) << text;
-    }
-    EXPECT_EQ(lookback_flag("SS OK N6TV ", "N6TV", 256), 0);  // a word of the exchange there, not the keyword
-    for (const char* text : {"P5DX P5DX UP ", "P5DX UP5 ", "TU P5DX UP2 "}) {
-        EXPECT_EQ(lookback_flag(text, "P5DX", 0), 0) << text;
-        EXPECT_EQ(lookback_flag(text, "P5DX", 256), 1) << text;
-    }
-    EXPECT_EQ(lookback_flag("P5DX OK UP ", "P5DX", 256), 0);
-    EXPECT_EQ(lookback_flag("P5DX UPX ", "P5DX", 256), 0);
-}
-
-TEST(CqRbn1, TheLookbackKeepsTheAnswerersOut) {
-    // Another station's call between the keyword and the call: the keyword is that station's (the runner names his caller).
-    EXPECT_EQ(lookback_flag("TEST W1AW AB W3ABC ", "W3ABC", 256), 0);
-    EXPECT_EQ(lookback_flag("CQ CWT N5RZ K4IU K4IU GATOR 1221 ", "K4IU", 256), 0);
-    // With cq_after_call, another station's call right before the keyword: its over ends there.
-    EXPECT_EQ(lookback_flag("TU K0AD TEST OK W8TDA ", "W8TDA", 256), 0);
-    EXPECT_EQ(lookback_flag("TU AB TEST OK W8TDA ", "W8TDA", 256), 1);
-    // The call itself, a copy with a letter lost or one edit off, is no other station: the runner's own garbled calls between.
-    EXPECT_EQ(lookback_flag("QRZ OK N3SD AB N3AD ", "N3AD", 256), 1);
-    EXPECT_EQ(lookback_flag("QRZ N3A AB N3AD ", "N3AD", 256), 1);
-    EXPECT_EQ(lookback_flag("W1AW TEST OK W1AW ", "W1AW", 256), 1);
-    // A sign-off that ends a contact ends the lookback (a QSO turnover on the track).
-    for (const char* end : {"SK", "<SK>", "CL", "QRT"})
-        EXPECT_EQ(lookback_flag(std::string("QRZ OK ") + end + " W3ABC W3ABC ", "W3ABC", 256), 0) << end;
-    EXPECT_EQ(lookback_flag("QRZ OK OK W3ABC W3ABC ", "W3ABC", 256), 1);
-    // A call another station names (before 5NN or DE) is not flagged by the lookback.
-    EXPECT_EQ(lookback_flag("QRZ OK W3ABC 5NN ", "W3ABC", 256), 0);
-    EXPECT_EQ(lookback_flag("QRZ OK W3ABC DE W1AW ", "W3ABC", 256), 0);
-}
-
-TEST(CqRbn1, AKeywordAfterTheCallAndTheRepeats) {
-    // cq_lookback_after: CQ, TEST or QRZ after the call (a runner's TU W1AW TEST), up to another station's call or an end of contact.
-    EXPECT_EQ(lookback_flag("TU W1AW TEST ", "W1AW", 256, 0), 0);
-    EXPECT_EQ(lookback_flag("TU W1AW TEST ", "W1AW", 256, 1), 1);
-    EXPECT_EQ(lookback_flag("TU W1AW OK CQ ", "W1AW", 256, 1), 1);
-    EXPECT_EQ(lookback_flag("W3ABC AB W1AW TEST ", "W3ABC", 256, 1), 0);
-    EXPECT_EQ(lookback_flag("W1AW DE K1ABC SK CQ CQ ", "K1ABC", 256, 1), 0);
-    EXPECT_EQ(lookback_flag("TU W1AW AB TEST ", "W1AW", 7, 1), 0);  // AB_ TEST_: 8 characters
-    EXPECT_EQ(lookback_flag("TU W1AW AB TEST ", "W1AW", 8, 1), 1);
-    // cq_lookback_repeats: sent so many times within the characters looked back over, its own run included.
-    EXPECT_EQ(lookback_flag("QRZ OK W1AW ", "W1AW", 256, 0, 2), 0);
-    EXPECT_EQ(lookback_flag("QRZ OK W1AW ", "W1AW", 256, 0, 0), 1);
-    EXPECT_EQ(lookback_flag("QRZ W1AW OK W1AW ", "W1AW", 256, 0, 2), 1);
-    EXPECT_EQ(lookback_flag("QRZ OK W1AW W1AW ", "W1AW", 256, 0, 2), 1);
-    EXPECT_EQ(lookback_flag("QRZ OK W1AW W1AW ", "W1AW", 256, 0, 3), 0);
-}
-
-TEST(CqRbn1, TheRepeatCountTakesAJoinedReadingOnceAndStopsWhereTheScanDoes) {
-    // A joined reading is one copy, however many words it takes (review of cq-rbn-1): W1 AW and W 1 AW are W1AW sent once.
-    EXPECT_EQ(lookback_flag("QRZ OK W1 AW ", "W1AW", 256, 0, 0), 1);
-    EXPECT_EQ(lookback_flag("QRZ OK W1 AW ", "W1AW", 256, 0, 2), 0);
-    EXPECT_EQ(lookback_flag("QRZ OK W 1 AW ", "W1AW", 256, 0, 3), 0);
-    // The count stops at an end of contact, as the keyword's scan does: the copy before SK is another QSO's.
-    EXPECT_EQ(lookback_flag("W1AW SK QRZ OK W1AW ", "W1AW", 256, 0, 2), 0);
-    EXPECT_EQ(lookback_flag("W1AW OK QRZ OK W1AW ", "W1AW", 256, 0, 2), 1);
-    // And, with the gap on, at a pause: W1AW, 20 s, then QRZ OK W1AW in one transmission.
-    const auto paused = [](double gap) {
-        std::vector<DecodedSymbol> s = symbols("W1AW ", 0.0);
-        const std::vector<DecodedSymbol> rest = symbols("QRZ OK W1AW ", 20.0);
-        s.insert(s.end(), rest.begin(), rest.end());
-        const std::vector<Word> w = words_of(s);
-        ReadOptions options;
-        options.cq_after_call = 1;
-        options.cq_lookback_chars = 256;
-        options.cq_lookback_repeats = 2;
-        options.cq_lookback_gap_spaces = gap;
-        int found = -1;
-        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-            if (r.base == "W1AW") found = std::max(found, r.cq ? 1 : 0);
-        return found;
-    };
-    EXPECT_EQ(paused(0.0), 1);
-    EXPECT_EQ(paused(10.0), 0);
-    // UP counts only as the nearest word after the call, with cq_lookback_after on as well.
-    EXPECT_EQ(lookback_flag("P5DX OK UP ", "P5DX", 256, 1), 0);
-}
-
-TEST(CqRbn1, APauseLongerThanTheGapEndsTheLookback) {
-    // The runner's QRZ, then 20 s later a caller sending his call twice (the runner's call between unread): one transmission each.
-    // With cq_lookback_gap_spaces 10 the pause (20 s, against a word space of 7 x 0.5 s / 59 dits = 0.059 s for W3ABC) ends the
-    // lookback; within one transmission the keyword still counts.
-    const auto flag = [](double gap, bool pause) {
-        std::vector<DecodedSymbol> s = symbols("QRZ OK ", 0.0);
-        const std::vector<DecodedSymbol> call = symbols("W3ABC W3ABC ", pause ? 20.0 : 0.7);
-        s.insert(s.end(), call.begin(), call.end());
-        const std::vector<Word> w = words_of(s);
-        ReadOptions options;
-        options.cq_after_call = 1;
-        options.cq_lookback_chars = 256;
-        options.cq_lookback_gap_spaces = gap;
-        int found = -1;
-        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-            if (r.base == "W3ABC") found = std::max(found, r.cq ? 1 : 0);
-        return found;
-    };
-    EXPECT_EQ(flag(0.0, true), 1);
-    EXPECT_EQ(flag(10.0, true), 0);
-    EXPECT_EQ(flag(10.0, false), 1);
-    // The word right before the keyword is read across a pause, as in the frame (cq_after_call): K0AD, a pause, TEST W8TDA.
-    std::vector<DecodedSymbol> s = symbols("TU K0AD ", 0.0);
-    const std::vector<DecodedSymbol> rest = symbols("TEST OK W8TDA ", 20.0);
-    s.insert(s.end(), rest.begin(), rest.end());
-    const std::vector<Word> w = words_of(s);
-    ReadOptions options;
-    options.cq_after_call = 1;
-    options.cq_lookback_chars = 256;
-    options.cq_lookback_gap_spaces = 10.0;
-    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-        if (r.base == "W8TDA") EXPECT_FALSE(r.cq);
-    options.cq_after_call = 0;
-    bool flagged = false;
-    for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
-        if (r.base == "W8TDA") flagged = flagged || r.cq;
-    EXPECT_TRUE(flagged);
-}
-
-TEST(CqRbn1, TheDefaults) {
-    // Off, variants, by measurement on the 25 D1a recordings (A.12); read_calls's own defaults off too.
-    const CallSearchConfig c;
-    EXPECT_EQ(c.cq_lookback_chars, 0.0);
-    EXPECT_EQ(c.cq_lookback_after, 0.0);
-    EXPECT_EQ(c.cq_lookback_repeats, 0.0);
-    EXPECT_EQ(c.cq_lookback_gap_spaces, 0.0);
-    const ReadOptions o;
-    EXPECT_EQ(o.cq_lookback_chars, 0u);
-    EXPECT_EQ(o.cq_lookback_after, 0);
-    EXPECT_EQ(o.cq_lookback_repeats, 0);
-    EXPECT_EQ(o.cq_lookback_gap_spaces, 0.0);
-    // At the stage's defaults QRZ before a call flags none, as on main.
+TEST(CqRbn1, QrzBeforeACallFlagsNone) {
+    // The frame alone flags a CQ (CallReading::cq): QRZ before a call is no CQ.
     Stage s;
     s.born(1, 1000.0);
     s.text(1, 1000.0, "QRZ OK W1AW W1AW ", 0.0);
     s.search.advance(60.0);
     ASSERT_NE(s.row("W1AW"), nullptr);
     EXPECT_FALSE(s.row("W1AW")->cq);
-}
-
-TEST(CqRbn1, TheStageLooksBackOverTextReadBeforeAndChangesNoCall) {
-    // QRZ read at 0 s, the call sent twice 30 s later: read once the first text has settled, the lookback reaches the earlier text
-    // the stage keeps (history_s). The row's every field but `cq` is the same with the lookback off.
-    const auto run = [](double chars) {
-        CallSearchConfig config;
-        config.cq_lookback_chars = chars;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->text(1, 1000.0, "QRZ OK ", 0.0);
-        s->search.advance(20.0);
-        s->text(1, 1000.0, "W1AW W1AW ", 30.0);
-        s->search.advance(60.0);
-        return s;
-    };
-    const auto off = run(0.0), on = run(256.0);
-    ASSERT_NE(off->row("W1AW"), nullptr);
-    ASSERT_NE(on->row("W1AW"), nullptr);
-    EXPECT_FALSE(off->row("W1AW")->cq);
-    EXPECT_TRUE(on->row("W1AW")->cq);
-    const CallRow &a = *off->row("W1AW"), &b = *on->row("W1AW");
-    EXPECT_EQ(a.count, b.count);
-    EXPECT_EQ(a.points, b.points);
-    EXPECT_EQ(a.first_s, b.first_s);
-    EXPECT_EQ(a.freq_hz, b.freq_hz);
-    EXPECT_EQ(a.framed, b.framed);
-    EXPECT_EQ(a.de, b.de);
-    EXPECT_EQ(off->search.calls().size(), on->search.calls().size());
 }
 
 // ---- The CQ stratum's busts (cq-false-1). Made-up calls.
@@ -5051,112 +4185,24 @@ TEST(CqFalse1, AStrayWordAfterTheCallIsStillNoTail) {
     }
 }
 
-TEST(CqFalse1, AProsignRunOntoACallIsAlsoReadAsItsLetters) {
-    // F5ZAA's last two letters run together are <AA> (.-.-), which ends the word: F5Z<AA> reads F5Z. With prosign_split the word is
-    // also read with A A, a stripped reading (0.5 point); letters run on after the prosign (F5Z<AA>K) join the word, and the K comes
-    // off the back as a stray. A prosign after a word space splits nothing.
-    const auto run = [](double split, const std::string& text) {
-        CallSearchConfig config;
-        config.prosign_split = split;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        for (int i = 0; i < 3; ++i) {
-            s->text(1, 1000.0, text, 30.0 * i);
-            s->search.advance(30.0 * i + 15.0);
-        }
-        s->search.advance(200.0);
-        return s;
-    };
-    EXPECT_FALSE(has_candidate(*run(0.0, "DE F5Z<AA> K "), "F5ZAA"));
-    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, "DE F5Z<AA> K "), "F5ZAA"), 1.5);
-    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, "DE F5Z<AA>K "), "F5ZAA"), 1.5);
-    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, "DE F5Z<AA> K "), "F5Z"), 3.0);  // the word without the prosign as before
-    EXPECT_FALSE(has_candidate(*run(1.0, "DE F5Z <AA> K "), "F5ZAA"));
-    EXPECT_FALSE(has_candidate(*run(1.0, "DE F5Z <AR> "), "F5ZAR"));
-    // The letters take the prosign's time (.-.-, 11 dits: A A 5 + 1 + 5), and the reading is a stripped one.
-    CallSearchConfig config;
-    config.prosign_split = 1.0;
-    Stage s(config);
-    std::vector<Reading> seen;
-    s.search.set_reading_log([&](const CallReading& r, double) {
-        if (r.base != "F5ZAA") return;
-        seen.push_back(r.reading);
-        EXPECT_NEAR(r.start_s, 10.3, 1e-9);  // "DE " then F at 10.3 s
-        EXPECT_NEAR(r.end_s, 10.7, 1e-9);    // <AA> from 10.6 to 10.7 s: its second A ends with it
-    });
+TEST(CqFalse1, AProsignRunOntoACallEndsTheWord) {
+    // F5ZAA's last two letters run together are <AA> (.-.-), which ends the word: F5Z<AA> reads F5Z, never F5ZAA.
+    Stage s;
     s.born(1, 1000.0);
-    s.text(1, 1000.0, "DE F5Z<AA> K ", 10.0);
-    s.search.advance(40.0);
-    ASSERT_EQ(seen.size(), 1u);
-    EXPECT_EQ(seen[0], Reading::Stripped);
-}
-
-TEST(CqFalse1, ACqWhereAnotherCallsCqFlagsNothing) {
-    // K3ABC calls CQ on track 1 (1 000 Hz) at 0, 20 and 40 s; K9XYZ is read after TEST on track 2, 10 Hz away, at 50 and 55 s (an
-    // answerer read after a TEST, or the runner's call garbled). With cq_owner_hz 30 the station calling CQ there just before is
-    // K3ABC, reported, read so within cq_owner_s more often than K9XYZ: K9XYZ is listed but not flagged. Off, flagged. Its row is
-    // otherwise the same.
-    const auto run = [](double hz, double other_hz, double later_s) {
-        CallSearchConfig config;
-        config.cq_owner_hz = hz;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, other_hz);
-        for (int i = 0; i < 3; ++i) s->text(1, 1000.0, "CQ TEST K3ABC K3ABC ", 20.0 * i);
-        s->search.advance(45.0);
-        s->text(2, other_hz, "TEST K9XYZ ", 50.0 + later_s);
-        s->text(2, other_hz, "TEST K9XYZ ", 55.0 + later_s);
-        s->search.advance(200.0 + later_s);
-        return s;
-    };
-    const auto off = run(0.0, 1010.0, 0.0), on = run(30.0, 1010.0, 0.0);
-    ASSERT_NE(off->row("K9XYZ"), nullptr);
-    ASSERT_NE(on->row("K9XYZ"), nullptr);
-    EXPECT_TRUE(off->row("K9XYZ")->cq);
-    EXPECT_FALSE(on->row("K9XYZ")->cq);
-    EXPECT_TRUE(on->row("K3ABC")->cq);
-    EXPECT_EQ(off->row("K9XYZ")->points, on->row("K9XYZ")->points);
-    EXPECT_EQ(off->row("K9XYZ")->framed, on->row("K9XYZ")->framed);
-    EXPECT_EQ(off->search.calls().size(), on->search.calls().size());
-    // Beyond cq_owner_hz (50 Hz away), or over cq_owner_s after the other's last CQ (from 100 s on), the flag stands.
-    EXPECT_TRUE(run(30.0, 1050.0, 0.0)->row("K9XYZ")->cq);
-    EXPECT_TRUE(run(30.0, 1010.0, 60.0)->row("K9XYZ")->cq);
-}
-
-TEST(CqFalse1, ACallThatCallsCqAsOftenKeepsItsFlag) {
-    // Two stations taking turns at one place: K3ABC calls CQ once, his call twice (two CQ occurrences); K9XYZ then calls CQ twice
-    // 5 Hz away, his call twice, and once more. The first two are K3ABC's place's (0 and 1 of K9XYZ's own against 2), the third is
-    // K9XYZ's own as often as K3ABC's within the minute: it flags him.
-    const auto run = [](int k9_sendings) {
-        CallSearchConfig config;
-        config.cq_owner_hz = 30.0;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, 1005.0);
-        s->text(1, 1000.0, "CQ K3ABC K3ABC ", 0.0);
-        s->search.advance(15.0);
-        s->text(2, 1005.0, "CQ K9XYZ K9XYZ ", 20.0);
-        s->search.advance(35.0);
-        if (k9_sendings > 1) s->text(2, 1005.0, "CQ K9XYZ ", 40.0);
-        s->search.advance(200.0);
-        return s;
-    };
-    ASSERT_NE(run(1)->row("K3ABC"), nullptr);
-    ASSERT_NE(run(1)->row("K9XYZ"), nullptr);
-    EXPECT_FALSE(run(1)->row("K9XYZ")->cq);
-    EXPECT_TRUE(run(2)->row("K9XYZ")->cq);
-    EXPECT_TRUE(run(2)->row("K3ABC")->cq);
+    for (int i = 0; i < 3; ++i) {
+        s.text(1, 1000.0, "DE F5Z<AA> K ", 30.0 * i);
+        s.search.advance(30.0 * i + 15.0);
+    }
+    s.search.advance(200.0);
+    EXPECT_FALSE(has_candidate(s, "F5ZAA"));
+    EXPECT_DOUBLE_EQ(candidate_points(s, "F5Z"), 3.0);
 }
 
 TEST(CqFalse1, TheDefaults) {
-    // The tiny tail on, the other two off, variants (decision log, cq-false-1); cq_owner_s 60 s, a heuristic, read only when
-    // cq_owner_hz is above 0.
+    // The tiny tail on (decision log, cq-false-1).
     const CallSearchConfig c;
     EXPECT_EQ(c.extension_tiny_tail, 1.0);
     EXPECT_EQ(c.extension_tiny_ratio, 1.5);
-    EXPECT_EQ(c.prosign_split, 0.0);
-    EXPECT_EQ(c.cq_owner_hz, 0.0);
-    EXPECT_EQ(c.cq_owner_s, 60.0);
 }
 
 // ---- The CQ stratum's busts, continued (cq-false-2). Made-up calls.
@@ -5327,159 +4373,138 @@ TEST(CqFalse2, TheReviewsSmallerCase) {
     }
 }
 
-TEST(CqFalse2, OneTailIsTheExtensionRulesNotThePools) {
-    // tails_hold needs two tails: one alone is the extension rule's, at its own ratio. K3XYN signs three times on track 1 and K3XY is
-    // read in the same transmissions on track 2 (shared, so not its own) and once alone: by points K3XY 4 beats K3XYN 3. With
-    // extension_ratio 4 the extension rule holds nothing (3 < 4 x 1); a pool of the one tail would (3 >= 1.5 x 1): K3XY keeps its row.
-    CallSearchConfig config;
-    config.tail_pool = 1.0;
-    config.extension_ratio = 4.0;
-    Stage s(config);
+TEST(CqFalse2, OneLetterTailsDoNotPool) {
+    // K3XYT's last letter read three ways, N, M and T, one over each (CQ K3XYN CQ ...), and twice lost (CQ K3XY CQ): K3XY has 2
+    // whole words and K3XYT's stripped reading (2.5, signed) and is listed; no single tail reaches covers_own_points, and the
+    // tails are not weighed together (tail_pool, removed in call-prune-1).
+    Stage s;
     s.born(1, 1000.0);
-    s.born(2, 1002.0);
-    for (int i = 0; i < 3; ++i) {
-        s.text(1, 1000.0, "CQ K3XYN CQ ", 30.0 * i);
-        s.text(2, 1002.0, "CQ K3XY CQ ", 30.0 * i);
+    s.born(2, 1000.0);
+    double t = 0.0;
+    for (const std::string tail : {"N", "M", "T"}) {
+        s.text(2, 1000.0, "CQ K3XY" + tail + " CQ ", t);
+        t += 30.0;
     }
-    s.text(2, 1002.0, "CQ K3XY CQ ", 100.0);
-    s.search.advance(400.0);
+    for (int i = 0; i < 2; ++i, t += 30.0) s.text(1, 1000.0, "CQ K3XY CQ ", t);
+    s.search.advance(t + 300.0);
     EXPECT_NE(s.row("K3XY"), nullptr);
 }
 
-TEST(CqFalse2, OneLetterTailsTogetherHoldTheShorterCall) {
-    // K3XYT's last letter read three ways, N, M and T, one over each (CQ K3XYN CQ ...), and twice lost (CQ K3XY CQ). Off, K3XY has 2
-    // whole words and K3XYT's stripped reading (2.5, signed) and is listed; no single tail reaches covers_own_points. With tail_pool
-    // the three tails' 3 whole words on the carrier reach extension_tiny_ratio times K3XY's 2 of its own: K3XY is held.
-    const auto run = [](double pool, const std::vector<std::string>& tails, double tail_hz) {
-        CallSearchConfig config;
-        config.tail_pool = pool;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, tail_hz);
-        double t = 0.0;
-        for (const std::string& tail : tails) {
-            s->text(2, tail_hz, "CQ K3XY" + tail + " CQ ", t);
-            t += 30.0;
-        }
-        for (int i = 0; i < 2; ++i, t += 30.0) s->text(1, 1000.0, "CQ K3XY CQ ", t);
-        s->search.advance(t + 300.0);
-        return s;
-    };
-    const std::vector<std::string> three{"N", "M", "T"};
-    EXPECT_NE(run(0.0, three, 1000.0)->row("K3XY"), nullptr);
-    EXPECT_EQ(run(1.0, three, 1000.0)->row("K3XY"), nullptr);
-    for (const std::string& tail : three) EXPECT_EQ(run(1.0, three, 1000.0)->row("K3XY" + tail), nullptr) << tail;
-    // Two tails (2 points against 1.5 x 2), tails on another carrier (50 Hz away), or a K and an R among them (sign-offs and
-    // rogers, no tail: N alone is left) hold nothing.
-    EXPECT_NE(run(1.0, {"N", "M"}, 1000.0)->row("K3XY"), nullptr);
-    EXPECT_NE(run(1.0, three, 1050.0)->row("K3XY"), nullptr);
-    EXPECT_NE(run(1.0, {"K", "R", "N"}, 1000.0)->row("K3XY"), nullptr);
-}
-
-TEST(CqFalse2, AGarbledHeadAtTheStationsPlaceIsHeld) {
-    // KD1A runs at 1 000 Hz (CQ KD1A KD1A, four times, reported); N1A is read after TEST twice on a second track 2 Hz away (KD1A's
-    // head garbled: a 1x1, signed, two edits from KD1A, so no variant of it). Off, N1A is listed; with head_ratio 2, KD1A's 8 points
-    // on the carrier reach twice N1A's 2 of its own: held. Elsewhere (50 Hz away), read more often than half KD1A's points, or with
-    // another suffix, it keeps its row.
-    const auto run = [](double ratio, const std::string& call, double hz, int times) {
-        CallSearchConfig config;
-        config.head_ratio = ratio;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, hz);
-        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "CQ KD1A KD1A ", 20.0 * i);
-        for (int i = 0; i < times; ++i) s->text(2, hz, "TEST " + call + " K ", 100.0 + 20.0 * i);
-        s->search.advance(500.0);
-        return s;
-    };
-    EXPECT_NE(run(0.0, "N1A", 1002.0, 2)->row("KD1A"), nullptr);
-    EXPECT_NE(run(0.0, "N1A", 1002.0, 2)->row("N1A"), nullptr);
-    EXPECT_EQ(run(2.0, "N1A", 1002.0, 2)->row("N1A"), nullptr);
-    EXPECT_NE(run(2.0, "N1A", 1002.0, 2)->row("KD1A"), nullptr);
-    EXPECT_NE(run(2.0, "N1A", 1050.0, 2)->row("N1A"), nullptr);
-    EXPECT_NE(run(2.0, "N1A", 1002.0, 5)->row("N1A"), nullptr);
-    EXPECT_NE(run(2.0, "N1B", 1002.0, 2)->row("N1B"), nullptr);
-}
-
-TEST(CqFalse2, AShorterReportedCallHoldsNoLongerOne) {
-    // K1A runs (CQ K1A K1A, four times, reported) and WB1A signs twice on its carrier: the same digit and suffix, two edits away (no
-    // variant of a 1x1's), but longer than K1A: no garble of its head, so not held (on the first replay, F0UVL held KF0UVL so).
-    const auto run = [](double ratio) {
-        CallSearchConfig config;
-        config.head_ratio = ratio;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "CQ K1A K1A ", 20.0 * i);
-        for (int i = 0; i < 2; ++i) s->text(1, 1000.0, "DE WB1A K ", 100.0 + 20.0 * i);
-        s->search.advance(500.0);
-        return s;
-    };
-    ASSERT_NE(run(0.0)->row("K1A"), nullptr);
-    EXPECT_NE(run(0.0)->row("WB1A"), nullptr);
-    EXPECT_NE(run(2.0)->row("WB1A"), nullptr);
-}
-
-TEST(CqFalse2, ACqFlagNeedsTheCallsRepeatsAtItsPlace) {
-    // K3ABC read once after CQ at 1 000 Hz and once signed at 3 000 Hz: pooled over the band it is listed (2 points, signed), and off
-    // the CQ reading flags it. With cq_place_points 2 its place has 1 point: no flag, until a second reading there. Its row is
-    // otherwise the same.
-    const auto run = [](double points, bool again) {
-        CallSearchConfig config;
-        config.cq_place_points = points;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, 3000.0);
-        s->text(1, 1000.0, "CQ K3ABC ", 0.0);
-        s->text(2, 3000.0, "K3ABC K ", 30.0);
-        if (again) s->text(1, 1000.0, "K3ABC K ", 60.0);
-        s->search.advance(200.0);
-        return s;
-    };
-    const auto off = run(0.0, false), on = run(2.0, false);
-    ASSERT_NE(off->row("K3ABC"), nullptr);
-    ASSERT_NE(on->row("K3ABC"), nullptr);
-    EXPECT_TRUE(off->row("K3ABC")->cq);
-    EXPECT_FALSE(on->row("K3ABC")->cq);
-    EXPECT_EQ(off->row("K3ABC")->points, on->row("K3ABC")->points);
-    EXPECT_EQ(off->row("K3ABC")->first_s, on->row("K3ABC")->first_s);
-    EXPECT_EQ(off->row("K3ABC")->reported_s, on->row("K3ABC")->reported_s);
-    EXPECT_TRUE(run(2.0, true)->row("K3ABC")->cq);
-}
-
 TEST(CqFalse2, TheDefaults) {
-    // The pair and the tails on, the head rule and the CQ place bars off, variants (decision log, cq-false-2); read_calls's own
-    // default off.
+    // The pair on (decision log, cq-false-2); read_calls's own default off.
     const CallSearchConfig c;
     EXPECT_EQ(c.pair_copies, 1.0);
-    EXPECT_EQ(c.tail_pool, 1.0);
-    EXPECT_EQ(c.head_ratio, 0.0);
-    EXPECT_EQ(c.cq_place_points, 0.0);
-    EXPECT_EQ(c.cq_place_repeats, 0.0);
     EXPECT_EQ(c.pair_max_gap_spaces, 10.0);
     EXPECT_EQ(ReadOptions{}.pair_copies, 0);
 }
 
-TEST(CqFalse2, ACqFlagByRepeatsCountsJoinsAsAnyReading) {
-    // K 3 A B C letter-spaced after CQ twice at 1 000 Hz (two joins, 0.75 each, 1.5 points) and signed once at 3 000 Hz. With
-    // cq_place_points 2 the place's 1.5 points flag nothing; with cq_place_repeats 2 its two transmissions flag it. Read once at
-    // the CQ place, neither flags it.
-    const auto run = [](double points, double repeats, int at_place) {
-        CallSearchConfig config;
-        config.cq_place_points = points;
-        config.cq_place_repeats = repeats;
-        auto s = std::make_unique<Stage>(config);
-        s->born(1, 1000.0);
-        s->born(2, 3000.0);
-        for (int i = 0; i < at_place; ++i) s->text(1, 1000.0, "CQ K 3 A B C K ", 30.0 * i);
-        s->text(2, 3000.0, "DE K3ABC K ", 100.0);
-        s->text(2, 3000.0, "DE K3ABC K ", 130.0);
-        s->search.advance(400.0);
-        return s;
-    };
-    ASSERT_NE(run(0.0, 0.0, 2)->row("K3ABC"), nullptr);
-    EXPECT_TRUE(run(0.0, 0.0, 2)->row("K3ABC")->cq);
-    EXPECT_FALSE(run(2.0, 0.0, 2)->row("K3ABC")->cq);
-    EXPECT_TRUE(run(0.0, 2.0, 2)->row("K3ABC")->cq);
-    EXPECT_FALSE(run(0.0, 2.0, 1)->row("K3ABC")->cq);
-    EXPECT_TRUE(run(0.0, 0.0, 1)->row("K3ABC")->cq);
+// ---- The defaults the removed variants were measured against (call-prune-1). Made-up calls.
+
+TEST(CallPrune1, TheRbnKeywordsTheFrameDoesNotReadFlagNothing) {
+    // The frame reads only the words right before the call (A.12, limitations): keywords run together, a keyword further back, FD,
+    // SS or NA before the call and UP after it flag nothing.
+    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
+             {"TEST CWT N2YO ", "N2YO"}, {"CQ CQ CQDE NR1R ", "NR1R"}, {"QRL? CQCWT K3QP ", "K3QP"}, {"CQPOTADE KL7NL ", "KL7NL"},
+             {"TESTDE AD5A ", "AD5A"}, {"CQ AB CD EF GH W1AW ", "W1AW"}, {"SS N6TV N6TV ", "N6TV"}, {"FD W1AW ", "W1AW"},
+             {"P5DX P5DX UP ", "P5DX"}})
+        EXPECT_EQ(cq_flag(text, call), 0) << text;
+}
+
+TEST(CallPrune1, AnUnprovenTracksDeathKeepsItsRow) {
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "K1ABC ", 0.0);
+    s.text(1, 1000.0, "K1ABC ", 20.0);
+    s.search.advance(45.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    TrackEvent e{};
+    e.kind = TrackEvent::Kind::Died;
+    e.track.id = 1;
+    e.proven = false;
+    s.search.apply(e);
+    s.search.advance(46.0);
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+}
+
+TEST(CallPrune1, AnElementAddedHoldsNothing) {
+    // A046: NE5A read B5A, a dot in NE's letter gap. B5A signed twice passes the 1x1's signed bar; no cut relates it to NE5A.
+    Stage s;
+    s.born(1, 1000.0);
+    double t = 0.0;
+    for (int i = 0; i < 4; ++i, t += 20.0) {
+        s.text(1, 1000.0, "CQ NE5A ", t);
+        s.search.advance(t + 15.0);
+    }
+    for (int i = 0; i < 2; ++i, t += 20.0) {
+        s.text(1, 1000.0, "DE B5A K ", t);
+        s.search.advance(t + 15.0);
+    }
+    s.search.advance(t + 60.0);
+    EXPECT_NE(s.row("B5A"), nullptr);
+    EXPECT_NE(s.row("NE5A"), nullptr);
+}
+
+TEST(CallPrune1, AnotherHeadWithTheSameDigitAndSuffixHoldsNothing) {
+    // KD1A runs at 1 000 Hz; N1A, two edits from it, signs twice 2 Hz away: both listed. K1A runs; WB1A signs twice on its
+    // carrier: both listed.
+    {
+        Stage s;
+        s.born(1, 1000.0);
+        s.born(2, 1002.0);
+        for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ KD1A KD1A ", 20.0 * i);
+        for (int i = 0; i < 2; ++i) s.text(2, 1002.0, "TEST N1A K ", 100.0 + 20.0 * i);
+        s.search.advance(500.0);
+        EXPECT_NE(s.row("KD1A"), nullptr);
+        EXPECT_NE(s.row("N1A"), nullptr);
+    }
+    Stage s;
+    s.born(1, 1000.0);
+    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ K1A K1A ", 20.0 * i);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE WB1A K ", 100.0 + 20.0 * i);
+    s.search.advance(500.0);
+    EXPECT_NE(s.row("K1A"), nullptr);
+    EXPECT_NE(s.row("WB1A"), nullptr);
+}
+
+TEST(CallPrune1, ACqAfterAnothersCqsAtThePlaceFlags) {
+    // K3ABC calls CQ on track 1 at 1 000 Hz; K9XYZ is read after TEST on track 2, 10 Hz away, just after: both flagged CQ.
+    Stage s;
+    s.born(1, 1000.0);
+    s.born(2, 1010.0);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "CQ TEST K3ABC K3ABC ", 20.0 * i);
+    s.search.advance(45.0);
+    s.text(2, 1010.0, "TEST K9XYZ ", 50.0);
+    s.text(2, 1010.0, "TEST K9XYZ ", 55.0);
+    s.search.advance(200.0);
+    ASSERT_NE(s.row("K3ABC"), nullptr);
+    ASSERT_NE(s.row("K9XYZ"), nullptr);
+    EXPECT_TRUE(s.row("K3ABC")->cq);
+    EXPECT_TRUE(s.row("K9XYZ")->cq);
+}
+
+TEST(CallPrune1, OneCqReadingAtAPlaceFlagsTheRow) {
+    // K3ABC read once after CQ at 1 000 Hz and once signed at 3 000 Hz: pooled it is listed, and the CQ reading flags it.
+    Stage s;
+    s.born(1, 1000.0);
+    s.born(2, 3000.0);
+    s.text(1, 1000.0, "CQ K3ABC ", 0.0);
+    s.text(2, 3000.0, "K3ABC K ", 30.0);
+    s.search.advance(200.0);
+    ASSERT_NE(s.row("K3ABC"), nullptr);
+    EXPECT_TRUE(s.row("K3ABC")->cq);
+}
+
+TEST(CallPrune1, AGarbleReadMoreOftenHereThanItsEstablishedCallIsReported) {
+    // W1ABC signs six times at 1 kHz; at 5 kHz it is read once, and M1ABC (its W's leading dit lost) twice: locally M1ABC wins.
+    Stage s;
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC DE W1ABC ", 0.0);
+    s.search.advance(30.0);
+    ASSERT_NE(s.row("W1ABC"), nullptr);
+    s.born(2, 5000.0);
+    s.text(2, 5000.0, "W1ABC ", 40.0);
+    s.text(2, 5010.0, "M1ABC ", 60.0);
+    s.text(2, 5010.0, "M1ABC ", 80.0);
+    s.search.advance(120.0);
+    EXPECT_NE(s.row("M1ABC"), nullptr);
 }

@@ -538,21 +538,12 @@ std::pair<std::size_t, std::size_t> caller_readings(const Contest& c, const Attr
 
 }  // namespace
 
-TEST(EngineNeighborText, TheCallsignStageReadsTheCallersCallOnHisTrackAndLessOfTheRunnersOverThere) {
-    // The variant skip_neighbors_text 1 (off by default): a stretch is skipped where it is whole words and the runner's own track holds
-    // it (the same symbols at the same times); what it reads otherwise (W1AA for W1AW) is read on the caller's track still.
+TEST(EngineNeighborText, TheCallsignStageReadsTheCallersCallOnHisTrack) {
+    // Every symbol is read, whatever heard_from says: the caller's call in his own overs on his own tracks, and both calls listed.
     const Contest c = contest();
-    callsign::CallSearchConfig on;
-    on.skip_neighbors_text = 1.0;
-    const Attributed r = run_attributed(c.x, {}, on);
-    callsign::CallSearchConfig all;
-    all.skip_neighbors_text = 0.0;
-    const Attributed before = run_attributed(c.x, {}, all);
+    const Attributed r = run_attributed(c.x);
     const auto [own, runners] = caller_readings(c, r);
-    const auto [own_before, runners_before] = caller_readings(c, before);
     EXPECT_GE(own, 2u) << "the caller's call, read in his own overs on his own tracks";
-    EXPECT_EQ(own, own_before);
-    EXPECT_LT(runners, runners_before) << "calls read on the caller's tracks during the runner's overs";
     EXPECT_NE(std::find(r.calls.begin(), r.calls.end(), "KQ2RP"), r.calls.end());
     EXPECT_NE(std::find(r.calls.begin(), r.calls.end(), "W1AW"), r.calls.end());
 }
