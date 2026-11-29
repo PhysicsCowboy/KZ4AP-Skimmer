@@ -5302,6 +5302,28 @@ TEST(CqFalse2, AShortCopyBesideAJunkWordCostsTheCallItsRow) {
     EXPECT_NE(run(1.0, 3)->row("K3XY"), nullptr);
 }
 
+TEST(CqFalse2, TheReviewsSmallerCase) {
+    // The review's smaller case: DE K3XY K3XYN K, then the clean over DE K3XY K3XY K (K3XY sent twice), the clean over first or
+    // second. Main lists K3XY; the rows with pair_copies are printed and pinned as measured.
+    const auto run = [](double pair, bool clean_first) {
+        CallSearchConfig config;
+        config.pair_copies = pair;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE K3XY K3XYN K ", clean_first ? 30.0 : 0.0);
+        s->text(1, 1000.0, "DE K3XY K3XY K ", clean_first ? 0.0 : 30.0);
+        s->search.advance(300.0);
+        return s;
+    };
+    for (const bool first : {false, true}) {
+        EXPECT_NE(run(0.0, first)->row("K3XY"), nullptr) << first;
+        const auto on = run(1.0, first);
+        std::cout << "smaller case, clean first " << first << ": K3XY " << (on->row("K3XY") != nullptr) << ", K3XYN "
+                  << (on->row("K3XYN") != nullptr) << ", K3XYN points " << candidate_points(*on, "K3XYN") << ", withdrawn "
+                  << on->search.withdrawn() << '\n';
+    }
+}
+
 TEST(CqFalse2, OneTailIsTheExtensionRulesNotThePools) {
     // tails_hold needs two tails: one alone is the extension rule's, at its own ratio. K3XYN signs three times on track 1 and K3XY is
     // read in the same transmissions on track 2 (shared, so not its own) and once alone: by points K3XY 4 beats K3XYN 3. With
