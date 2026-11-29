@@ -109,7 +109,8 @@ def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str
 
 FIELDS = ["build", "name", "filter", "cw_width_hz", "agc", "agc_decay_s", "s500_db", "s500_cell", "caller_wpm", "answer_wpm",
           "caller_keying", "answer_keying", "answer_offset_hz", "answer_relative_db", "last_sender_wpm", "pane_wpm",
-          "symbols", "edits", "cer", "chars", "char_edits", "first_over_symbols", "first_over_edits", "cpu_ms_per_channel_s",
+          "sidetone", "line_dbfs", "channel", "symbols", "edits", "cer", "chars", "char_edits", "first_over_symbols",
+          "first_over_edits", "cpu_ms_per_channel_s",
           "channel_seconds"]
 
 
@@ -129,15 +130,22 @@ def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool 
         design = sig["design"]
         rx = lab["receiver"]
         senders = {t["sender_index"]: t for t in sig["transmissions"]}
+        # RX3: the second sender is the operator (his sidetone), absent from the reference when there is none; the stations'
+        # own values then come from the labels' senders
+        second = senders.get(1) or {"wpm": sig["senders"][1]["wpm"], "offset_hz": sig["senders"][1]["offset_hz"],
+                                    "relative_db": sig["senders"][1]["relative_db"]}
+        side = lab.get("sidetone")
         cpu = r["cpu_ms_per_channel_s"]
         rows.append({
-            "build": build, "name": rec["name"], "filter": rx["filter_kind"],
+            "build": build, "name": rec["name"], "filter": rx["filter_kind"] + ("" if rx.get("order", 4) == 4 else "-slow"),
             "cw_width_hz": round(rx["bandwidth_hz"], 1) if rx["filter_kind"] == "cw" else "",
             "agc": rx["agc"], "agc_decay_s": round(rx["decay_s"], 3) if rx["agc"] != "off" else "",
             "s500_db": round(sig["snr_db"], 2), "s500_cell": design["s500_db"]["cell"],
-            "caller_wpm": round(senders[0]["wpm"], 2), "answer_wpm": round(senders[1]["wpm"], 2),
-            "caller_keying": design["keying"], "answer_keying": design["answer_keying"],
-            "answer_offset_hz": round(senders[1]["offset_hz"], 1), "answer_relative_db": round(senders[1]["relative_db"], 2),
+            "caller_wpm": round(senders[0]["wpm"], 2), "answer_wpm": round(second["wpm"], 2),
+            "caller_keying": design["keying"], "answer_keying": design.get("answer_keying", design.get("operator_keying")),
+            "answer_offset_hz": round(second["offset_hz"], 1), "answer_relative_db": round(second["relative_db"], 2),
+            "sidetone": f"{side['mode']} {side['level_db']:.2f}" if side else "", "line_dbfs": lab.get("line_dbfs", ""),
+            "channel": lab.get("channel", "mono"),
             "last_sender_wpm": round(sig["transmissions"][-1]["wpm"], 2), "pane_wpm": round(r["pane_wpm"], 2),
             "symbols": int(r["symbols"]), "edits": int(r["edits"]),
             "cer": round(int(r["edits"]) / max(1, int(r["symbols"])), 4),
