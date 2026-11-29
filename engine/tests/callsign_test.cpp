@@ -1772,31 +1772,58 @@ TEST(CallForms, ARepeatAfterAKeywordThatMakesItALongerCallIsEvidenceAsAnyRepeat)
 
 // ---- Arbitration (call-arb-1)
 
-TEST(Arbitration, AnXInFrontIsNoStray) {
-    // T (-) and U (..-) with their letter space lost are X (-..-): TU W3RJ read as XW3RJ. The X is no stray: XW3RJ gives no
-    // reading of W3RJ (x_as_tu, which read the X as TU run onto the call, removed: call-prune-2), nor XE2ABC of E2ABC.
-    EXPECT_TRUE(has_base(readings("XW3RJ CQ"), "XW3RJ"));
-    EXPECT_FALSE(has_base(readings("XW3RJ CQ"), "W3RJ"));
-    EXPECT_FALSE(has_base(readings("EXW3RJ"), "W3RJ"));
-    EXPECT_TRUE(has_base(readings("EXW3RJ"), "XW3RJ"));  // a stray E stripped, the X kept
-    EXPECT_FALSE(has_base(readings("XE2ABC"), "E2ABC"));
+namespace {
+
+std::vector<CallReading> readings_x(const std::string& text, int x_as_tu) {
+    const std::vector<DecodedSymbol> s = symbols(text);
+    const std::vector<Word> w = words_of(s);
+    ReadOptions options;
+    options.x_as_tu = x_as_tu;
+    return read_calls(w, 0, w.size(), s, options);
+}
+
+}  // namespace
+
+TEST(Arbitration, AnXInFrontIsAlsoReadAsTuRunOntoTheCall) {
+    // T (-) and U (..-) with their letter space lost are X (-..-): TU W3RJ read as XW3RJ.
+    const auto r = readings_x("XW3RJ CQ", 1);
+    const CallReading* w3rj = reading_of(r, "W3RJ");
+    ASSERT_NE(w3rj, nullptr);
+    EXPECT_EQ(w3rj->reading, Reading::Stripped);
+    EXPECT_EQ(w3rj->role, Role::Sender);
+    EXPECT_TRUE(has_base(r, "XW3RJ"));  // both sides of the question stay
+    EXPECT_FALSE(has_base(readings_x("XW3RJ CQ", 0), "W3RJ"));
+    EXPECT_TRUE(has_base(readings_x("EXW3RJ", 1), "W3RJ"));  // a stray E, then the X
+    // A real call that starts with X keeps its whole word's point against the stripped half point (XE2ABC: E2ABC at 0.5).
+    const std::vector<CallReading> x = readings_x("XE2ABC", 1);
+    const CallReading* e2abc = reading_of(x, "E2ABC");
+    ASSERT_NE(e2abc, nullptr);
+    EXPECT_EQ(e2abc->reading, Reading::Stripped);
 }
 
 // The 2026-11-18 20 m CWT recording's W3RJ (spotted by 116 RBN skimmers): reported at 17.7 s on CQ CWT W3RJ, then withdrawn at
 // 2 150.4 s when its runs of QSOs, each ended TU W3RJ and decoded XW3RJ, gave the misreading more points in the window at its
-// place; XW3RJ was listed instead. x_as_tu, which read each XW3RJ as TU and the call too, is removed (call-prune-2): this is its
-// measured cost (ablate-1: on D1a's 25 recordings W3RJ, confirmed and CQ-flagged, swapped for XW3RJ, confirmed by the RBN window
-// too; nothing on the CQ WW recording). Pinned so that a change to it is seen.
-TEST(Arbitration, ACallSignedAfterTuRunTogetherIsLostToTheMisreading) {
-    Stage s;
-    s.born(1, 1000.0);
-    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ CWT W3RJ ", 10.0 * i);
-    s.search.advance(60.0);
-    EXPECT_NE(s.row("W3RJ"), nullptr);
-    for (int i = 0; i < 5; ++i) s.text(1, 1000.0, "5NN XW3RJ CQ ", 100.0 + 10.0 * i);
-    s.search.advance(200.0);
-    EXPECT_EQ(s.row("W3RJ"), nullptr);  // 4 points against 5
-    EXPECT_NE(s.row("XW3RJ"), nullptr);
+// place (52.5 against 46.0); XW3RJ was listed instead. Read as TU and the call, each XW3RJ gives W3RJ half a point too.
+TEST(Arbitration, ACallSignedAfterTuRunTogetherIsNotLostToTheMisreading) {
+    const auto run = [](double x_as_tu) {
+        CallSearchConfig config;
+        config.x_as_tu = x_as_tu;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "CQ CWT W3RJ ", 10.0 * i);
+        s->search.advance(60.0);
+        EXPECT_NE(s->row("W3RJ"), nullptr);
+        for (int i = 0; i < 5; ++i) s->text(1, 1000.0, "5NN XW3RJ CQ ", 100.0 + 10.0 * i);
+        s->search.advance(200.0);
+        return s;
+    };
+    const auto before = run(0.0);
+    EXPECT_EQ(before->row("W3RJ"), nullptr);  // 4 points against 5
+    EXPECT_NE(before->row("XW3RJ"), nullptr);
+    const auto after = run(1.0);
+    EXPECT_NE(after->row("W3RJ"), nullptr);  // 4 + 5 x 0.5 = 6.5 against 5
+    EXPECT_EQ(after->row("XW3RJ"), nullptr);
+    EXPECT_EQ(CallSearchConfig{}.x_as_tu, 1.0);  // the default since call-arb-1
 }
 
 TEST(Arbitration, AJoinedReadingCoversTheWholeWordItStartsWith) {
@@ -1814,58 +1841,82 @@ TEST(Arbitration, AJoinedReadingCoversTheWholeWordItStartsWith) {
 }
 
 // The 2026-11-17 40 m recording's K4VRT (RBN-confirmed), who sends DE K4VR T with a word space before the T: each such transmission
-// gives K4VR a whole word's point and K4VRT a joined reading's 0.75. In the comparison of the two as near variants each counts at
-// its points (joined_covers, which counted a covered transmission for the longer call only, removed: call-prune-2; ablate-1 found
-// it changed only a withdrawal history on the replays, the extension rule deciding such pairs since). Pinned at the defaults.
-TEST(Arbitration, ATransmissionAJoinedReadingCoversCountsForBothCalls) {
-    Stage s;
-    s.born(1, 1000.0);
-    for (int i = 0; i < 5; ++i) s.text(1, 1000.0, "DE K4VR T K ", 10.0 * i);
-    s.text(1, 1000.0, "DE K4VRT K ", 60.0);
-    s.text(1, 1000.0, "TU K4VRT ", 70.0);
-    s.search.advance(100.0);
-    EXPECT_NE(s.row("K4VR"), nullptr);  // K4VR 5 + 2 x 0.5 (K4VRT stripped) = 6 against K4VRT 5 x 0.75 + 2 = 5.75
-    EXPECT_EQ(s.row("K4VRT"), nullptr);
+// gave K4VR a whole word's point and K4VRT a joined reading's 0.75, so the fragment beat the call it is part of.
+TEST(Arbitration, ATransmissionAJoinedReadingCoversCountsForTheLongerCallWhenItHasPointsOfItsOwn) {
+    const auto run = [](double covers) {
+        CallSearchConfig config;
+        config.joined_covers = covers;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < 5; ++i) s->text(1, 1000.0, "DE K4VR T K ", 10.0 * i);
+        s->text(1, 1000.0, "DE K4VRT K ", 60.0);
+        s->text(1, 1000.0, "TU K4VRT ", 70.0);
+        s->search.advance(100.0);
+        return s;
+    };
+    const auto before = run(0.0);  // K4VR 5 + 2 x 0.5 (K4VRT stripped) = 6 against K4VRT 5 x 0.75 + 2 = 5.75
+    EXPECT_NE(before->row("K4VR"), nullptr);
+    EXPECT_EQ(before->row("K4VRT"), nullptr);
+    const auto after = run(3.0);  // K4VR's five covered transmissions left out: 1 against 5.75, and K4VRT has 2 of its own
+    EXPECT_NE(after->row("K4VRT"), nullptr);
+    EXPECT_EQ(after->row("K4VR"), nullptr);
+    EXPECT_NE(run(1.0)->row("K4VRT"), nullptr);
+    EXPECT_EQ(CallSearchConfig{}.joined_covers, 3.0);  // the default since call-arb-1
 }
 
-// KC2LRC-2's W6SX (RBN-confirmed), read W6SX E twice: the E is a stray, and W6SXE, read only so, is not reported.
+// KC2LRC-2's W6SX (RBN-confirmed), read W6SX E twice: the E is a stray, and W6SXE, read only so, has no points of its own.
 TEST(Arbitration, ALongerCallReadOnlyAsTheFragmentAndALetterTakesNothing) {
-    Stage s;
-    s.born(1, 1000.0);
-    s.text(1, 1000.0, "QRZ W6SX E ", 0.0);
-    s.text(1, 1000.0, "QRZ W6SX E ", 10.0);
-    s.search.advance(60.0);
-    EXPECT_NE(s.row("W6SX"), nullptr);
-    EXPECT_EQ(s.row("W6SXE"), nullptr);
+    const auto run = [](double covers) {
+        CallSearchConfig config;
+        config.joined_covers = covers;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "QRZ W6SX E ", 0.0);
+        s->text(1, 1000.0, "QRZ W6SX E ", 10.0);
+        s->search.advance(60.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0)->row("W6SX"), nullptr);
+    EXPECT_NE(run(3.0)->row("W6SX"), nullptr);
+    EXPECT_EQ(run(3.0)->row("W6SXE"), nullptr);
+    EXPECT_NE(run(2.0)->row("W6SX"), nullptr);  // for neither: neither has any points then, so both count as before
 }
 
-// Review of call-arb-1: a real call that starts with X, with only its stripped twin on the list. No reading of the twin is made
-// (an X is no stray), so XF4ABC is reported and F4ABC is not (flat_stripped, which kept the twin's listed weight off such
-// readings, removed with x_as_tu: call-prune-2).
-TEST(Arbitration, AListedTwinStrippedOfAnXDoesNotBeatTheRealXCall) {
+// Review of call-arb-1: a real call that starts with X, with only its stripped twin on the list. The twin's half points count
+// three times as a listed call's (4 x 0.5 x 3 = 12 against 8) and take XF4ABC's row: flat_stripped, which counted a reading
+// stripped of an X flat, was removed in call-prune-2 (on D1a and MASTER.SCP it changed no list, ablate-1 and call-prune-2). This
+// is its cost, pinned so that a change to it is seen.
+TEST(Arbitration, AListedTwinStrippedOfAnXBeatsTheRealXCall) {
     auto known = std::make_shared<KnownCalls>();
     known->add("F4ABC");
     Stage s(CallSearchConfig{}, known);
     s.born(1, 1000.0);
     for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ XF4ABC XF4ABC K ", 10.0 * i);
     s.search.advance(80.0);
-    EXPECT_NE(s.row("XF4ABC"), nullptr);
-    EXPECT_EQ(s.row("F4ABC"), nullptr);
+    EXPECT_EQ(s.row("XF4ABC"), nullptr);
+    EXPECT_NE(s.row("F4ABC"), nullptr);
 }
 
 // Review of call-arb-1, the reviewer's probe: W1AW sends CQ DE W1AW T K three times and CQ DE W1AW K once; a track 50 Hz away reads
-// QRZ W1AWT once. That one reading of W1AWT must not take W1AW's row. (At covers_own_points 1.0 it did under the cover rule,
-// joined_covers, removed in call-prune-2; the setting stays for the extension and element rules.)
+// QRZ W1AWT once. That one reading of W1AWT must not take W1AW's three covered transmissions.
 TEST(Arbitration, OneReadingOfTheLongerCallElsewhereDoesNotTakeTheFragmentsTransmissions) {
-    Stage s;
-    s.born(1, 1000.0);
-    s.born(2, 1050.0);
-    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "CQ DE W1AW T K ", 10.0 * i);
-    s.text(1, 1000.0, "CQ DE W1AW K ", 30.0);
-    s.text(2, 1050.0, "QRZ W1AWT ", 40.0);
-    s.search.advance(90.0);
-    EXPECT_NE(s.row("W1AW"), nullptr);
-    EXPECT_EQ(s.row("W1AWT"), nullptr);
+    const auto run = [](double own) {
+        CallSearchConfig config;
+        config.covers_own_points = own;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, 1050.0);
+        for (int i = 0; i < 3; ++i) s->text(1, 1000.0, "CQ DE W1AW T K ", 10.0 * i);
+        s->text(1, 1000.0, "CQ DE W1AW K ", 30.0);
+        s->text(2, 1050.0, "QRZ W1AWT ", 40.0);
+        s->search.advance(90.0);
+        return s;
+    };
+    const auto fixed = run(CallSearchConfig{}.covers_own_points);
+    EXPECT_NE(fixed->row("W1AW"), nullptr);
+    EXPECT_EQ(fixed->row("W1AWT"), nullptr);
+    // W1AWT's one whole word is 1 point of its own: at 1.0 it still takes W1AW's three transmissions (1 + 0.5 against 3.25).
+    EXPECT_EQ(run(1.0)->row("W1AW"), nullptr);
     EXPECT_EQ(CallSearchConfig{}.covers_own_points, 1.5);
 }
 
@@ -1990,23 +2041,27 @@ TEST(CallSearch, ACutNumbersShapeNeedsItsBar) {
     EXPECT_NE(listed_only->row("9A2CT"), nullptr);
 }
 
-// The review's case: a DX station running the CWT (CQ CWT 8T2BH, then TU 8T2BH TU). CWT is no keyword, so it reads bare, and heard
-// cut_number_points times bare it is reported (cq_event_signed, which signed it after CQ and the event word, removed: call-prune-2).
-// A listed one needs what any listed call needs.
+// The review's case: a DX station running the CWT (CQ CWT 8T2BH, then TU 8T2BH TU). With cq_event_signed 0 (call-short-1's rule)
+// CWT is no keyword, so it reads bare, and heard cut_number_points times bare it is reported; since calls-list-1's review the CQ
+// and the event word sign it, so its CQ and one more reading are enough. A listed one needs what any listed call needs.
 TEST(CallSearch, ADxStationRunningTheCwtIsReportedOnItsBar) {
     auto known = std::make_shared<KnownCalls>();
     known->add("8T2BH");
-    const auto reported = [&](int times, bool listed) {
-        Stage s(CallSearchConfig{}, listed ? known : nullptr);
+    const auto reported = [&](int times, bool listed, double event) {
+        CallSearchConfig config;
+        config.cq_event_signed = event;
+        Stage s(config, listed ? known : nullptr);
         s.born(1, 1000.0);
         for (int i = 0; i < times; ++i) s.text(1, 1000.0, i == 0 ? "CQ CWT 8T2BH " : "TU 8T2BH ", 20.0 * i);
         s.search.advance(20.0 * times + 30.0);
         return s.row("8T2BH") != nullptr;
     };
     const int bar = static_cast<int>(CallSearchConfig{}.cut_number_points);
-    EXPECT_FALSE(reported(bar - 1, false));
-    EXPECT_TRUE(reported(bar, false));
-    EXPECT_TRUE(reported(2, true));
+    EXPECT_FALSE(reported(bar - 1, false, 0.0));
+    EXPECT_TRUE(reported(bar, false, 0.0));
+    EXPECT_TRUE(reported(2, true, 0.0));
+    EXPECT_FALSE(reported(1, false, 1.0));
+    EXPECT_TRUE(reported(2, false, 1.0));
 }
 
 // A 1x1 named by another is held to the same bar: named twice it is not reported, three times it is.
@@ -2369,15 +2424,19 @@ TEST(FormBarsReview, TwoFormsTakeTheHigherBar) {
 }
 
 // A keyword before 5NN (K5NN, an issued US call; GM5NN, ES5NN, OM5NN, UR5NN, calls' forms of Scotland, Estonia, Slovakia, Ukraine)
-// running the CWT (CQ CWT call): it reads bare, and keyword_report_signed keeps it off the list however often (cq_event_signed,
-// which signed it after CQ and the event word, removed: call-prune-2). CQ and the call twice more is enough.
-TEST(FormBarsReview, AKeywordBefore5nnIsReportedWhenSigned) {
+// running the CWT (CQ CWT call): with cq_event_signed 1 the CQ and the event word sign it, so it is reported; at 0 it reads bare and
+// keyword_report_signed keeps it off the list however often. CQ and the call twice more is enough either way.
+TEST(FormBarsReview, AKeywordBefore5nnRunningTheCwtIsReportedWhenTheEventWordSigns) {
     for (const char* call : {"K5NN", "GM5NN", "ES5NN", "OM5NN", "UR5NN"}) {
-        Stage s;
-        s.born(1, 1000.0);
-        for (int i = 0; i < 20; ++i) s.text(1, 1000.0, std::string("CQ CWT ") + call + " 73 ", 20.0 * i);
-        s.search.advance(20.0 * 20 + 30.0);
-        EXPECT_EQ(s.row(call), nullptr) << call;
+        for (const double event : {1.0, 0.0}) {
+            CallSearchConfig config;
+            config.cq_event_signed = event;
+            Stage s(config);
+            s.born(1, 1000.0);
+            for (int i = 0; i < 20; ++i) s.text(1, 1000.0, std::string("CQ CWT ") + call + " 73 ", 20.0 * i);
+            s.search.advance(20.0 * 20 + 30.0);
+            EXPECT_EQ(s.row(call) != nullptr, event != 0.0) << call << " " << event;
+        }
         Stage t;
         t.born(1, 1000.0);
         t.text(1, 1000.0, std::string("CQ ") + call + " ", 0.0);
@@ -2388,18 +2447,29 @@ TEST(FormBarsReview, AKeywordBefore5nnIsReportedWhenSigned) {
     }
 }
 
-// CQ and one event word do not sign the call after it (CQ CWT 8T2BH; cq_event_signed, which did, removed: call-prune-2), but flag
-// it as the CQ's sender (CallReading::cq, is_cq_event_word); a word named stays named.
-TEST(FormBarsReview, CqAndAnEventWordFlagTheCallWithoutSigningIt) {
-    const auto reading = [](const std::string& text, const std::string& call) {
-        for (const CallReading& r : readings(text))
-            if (r.base == call) return r;
-        return CallReading{};
+// CQ and one event word sign the call after it (CQ CWT 8T2BH: the review of call-short-1's DX station running the CWT), whole,
+// glued after a stray, or past a stray E; not two words back (CQ CWT JOHN K1ABC), not another word (CQ JOHN K1ABC), and with
+// cq_event 0 not at all.
+TEST(FormBarsReview, CqAndAnEventWordSignTheCall) {
+    const auto role = [](const std::string& text, const std::string& call, int event) {
+        const std::vector<DecodedSymbol> s = symbols(text);
+        const std::vector<Word> w = words_of(s);
+        ReadOptions options;
+        options.cq_event = event;
+        for (const CallReading& r : read_calls(w, 0, w.size(), s, options))
+            if (r.base == call) return r.role;
+        return Role::Named;  // not read: no test below expects it
     };
-    EXPECT_EQ(reading("CQ CWT 8T2BH", "8T2BH").role, Role::Unknown);
-    EXPECT_TRUE(reading("CQ CWT 8T2BH", "8T2BH").cq);
-    EXPECT_EQ(reading("CQ SST W1AW", "W1AW").role, Role::Unknown);
-    EXPECT_EQ(reading("CQ CWT K1ABC DE W1AW", "K1ABC").role, Role::Named);
+    EXPECT_EQ(role("CQ CWT 8T2BH", "8T2BH", 1), Role::Sender);
+    EXPECT_EQ(role("CQ SST W1AW", "W1AW", 1), Role::Sender);
+    EXPECT_EQ(role("CQ CWT E K5NN", "K5NN", 1), Role::Sender);
+    EXPECT_EQ(role("CQ SKCC N1MM N1MM", "N1MM", 1), Role::Sender);
+    EXPECT_EQ(role("CQ CWT 8T2BH", "8T2BH", 0), Role::Unknown);
+    EXPECT_EQ(role("CQ JOHN K1ABC", "K1ABC", 1), Role::Unknown);
+    EXPECT_EQ(role("CQ CWT JOHN K1ABC", "K1ABC", 1), Role::Unknown);
+    EXPECT_EQ(role("TU CWT K1ABC", "K1ABC", 1), Role::Unknown);
+    // A word named stays named: CQ CWT K1ABC DE W1AW.
+    EXPECT_EQ(role("CQ CWT K1ABC DE W1AW", "K1ABC", 1), Role::Named);
     EXPECT_TRUE(is_cq_event_word("CWT"));
     EXPECT_FALSE(is_cq_event_word("JOHN"));
 }
@@ -2448,6 +2518,7 @@ TEST(FormBars, TheDefaults) {
     EXPECT_EQ(d.form_whole_words, 1.0);
     EXPECT_EQ(d.keyword_report_signed, 1.0);
     EXPECT_EQ(d.form_rival_reported, 1.0);
+    EXPECT_EQ(d.cq_event_signed, 1.0);
     EXPECT_EQ(d.cq_max_gap_spaces, 10.0);
 }
 
@@ -3577,7 +3648,7 @@ TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
     EXPECT_NE(run("DE W4PM K ", 3)->row("W4PM"), nullptr);   // W4PMK: a sign-off
     EXPECT_NE(run("QRZ W6SX E ", 2)->row("W6SX"), nullptr);  // W6SXE: a stray E (KC2LRC-2's W6SX, RBN-confirmed)
     EXPECT_NE(run("DE N2ZQ T K ", 3)->row("N2ZQ"), nullptr); // N2ZQT: a stray T
-    // G4AOK: the whole word G4A and the next word, a join that covers it (CallReading::covers): no hold without readings of its own.
+    // G4AOK: the whole word G4A and the next word, a join that covers it (joined_covers): no hold without readings of its own.
     EXPECT_NE(run("DE G4A OK ", 3)->row("G4A"), nullptr);
     // The longer call on a carrier 50 Hz away is another station: each is reported at its own place.
     CallSearchConfig config;

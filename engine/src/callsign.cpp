@@ -881,12 +881,26 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         out.push_back(std::move(r));
     };
     // The role of a call in words [first, last): past its repeats on either side.
+    // Whether the words before index i are CQ and one contest or event word (ReadOptions::cq_event), past stray E and T.
+    const auto cq_event_before = [&](std::size_t i) {
+        if (options.cq_event == 0) return false;
+        while (i > 0 && tiny_word(words[i - 1].text)) --i;
+        if (i == 0 || !is_cq_event_word(words[i - 1].text)) return false;
+        return before(i - 1) == "CQ";
+    };
+    // The role from the words around; with nothing before it but CQ and an event word, signed (prev_outside: prev is the word
+    // before index i, not a piece of the same word).
+    const auto role_with = [&](std::string_view prev, std::string_view next, bool prev_outside, std::size_t i) {
+        const Role role = role_from(prev, next);
+        return role == Role::Unknown && prev_outside && cq_event_before(i) ? Role::Sender : role;
+    };
     const auto role_of = [&](const std::string& text, std::size_t first, std::size_t last) {
         std::size_t a = first;
         while (a > 0 && words[a - 1].text == text) --a;
         std::size_t b = last;
         while (b < words.size() && words[b].text == text) ++b;
-        return role_from(before(a), after(b));
+        const std::string_view prev = before(a), next = after(b);
+        return role_with(prev, next, true, a);
     };
     // Whether words [first, last) are in a QSO's frame (CallReading::qso_frame), past their repeats, which are a frame themselves.
     const auto frame_of = [&](const std::string& text, std::size_t first, std::size_t last) {
@@ -953,7 +967,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                     if (j == none || partner(j) != i) continue;
                     const std::size_t lo = std::min(i, j), hi = std::max(i, j) + 1;
                     const std::size_t at = out.size();
-                    emit(words[j].text, Reading::Stripped, i, i + 1, role_from(before(lo), after(hi)), false);
+                    emit(words[j].text, Reading::Stripped, i, i + 1, role_with(before(lo), after(hi), true, lo), false);
                     if (out.size() > at) {
                         out.back().paired = true;
                         out.back().qso_frame = true;  // sent twice
@@ -1014,7 +1028,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 const SenderMarks marks = cq_in_word(earlier, s.text, i);
                 for (const std::string& text : readings) {
                     const std::size_t before_emit = out.size();
-                    emit(text, how, i, i + 1, role_from(prev, next), twice);
+                    emit(text, how, i, i + 1, role_with(prev, next, a == 0, i), twice);
                     if (out.size() > before_emit) {
                         segmented = true;
                         out.back().qso_frame = qso_frame_from(prev, next, twice);
@@ -1038,11 +1052,12 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 if (!parse_call(pieces[k])) continue;
                 std::string_view prev = k > 0 ? std::string_view(pieces[k - 1]) : before(i);
                 std::string_view next = k + 1 < pieces.size() ? std::string_view(pieces[k + 1]) : after(i + 1);
+                const bool prev_outside = k == 0 || prev == pieces[k];
                 if (prev == pieces[k]) prev = before(i);
                 if (next == pieces[k]) next = after(i + 1);
                 const bool twice = pieces.size() >= 2 && ((k > 0 && pieces[k - 1] == pieces[k]) || (k + 1 < pieces.size() && pieces[k + 1] == pieces[k]));
                 const std::size_t before_emit = out.size();
-                emit(pieces[k], Reading::Glued, i, i + 1, role_from(prev, next), twice);
+                emit(pieces[k], Reading::Glued, i, i + 1, role_with(prev, next, prev_outside, i), twice);
                 if (out.size() > before_emit) {
                     out.back().qso_frame = qso_frame_from(prev, next, twice);
                     std::vector<std::string_view> earlier;
@@ -1057,9 +1072,10 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
             }
         }
         // A stray character on either end; both sides of the question stay, for the evidence to decide.
+        // An X in front is TU run onto the call when asked (ReadOptions::x_as_tu): T and U with no letter space are X.
         if (!lone_keyword && w.size() >= 4) {
             for (std::size_t n = 1; n <= 2 && n + 3 <= w.size(); ++n) {
-                if (!stray_start(w[n - 1])) break;
+                if (!stray_start(w[n - 1]) && !(options.x_as_tu != 0 && w[n - 1] == 'X')) break;
                 const std::string rest = w.substr(n);
                 const std::size_t before_emit = out.size();
                 if (parse_call(rest)) emit(rest, Reading::Stripped, i, i + 1, role_of(rest, i, i + 1));
@@ -1281,6 +1297,8 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.segment_alternatives = static_cast<int>(config_.segment_alternatives);
     options.costs = config_.segmentation;
     options.joined_periodic = static_cast<int>(config_.joined_periodic);
+    options.x_as_tu = static_cast<int>(config_.x_as_tu);
+    options.cq_event = static_cast<int>(config_.cq_event_signed);
     options.cq_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
     options.cq_after_call = static_cast<int>(config_.cq_after_call);
     options.join_longest = static_cast<int>(config_.join_longest);
@@ -1442,6 +1460,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             if (r.role != Role::Unknown && o.role == Role::Unknown) o.role = r.role;
             if (o.covers.empty() && !r.covers.empty()) o.covers = r.covers;
             o.word = o.word || in_word;
+            c.covers = c.covers || !r.covers.empty();
             const bool was_reported = c.reported;
             evaluate(c, freq_hz, r.end_s);
             after_reading(c, was_reported ? &o : nullptr, r.end_s);
@@ -1459,6 +1478,7 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     o.sender = r.role == Role::Sender;
     o.covers = r.covers;
     o.word = in_word;
+    c.covers = c.covers || !r.covers.empty();
     c.recent.push_back(o);
     while (!c.recent.empty() && r.end_s - c.recent.front().end_s > config_.window_s) c.recent.pop_front();
     if (config_.element_ratio > 0.0) carrier_add(c, freq_hz);
@@ -1751,6 +1771,24 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
         const double theirs = support(other, freq_hz, now_s, config_.variant_hz).points;
         if (theirs <= 0) continue;
         const int d = prefix ? 1 : distance;
+        // A transmission read as a fragment and as a joined reading that starts with it (CallSearchConfig::joined_covers).
+        double mine_vs = mine, theirs_vs = theirs;
+        if (config_.joined_covers != 0.0 && (c.covers || other.covers) && (c.base.starts_with(other.base) || other.base.starts_with(c.base))) {
+            const bool c_short = other.base.starts_with(c.base);
+            const auto [fragment_points, longer_points] = c_short ? covered_points(c, other, freq_hz, now_s) : covered_points(other, c, freq_hz, now_s);
+            double& fragment_vs = c_short ? mine_vs : theirs_vs;
+            double& longer_vs = c_short ? theirs_vs : mine_vs;
+            // 3: for the longer only when it has points of its own, outside the transmissions it covers; else as before.
+            const bool own = config_.joined_covers != 3.0 || longer_vs - longer_points >= config_.covers_own_points;
+            if (own) fragment_vs -= fragment_points;
+            if (config_.joined_covers == 2.0) {
+                longer_vs -= longer_points;
+                if (fragment_vs <= 0.0 && longer_vs <= 0.0) {
+                    mine_vs = mine;
+                    theirs_vs = theirs;
+                }
+            }
+        }
         // Two letters' difference only against a much better call.
         const double need = d >= 2 ? (short_pair ? config_.short_variant_ratio : config_.far_variant_ratio) : 1.0;
         // A listed call's points count known_rival_factor times against an unlisted call's.
@@ -1775,10 +1813,10 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             if (std::abs(a.first_s - b.first_s) <= 1.0) return a.made > b.made;
             return a.first_s < b.first_s;
         };
-        if (beats(other, theirs, c, mine)) {
+        if (beats(other, theirs_vs, c, mine_vs)) {
             held = true;
             if (!beaten) return true;  // only the answer is wanted
-        } else if (beaten && beats(c, mine, other, theirs)) {
+        } else if (beaten && beats(c, mine_vs, other, theirs_vs)) {
             if (other.reported) beaten->push_back(&other);
         }
     }
@@ -1811,7 +1849,7 @@ std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, co
                                                      bool covers, bool words_only) const {
     // The longer call's readings on the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its
     // longer call) in the window; with covers, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the
-    // fragment's word and the next word, left out of the longer's points.
+    // fragment's word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
     const auto in_window = [&](const Occurrence& o) { return std::abs(now_s - o.end_s) <= config_.window_s; };
     const auto counted = [&](const Occurrence& l) {
         return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && (!covers || l.covers != fragment.base) &&
@@ -1833,6 +1871,35 @@ std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, co
         if (!shared) fragment_own += f.points;
     }
     return {longer_points, fragment_own};
+}
+
+std::pair<double, double> CallSearch::covered_points(const Candidate& fragment, const Candidate& longer, double freq_hz, double now_s) const {
+    const auto counts = [&](const Occurrence& o) {
+        return std::abs(o.freq_hz - freq_hz) <= config_.variant_hz && std::abs(now_s - o.end_s) <= config_.window_s;
+    };
+    const auto one_transmission = [&](const Occurrence& f, const Occurrence& l) {
+        return l.covers == fragment.base && f.start_s < l.end_s && l.start_s < f.end_s && std::abs(f.freq_hz - l.freq_hz) <= config_.same_place_hz;
+    };
+    double fragment_points = 0.0, longer_points = 0.0;
+    for (const Occurrence& f : fragment.recent) {
+        if (!counts(f)) continue;
+        for (const Occurrence& l : longer.recent) {
+            if (counts(l) && one_transmission(f, l)) {
+                fragment_points += f.points;
+                break;
+            }
+        }
+    }
+    for (const Occurrence& l : longer.recent) {
+        if (l.covers != fragment.base || !counts(l)) continue;
+        for (const Occurrence& f : fragment.recent) {
+            if (counts(f) && one_transmission(f, l)) {
+                longer_points += l.points;
+                break;
+            }
+        }
+    }
+    return {fragment_points, longer_points};
 }
 
 void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {

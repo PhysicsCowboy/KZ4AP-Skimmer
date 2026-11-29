@@ -143,10 +143,10 @@ struct CallReading {
     double margin_nats = kUnknownMargin;
     static constexpr double kUnknownMargin = -1.0;
     // A joined reading whose first word is a call by itself (K4VR T: K4VRT, its first word K4VR): that call's base, the fragment the
-    // same transmission also gives as a whole word (CallSearchConfig::extension_ratio's carrier points leave such joins out); empty
-    // otherwise, and when the words after it are only K and R, sign-offs and rogers far more often than a call's last letters.
+    // same transmission also gives as a whole word (CallSearchConfig::joined_covers); empty otherwise, and when the words after it
+    // are only K and R, sign-offs and rogers far more often than a call's last letters.
     std::string covers;
-    // A stripped reading's characters taken off the front (EIK0HBN: EI); empty for any other reading.
+    // A stripped reading's characters taken off the front (EIK0HBN: EI; XW3RJ: X); empty for any other reading.
     std::string stripped_front;
     // In a call's place in an ordinary QSO: DE right before it or right after it, or the same word right before or after it (sent
     // twice); a sign-off after it alone is none. Past its repeats and stray E, T, I. Written to the reading log only (kz4ap-calls
@@ -234,6 +234,13 @@ struct ReadOptions {
     // shorter than the call over at least two periods and the whole call (L 9 6LL 9 6LL: L96LL; 5RE 5RE: 5RE5RE): periodic text, no
     // call, as in segment_word. A call sent twice (N 5 JJ N 5 JJ) has the call's own period and stays. Heuristic (call-form-1).
     int joined_periodic = 0;
+    // When not 0, an X in front of a call is also read as TU run onto it, a stripped reading (XW3RJ: W3RJ, 0.5 point), as a stray
+    // E, T or I is: T (-) and U (..-) with their letter space lost are X (-..-) (derived), and TU before his own call ends a
+    // runner's every QSO in a contest. The half point is stripped_points, a heuristic; chosen by measurement (call-arb-1).
+    int x_as_tu = 0;
+    // When not 0, a call after CQ and one contest or event word (is_cq_event_word: CQ CWT K5NN, CQ SST W1AW, CQ SKCC N1MM) has the role
+    // Sender, as after CQ itself: the station calling CQ in the event. A heuristic (calls-list-1's review).
+    int cq_event = 0;
     // When above 0, a call whose frame has a gap between its words longer than this many word spaces (7 dits each, the dit the call's
     // word's length over its length in dits) is not the CQ's sender (CallReading::cq; review of cq-flag-1). 0 off. A heuristic.
     double cq_max_gap_spaces = 0.0;
@@ -410,12 +417,25 @@ struct CallSearchConfig {
     // never left out of its own pooled support by a weaker rival. Without it, on the 2026-11-18 CWT, E5EB (never reported) held
     // G5EB and junk candidates of these forms held S58M and others. Heuristic (calls-list-1's review; appendix A.12).
     double form_rival_reported = 1.0;
+    // ReadOptions::cq_event.
+    double cq_event_signed = 1.0;
     // ReadOptions::joined_periodic; on since call-form-1.
     double joined_periodic = 1.0;
-    // Points the longer call needs on the carrier for the extension and element rules (extension_ratio, element_ratio): more than
-    // one reading, two joined ones at least (1.5). Heuristic, from the rule of call-arb-1 that first used it (its review: above 0,
-    // any one reading of the longer call took a real call's transmissions; at 1.0, one whole word still did, the reviewer's probe
-    // W1AW T against one QRZ W1AWT).
+    // ReadOptions::x_as_tu; on since call-arb-1: on the 2026-11-18 CWT W3RJ (116 RBN skimmers) was withdrawn for XW3RJ (2), its
+    // TU W3RJ run together, and listed again only at 3 455 s on 40 m.
+    double x_as_tu = 1.0;
+    // A transmission read both as a fragment's whole word and as a joined reading that starts with it (K4VR T: K4VR at 1 point,
+    // K4VRT at joined_points; CallReading::covers) counts, in the comparison of the two calls as near variants (held_at), 3, the
+    // default: for the longer only, the fragment's occurrence left out, when the longer has points of its own at this place
+    // outside the transmissions it covers, else for both; 1: for the longer only, always; 2: for neither, unless neither then has
+    // any points, when both count; 0: for both, each at its points (the fragment wins every such transmission, 1 against 0.75).
+    // The report test is unchanged. Heuristic, chosen by measurement (call-arb-1): 1 lost window-confirmed calls read with a stray
+    // letter after them (W6SX E, HC5A M), and covering a shorter joined reading too (K 4VR T) lost more (HB9T, KZ8R, K8BZ).
+    double joined_covers = 3.0;
+    // Points the longer call needs at the place outside the transmissions it covers for joined_covers 3 to take them: more than
+    // one reading, two joined ones at least (1.5). Heuristic (review of call-arb-1: above 0, any one reading of the longer call took
+    // a real call's transmissions; at 1.0, one whole word still did, the reviewer's probe W1AW T against one QRZ W1AWT). Also the
+    // extension and element rules' bar on the longer call's points (extension_ratio, element_ratio).
     double covers_own_points = 1.5;
     // Points an unlisted call of three characters (one letter, a digit, one letter: a 1x1, N4A, W6S, K1A; is_short_call) needs to
     // be reported, as pooled or local points are tested: short_points_signed when some occurrence counted had the role Sender (DE
@@ -509,7 +529,7 @@ struct CallSearchConfig {
     // transmissions where the two readings differ, ties to L: derived for equal chances of a tail lost (a fade, a reading before the
     // last letter, a word space inside the call) and of letters added that make a longer call; the chances are not measured.
     double extension_ratio = 1.0;
-    // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X (-..-) is T and U: when not 0, a word with a `$` in
+    // A `$` (...-..-) is V and U (...- ..-) with their letter space lost, as an X is T and U (x_as_tu): when not 0, a word with a `$` in
     // it (KC1Y$, which ends the word KC1Y) is also read with the `$` as V U, each such reading stripped (stripped_points); at 2 also as
     // S X (... -..-), its other split into two letters. The `$` only: a heuristic (A.12).
     double merged_split = 1.0;
@@ -668,6 +688,7 @@ private:
         bool framed = false;
         bool cq = false;  // CallRow::cq
         bool de = false;  // CallRow::de
+        bool covers = false;  // some occurrence covers a fragment (Occurrence::covers)
         // Its form's marks (ParsedCall): the forms with their own bar when unlisted (CallSearchConfig::unusual_form and the like).
         bool special = false;
         bool unusual = false;
@@ -742,6 +763,10 @@ private:
     // Whether a better-supported near variant holds the call back at this place (CallSearchConfig::variant_hz); the reported calls
     // it beats here added to beaten, when given (then every rival is weighed, not only up to the first that holds it).
     bool held_at(const Candidate& candidate, double freq_hz, double now_s, std::vector<Candidate*>* beaten);
+    // The points, within variant_hz of this place and window_s of now_s, of the fragment's occurrences that a joined occurrence of
+    // the longer call covers (one transmission: they overlap in time within same_place_hz), and of those covering occurrences
+    // (CallSearchConfig::joined_covers).
+    std::pair<double, double> covered_points(const Candidate& fragment, const Candidate& longer, double freq_hz, double now_s) const;
     // The call's support over the whole band (CallSearchConfig::pool_places): its occurrences within window_s of now_s, one per
     // transmission, leaving out those at places where it is held.
     // weigh: a contained occurrence weighed down (truncation_evidence); false, as if no call contained it.
