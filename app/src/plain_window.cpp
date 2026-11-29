@@ -211,6 +211,8 @@ bool PlainWindow::open_file(const QString& path) {
             RecordingOptions{.mirror = tuning.lower_sideband, .input = RecordingInput::Audio, .audio_channel = std::max(0, bar_->channel())});
         source->set_speed(automation_.speed);
         stop_all();
+        capture_.reset();
+        device_.clear();
         file_ = path;
         startup_.start.recording_folder = QFileInfo(path).absolutePath().toStdString();
         start_stream(std::move(source), tuning, false);
@@ -246,6 +248,7 @@ bool PlainWindow::start_sound_card() {
     }
     const SoundCardInput::Opened& o = std::get<SoundCardInput::Opened>(opened);
     capture_ = o.capture;
+    file_.clear();
     device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(bar_->channel())).toLower())
                   .arg(o.format.rate / 1000.0);
     live_ = true;
@@ -455,7 +458,7 @@ void PlainWindow::write_report(const StreamStatus& status) {
     QTextStream out(&file);
     out << "window: plain decoder\n";
     out << "decoder: " << QString::fromStdString(decoder_name_) << "\n";
-    out << "input: " << (live_ || capture_ ? QStringLiteral("receiver audio (sound card): %1").arg(device_) : QStringLiteral("receiver audio (file): %1").arg(QDir::toNativeSeparators(file_))) << "\n";
+    out << "input: " << (capture_ ? QStringLiteral("receiver audio (sound card): %1").arg(device_) : QStringLiteral("receiver audio (file): %1").arg(QDir::toNativeSeparators(file_))) << "\n";
     out << "receiver_passband_hz: " << tuning_.passband_lo_hz << "," << tuning_.passband_hi_hz << "\n";
     out << "receiver_pitch_hz: " << tuning_.pitch_hz << "\n";
     out << "receiver_sideband: " << (tuning_.lower_sideband ? "lsb" : "usb") << "\n";

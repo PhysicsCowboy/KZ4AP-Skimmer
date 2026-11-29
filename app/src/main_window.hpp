@@ -57,7 +57,8 @@ struct TransportStep {
     // gain=DB,STATE, record=PATH, stoprecord, shot=PATH (a picture of the window now), mode=decoder or mode=skimmer, list=all or
     // list=signed, known=PATH (a known-call list), noknown, download (presses Download MASTER.SCP), follow=KHZ (the one-signal pane
     // follows the track nearest that frequency, as a click on a call there does: kHz as the track list shows it), listen=on or
-    // listen=off (the Listen box), pitch=HZ, width=HZ, volume=DB (the listening controls)
+    // listen=off (the Listen box), pitch=HZ, width=HZ, volume=DB (the listening controls), audio and audiostop (start and stop receiver
+    // audio from the sound device the controls name)
     QString action;
 };
 

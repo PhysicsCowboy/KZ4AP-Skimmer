@@ -1,7 +1,8 @@
 # KZ4AP Skimmer user guide
 
 `kz4ap-skimmer` shows a band as a waterfall and decodes every CW signal on it,
-from an I/Q recording or a live SDRplay radio (receive only). Building it is
+from an I/Q recording or a live SDRplay radio (receive only), or a receiver's
+audio from a sound card or a WAV file ("Receiver audio" below). Building it is
 described in [developing.md](developing.md). On Windows the program is
 `build\windows\app\Release\kz4ap-skimmer.exe`; on Linux
 `build/linux/app/kz4ap-skimmer`.
@@ -13,7 +14,8 @@ radio's serial number in **Radio serial** and press **Start radio**.
 
 ## The window
 
-- **Waterfall.** The whole span of the recording or radio. A marker above it
+- **Waterfall.** The whole span of the recording or radio (on receiver audio,
+  the receiver's passband). A marker above it
   shows each signal the program is following. **Auto floor** holds the color
   scale's floor 5 dB below the median bin power; **Range** sets the scale's
   span in dB above the floor.
@@ -113,13 +115,14 @@ passband** set it up:
 
 Press **Start receiver audio**. Every signal in the passband is decoded as on
 the SDR, and in skimmer mode its calls are listed at RF = dial + (audio −
-pitch) on USB, dial − (audio − pitch) on LSB. The waterfall shows the analytic
-signal's whole ±24 kHz, with the receiver's audio in 0.3 to 3 kHz of it (on LSB
-mirrored, so that RF still rises to the right). A WAV file opened with **Open...**
+pitch) on USB, dial − (audio − pitch) on LSB. The waterfall shows the
+receiver's passband and 100 Hz beyond each edge, RF rising to the right on
+either sideband, in kHz when the dial is known (else in audio Hz, negated on
+LSB). A WAV file opened with **Open...**
 that has one channel is read as receiver audio with the same settings. A
 change of passband, pitch, sideband or dial starts the stream afresh. The line
 beside the button names the device, its channel and rate, and any audio lost
-because the computer fell behind (each gap about 4 s).
+because the computer fell behind (each gap 4 to 6 s).
 
 Receiver audio and the SDR share the one antenna, so the program never runs
 both: **Start receiver audio** is refused while the radio runs, in any of the

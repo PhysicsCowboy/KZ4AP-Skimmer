@@ -810,7 +810,8 @@ A receiver's audio output, as a sound card records it, decoded by the same chain
    its reason. Receiver audio and the SDR never run at once in the program (the owner, 2026-11-28: "We can't do receiver audio
    while you use the SDR, I only have the one antenna."; `LiveInputs`).
 10. **The plain decoder's window** (`plain_decoder.hpp`): the engine as above; a waterfall of the passband ±100 Hz (`kPassbandMarginHz`),
-   bins in audio order on either sideband; one to three text panes (`kMaxPlainPanes`), each a SignalFollow; the first, on
+   bins in audio order on either sideband (the skimmer's window shows the same on receiver audio, in the engine's order, so that RF
+   rises to the right; display only); one to three text panes (`kMaxPlainPanes`), each a SignalFollow; the first, on
    automatic, follows the live row nearest the pitch (p, or −p on the lower sideband) within **250 Hz** (`kNearPitchHz`), and moves
    to another only if that one is nearer the pitch by more than **50 Hz** (`kSwitchMarginHz`) or its own has ended or left the
    250 Hz.
