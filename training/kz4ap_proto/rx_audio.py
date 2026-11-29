@@ -33,7 +33,10 @@ def _report_value(lines, key: str):
 
 
 def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args: tuple = ()) -> dict:
-    """The app's report on one recording, the pane's text scored; written to out/<name>.result.json."""
+    """The app's report on one recording, the pane's text scored; written to out/<name>.result.json. A stereo recording's channel
+    (the manifest's "channel", left or right) is passed as --audio-channel."""
+    if rec.get("channel") in ("left", "right"):
+        app_args = (*app_args, "--audio-channel", rec["channel"])
     wav = suite / rec["wav"]
     report = out / f"{rec['name']}.report.txt"
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}

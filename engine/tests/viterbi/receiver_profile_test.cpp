@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <array>
 #include <functional>
 #include <utility>
 #include <random>
@@ -322,4 +323,63 @@ TEST(ReceiverProfile, AStationsOwnKeyingDoesNotLiftItsNoise) {
     }
     EXPECT_NEAR(10.0 * std::log10(hiss.noise_density_fs2_per_hz(a - kFft / 2) * kEnbwHz / kIn), 0.0, 1.0);
     EXPECT_NEAR(10.0 * std::log10(hiss.level_fs2(a) / kIn), 0.0, 1.0);
+}
+
+namespace {
+
+// Transmitting (the owner, 2026-11-29: the receiver's audio then carries the sidetone): from 10 s for `over_s`, semi break-in mutes
+// the receiver (every bin at the card's floor) but for the sidetone keyed at the pitch, 40 dB over the receiver's noise per bin; QSK
+// mutes it only during the key-downs, its noise back in the key-ups. A 300 Hz filter 70 dB above its surroundings, a station
+// keyed at 650 Hz while receiving. Returns N0 and the floor at the station 1.5 s and 4 s after reception resumes, dB re its noise.
+std::array<double, 4> transmitting(double over_s, bool qsk) {
+    constexpr double kIn = 1e-6, kOut = 1e-13;
+    const int station = bin_of(650.0), pitch = bin_of(600.0);
+    HissEstimator hiss(kRate, kFft, config());
+    hiss.set_band(100.0, 3000.0);
+    hiss.set_receiver_profile(ReceiverProfileConfig{});
+    std::mt19937 rng(51);
+    std::exponential_distribution<double> exp1(1.0);
+    const double back = 10.0 + over_s;
+    std::array<double, 4> out{};
+    for (double t = 0.0; t < back + 4.0; t += kHopS) {
+        const bool sending = t >= 10.0 && t < back;
+        const bool key_down = sending && std::fmod(t - 10.0, 0.20) < 0.10;  // the sidetone: 12 WPM dots
+        const bool muted = sending && (!qsk || key_down);
+        SpectrumFrame f;
+        f.power_fs2.resize(kFft);
+        f.power_db.resize(kFft);
+        for (int k = 0; k < kFft; ++k) {
+            double p = (muted ? kOut : filter_noise(k, kIn, kOut)) * exp1(rng);
+            if (key_down && std::abs(k - pitch) <= 1) p += (k == pitch ? 1e-2 : 2.5e-3);
+            if (!sending && k == station) p += keyed(t, 1e-4);
+            f.power_fs2[static_cast<std::size_t>(k)] = static_cast<float>(p);
+            f.power_db[static_cast<std::size_t>(k)] = static_cast<float>(10.0 * std::log10(p + 1e-20));
+        }
+        hiss.push(f);
+        for (const auto [after, at] : {std::pair{1.5, 0}, std::pair{4.0, 2}}) {
+            if (out[static_cast<std::size_t>(at)] == 0.0 && t >= back + after) {
+                out[static_cast<std::size_t>(at)] = 10.0 * std::log10(hiss.noise_density_fs2_per_hz(station - kFft / 2) * kEnbwHz / kIn);
+                out[static_cast<std::size_t>(at) + 1] =
+                    10.0 * std::log10(std::max(hiss.level_fs2(station), hiss.own_floor_fs2(station)) / kIn);
+            }
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+// Semi break-in (15 s and 60 s overs): the sidetone's key-ups are silence and its key-downs are bridged (stage 1b), so nothing of
+// the transmission is learned: N0 and the floor at a station read its noise 1.5 s after reception resumes (within 2 dB), and the
+// sidetone leaves no own floor behind. QSK (the noise back between the elements): the shape changes and is learned afresh when
+// reception resumes, N0 and the floor right within 4 s (2 dB).
+TEST(ReceiverProfile, ASidetoneWhileTransmittingIsNotLearned) {
+    for (const double over_s : {15.0, 60.0}) {
+        const auto semi = transmitting(over_s, false);
+        EXPECT_NEAR(semi[0], 0.0, 2.0) << "semi break-in, " << over_s << " s: N0 at 1.5 s";
+        EXPECT_NEAR(semi[1], 0.0, 2.0) << "semi break-in, " << over_s << " s: floor at 1.5 s";
+    }
+    const auto qsk = transmitting(20.0, true);
+    EXPECT_NEAR(qsk[2], 0.0, 2.0) << "QSK: N0 at 4 s";
+    EXPECT_NEAR(qsk[3], 0.0, 2.0) << "QSK: floor at 4 s";
 }

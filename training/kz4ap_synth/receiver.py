@@ -49,8 +49,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .generate import DEFAULT_NOISE_SIGMA, D17_EDGES, Sender, generate, labels, plan_intervals, qso_spec, signal_end_s, \
-    station_labels
+from .generate import DEFAULT_NOISE_SIGMA, D17_EDGES, Sender, amplitude_for_snr, generate, keying_envelope, labels, \
+    plan_intervals, qso_spec, signal_end_s, station_labels
 from .jitter import Cells, pick
 from .keying import draw_imbalance_dits
 from .messages import ragchew, random_operator
@@ -80,6 +80,7 @@ class ReceiverSpec:
     decay_s: float = 0.1             # AGC decay time constant, s (heuristic)
     threshold_db: float = 2.0        # AGC threshold, dB re the rms of the noise the filter passes (heuristic, calibrated below)
     ratio: float = 10.0              # AGC compression above the threshold, dB in per dB out (heuristic)
+    order: int = RX_FILTER_ORDER     # the low-pass prototype's order: 2 x order poles (2: slow skirts)
 
     def edges_hz(self) -> tuple[float, float]:
         if self.filter_kind == "ssb":
@@ -98,7 +99,7 @@ def filter_response(freqs_hz: np.ndarray, rx: ReceiverSpec, fs: int = RX_RATE) -
     warp = lambda f: 2.0 * fs * np.tan(np.pi * np.asarray(f, dtype=float) / fs)  # bilinear prewarping, rad/s
     w_lo, w_hi = warp(lo), warp(hi)
     w0_sq, bw = w_lo * w_hi, w_hi - w_lo
-    n = RX_FILTER_ORDER
+    n = rx.order
     poles = np.exp(1j * np.pi * (2 * np.arange(1, n + 1) + n - 1) / (2 * n))  # the prototype's, left half-plane
     s = 1j * warp(np.clip(freqs_hz, 1e-9, fs / 2 * (1 - 1e-9)))
     sp = (s * s + w0_sq) / (bw * s)
@@ -158,6 +159,20 @@ def receiver_audio(signals, rx: ReceiverSpec, duration_s: float, seed: int, fs: 
         filtered = filtered * _agc_gain(envelope, rx, threshold, fs)
     noise_500 = REAL_NOISE_SIGMA * math.sqrt(2.0 * 500.0 / fs)  # rms of the band's noise in 500 Hz, FS (derived)
     return filtered * (10 ** (NOISE_DBFS_500 / 20.0) / noise_500)
+
+
+def write_wav_channels(path, channels: list, fs: int = RX_RATE) -> int:
+    """16-bit PCM of one or more channels (FS each), rounded and clipped at full scale; returns the clipped samples."""
+    data = np.stack(channels, axis=1) if len(channels) > 1 else channels[0][:, None]
+    scaled = np.round(data * 32768.0)
+    clipped = int(np.count_nonzero((scaled > 32767) | (scaled < -32768)))
+    pcm = np.clip(scaled, -32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(len(channels))
+        w.setsampwidth(2)
+        w.setframerate(fs)
+        w.writeframes(pcm.tobytes())
+    return clipped
 
 
 def write_mono_wav(path, audio: np.ndarray, fs: int = RX_RATE) -> int:
@@ -277,6 +292,149 @@ def rx_silence_suite(seed: int = 1) -> list[RxRecording]:
     return out
 
 
+# --- RX3: receivers of every kind, and the operator's own sending (rx-audio-2, after the owner's 2026-11-29 notes: "this program
+# should be flexible enough to deal with any potential receiver"; "I always operate QSK"; his line out carries the sidetone). Each
+# QSO is three overs: the other station, the operator's own over, the other station again. The operator's over reaches the audio
+# only as the receiver's sidetone (a clean tone at the pitch, after the receiver's filter and AGC), the receiver muted during his
+# key-downs (QSK, the main case) or for the whole over (semi break-in); with no sidetone his over is not in the audio and not in the
+# reference. Values drawn over ranges; the K3's (his file's) calibration is one point within them (labeled where used).
+RX3_FILTERS = ("cw", "cw-slow", "ssb")            # 8-pole CW, 4-pole CW (slow skirts), 4-pole SSB
+RX3_CW_WIDTH = Cells((100.0, 500.0), "log", "Hz")
+RX3_AGCS = ("off", "on")
+RX3_ATTACK = Cells((0.001, 0.010), "log", "s")
+RX3_DECAY = Cells((0.05, 1.0), "log", "s")
+RX3_THRESHOLD = Cells((0.0, 10.0), "linear", "dB re the in-filter noise rms")
+RX3_SIDETONES = ("qsk", "semi", "none")
+RX3_SIDETONE_LEVEL = Cells((-20.0, 20.0), "linear", "dB re the other station's key-down")
+RX3_SNR_CELLS = Cells((0.0, 12.0, 24.0, 36.0), "linear", "dB SNR in 500 Hz")
+RX3_LINE = Cells((-50.0, -10.0), "linear", "dBFS rms of the whole recording")
+RX3_CHANNELS = ("mono", "left", "right")
+
+
+def _rx3_qso(rng, snr_cell: int, filter_kind: str, agc: str, sidetone: str):
+    a, b = random_operator(rng), random_operator(rng)
+    snr, d_snr = pick(RX3_SNR_CELLS, snr_cell, rng)
+    speeds = [pick(RX_SPEED_CELLS, int(rng.integers(1, len(RX_SPEED_CELLS) + 1)), rng) for _ in range(2)]
+    styles = [RX_STYLES[int(rng.integers(2))] for _ in range(2)]
+    imbalances = [round(draw_imbalance_dits(rng), 3) for _ in range(2)]
+    jitter, d_jitter = pick(RX_PITCH_JITTER, 1, rng)
+    rx = ReceiverSpec(filter_kind="ssb" if filter_kind == "ssb" else "cw", order=4 if filter_kind == "cw" else 2)
+    design = {"group": "RX3", "s500_db": d_snr, "speed_wpm": speeds[0][1], "operator_speed_wpm": speeds[1][1],
+              "keying": styles[0], "operator_keying": styles[1], "pitch_jitter_hz": d_jitter, "filter": filter_kind, "agc": agc,
+              "sidetone": sidetone}
+    if rx.filter_kind == "cw":
+        width, design["cw_width_hz"] = pick(RX3_CW_WIDTH, 1, rng)
+        rx.bandwidth_hz = round(width, 1)
+    if agc == "on":
+        rx.agc = "on"
+        attack, design["agc_attack_s"] = pick(RX3_ATTACK, 1, rng)
+        decay, design["agc_decay_s"] = pick(RX3_DECAY, 1, rng)
+        threshold, design["agc_threshold_db"] = pick(RX3_THRESHOLD, 1, rng)
+        rx.attack_s, rx.decay_s, rx.threshold_db = round(attack, 5), round(decay, 4), round(threshold, 2)
+    level, design["sidetone_db"] = pick(RX3_SIDETONE_LEVEL, 1, rng)
+    line, design["line_dbfs"] = pick(RX3_LINE, 1, rng)
+    channel = RX3_CHANNELS[int(rng.integers(3))]
+    design["channel"] = channel
+    caller = round(RX_PITCH_HZ + jitter, 1)
+    senders = [Sender(a.call, round(speeds[0][0], 2), styles[0], imbalances[0]),
+               # the operator: at the pitch exactly (his sidetone), never through the receiver (-300 dB there)
+               Sender(b.call, round(speeds[1][0], 2), styles[1], imbalances[1], offset_hz=round(RX_PITCH_HZ - caller, 1),
+                      relative_db=-300.0)]
+    overs = ragchew(rng, a, b)[2:5]
+    spec = qso_spec(overs, senders, caller, round(snr, 2), 1.0, tag=f"{filter_kind}, AGC {agc}, sidetone {sidetone}",
+                    turn_s=RX_TURN_S, **D17_EDGES, design=design)
+    return spec, rx, design, round(level, 2), round(line, 2), channel
+
+
+def rx3_suite(seed: int = 3) -> list:
+    """Every (filter, AGC, sidetone, S500 cell) cell once: 3 x 2 x 3 x 3 = 54 QSOs; the CW width, AGC times and threshold, sidetone
+    level, line level and channel drawn within their ranges."""
+    out = []
+    for f_i, filter_kind in enumerate(RX3_FILTERS):
+        for a_i, agc in enumerate(RX3_AGCS):
+            for s_i, sidetone in enumerate(RX3_SIDETONES):
+                for snr_cell in RX3_SNR_CELLS.numbers:
+                    rng = np.random.default_rng([seed, 94, f_i, a_i, s_i, snr_cell])
+                    spec, rx, design, level, line, channel = _rx3_qso(rng, snr_cell, filter_kind, agc, sidetone)
+                    noise_seed = 20_000_000 + 1_000_000 * seed + 10_000 * f_i + 1000 * a_i + 100 * s_i + snr_cell
+                    end = signal_end_s(spec, plan_intervals([spec], noise_seed)[0])
+                    rec = RxRecording(f"RX3-s{seed}-{filter_kind}-{agc}-{sidetone}-c{snr_cell}", noise_seed, round(end + 3.0, 1), rx,
+                                      [spec], design)
+                    rec.sidetone = (sidetone, level)
+                    rec.line_dbfs = line
+                    rec.channel = channel
+                    out.append(rec)
+    return out
+
+
+def _operator_audio(rec, n: int, fs: int = RX_RATE):
+    """The operator's keying (0..1 at each sample, his over's own envelope) and its span, from the QSO's plan."""
+    spec = rec.specs[0]
+    plan = plan_intervals(rec.specs, rec.noise_seed)[0]
+    env = np.zeros(n)
+    span = None
+    for (on, off), k in zip(plan.transmissions, plan.senders):
+        if k != 1:
+            continue
+        part = [iv for iv in plan.intervals if on <= iv[0] and iv[1] <= off]
+        env += keying_envelope(part, spec.start_s, n, fs, spec.edge_s, placement=spec.edge_placement)
+        span = (spec.start_s + on, spec.start_s + off)
+    return np.clip(env, 0.0, 1.0), span
+
+
+def rx3_audio(rec, fs: int = RX_RATE) -> list:
+    """RX3's channels: the receiver's line output (receiver_audio, the operator silent in it), muted for his key-downs (QSK) or his
+    whole over (semi break-in), his sidetone added at the pitch, the card's floor, then the whole set to its line level; for a stereo
+    channel the other one is another receiver's noise (a sub receiver) at the same level."""
+    spec = rec.specs[0]
+    n = int(round(rec.duration_s * fs))
+    audio = receiver_audio(rec.specs, rec.rx, rec.duration_s, rec.noise_seed, fs)
+    env, span = _operator_audio(rec, n, fs)
+    mode, level_db = rec.sidetone
+    t = np.arange(n) / fs
+    if span is not None:
+        mute = env.copy() if mode in ("qsk", "none") else ((t >= span[0] - 0.05) & (t <= span[1] + 0.3)).astype(float)
+        audio = audio * (1.0 - mute)
+        if mode != "none":
+            # the other station's key-down amplitude in the line output (before any AGC): the generator's complex amplitude, which
+            # the real part keeps, times the output's scale (derived)
+            a_other = amplitude_for_snr(spec.snr_db, fs) * (10 ** (NOISE_DBFS_500 / 20.0) / (REAL_NOISE_SIGMA * math.sqrt(2.0 * 500.0 / fs)))
+            audio = audio + a_other * 10 ** (level_db / 20.0) * env * np.cos(2.0 * np.pi * RX_PITCH_HZ * t)
+    sigma = math.sqrt(10 ** (CARD_FLOOR_DB_PER_HZ / 10.0) * fs / 2.0)
+    audio = audio + sigma * np.random.default_rng([rec.noise_seed, 78]).standard_normal(n)
+    rms = float(np.sqrt(np.mean(audio ** 2)))
+    audio = audio * (10 ** (rec.line_dbfs / 20.0) / max(rms, 1e-12))
+    if rec.channel == "mono":
+        return [audio]
+    other = np.random.default_rng([rec.noise_seed, 79]).standard_normal(n) * float(np.sqrt(np.mean(audio ** 2)))
+    return [audio, other] if rec.channel == "left" else [other, audio]
+
+
+def write_rx3_suite(recordings: list, out_dir: Path, only: str | None = None) -> None:
+    """RX3's WAVs (mono or stereo), labels (the operator's over in the reference only when his sidetone is in the audio) and
+    manifest (with each recording's channel)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for rec in recordings:
+        wav = out_dir / f"{rec.name}.wav"
+        entries.append({"name": rec.name, "group": "RX3", "oracle": False, "wav": wav.name, "labels": wav.with_suffix(".json").name,
+                        "station_labels": None, "receiver": asdict(rec.rx), "channel": rec.channel})
+        if only is not None and not re.search(only, rec.name):
+            continue
+        clipped = write_wav_channels(wav, rx3_audio(rec))
+        lab = labels(rec.specs, RX_RATE, rec.duration_s, seed=rec.noise_seed)
+        sig = lab["signals"][0]
+        if rec.sidetone[0] == "none":
+            sig["transmissions"] = [tx for tx in sig["transmissions"] if tx["sender_index"] != 1]
+            sig["text"] = " ".join(tx["text"] for tx in sig["transmissions"])
+        extra = {"recording": rec.name, "group": "RX3", "oracle": False, "receiver": asdict(rec.rx), "receiver_audio": True,
+                 "clipped_samples": clipped, "sidetone": {"mode": rec.sidetone[0], "level_db": rec.sidetone[1]},
+                 "line_dbfs": rec.line_dbfs, "channel": rec.channel}
+        wav.with_suffix(".json").write_text(json.dumps({**lab, **extra}, indent=2) + "\n")
+        print(f"wrote {wav.name} ({rec.duration_s:.0f} s{', %d clipped' % clipped if clipped else ''})")
+    (out_dir / "manifest.json").write_text(json.dumps({"suite": "rx3", "recordings": entries}, indent=2) + "\n")
+
+
 def write_rx_suite(recordings: list[RxRecording], out_dir: Path, only: str | None = None) -> None:
     """Each recording's WAV, its labels (one per QSO: the plain decoder's pane is scored against the whole QSO) and its
     labels per station, with the receiver recorded in both; and manifest.json."""
@@ -313,7 +471,11 @@ def main(argv=None) -> None:
     parser.add_argument("--per-cell", type=int, default=2)
     parser.add_argument("--only", default=None, help="a regular expression: write only the recordings it matches")
     parser.add_argument("--silence", action="store_true", help="the silence group (rx_silence_suite) instead")
+    parser.add_argument("--rx3", action="store_true", help="RX3, receivers of every kind and the operator's sidetone, instead")
     args = parser.parse_args(argv)
+    if args.rx3:
+        write_rx3_suite(rx3_suite(args.seed), args.out, args.only)
+        return
     recs = rx_silence_suite(args.seed) if args.silence else rx_suite(args.seed, args.per_cell)
     write_rx_suite(recs, args.out, args.only)
 

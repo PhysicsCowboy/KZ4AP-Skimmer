@@ -84,3 +84,25 @@ def test_the_silence_group_mutes_each_turnover():
         for (start, end), (_, off), (on, _) in zip(r.mutes, tx, tx[1:]):
             assert off < start < end < on
             assert abs((end - start) - r.design["silence_s"]) < 0.01
+
+
+def test_rx3_spans_receivers_and_the_operators_sidetone(tmp_path):
+    import wave as wavmod
+    from kz4ap_synth.receiver import RX3_LINE, rx3_suite, write_rx3_suite
+    recs = rx3_suite(seed=3)
+    assert len(recs) == 3 * 2 * 3 * 3
+    assert len({(r.design["filter"], r.design["agc"], r.design["sidetone"], r.design["s500_db"]["cell"]) for r in recs}) == 54
+    assert {r.channel for r in recs} == {"mono", "left", "right"}
+    for r in recs:
+        assert RX3_LINE.edges[0] <= r.line_dbfs <= RX3_LINE.edges[1]
+        assert r.specs[0].senders[1].relative_db == -300.0  # the operator never through the receiver
+        if r.rx.filter_kind == "cw":
+            assert 100.0 <= r.rx.bandwidth_hz <= 500.0
+    one = [r for r in recs if r.design["sidetone"] == "none" and r.channel != "mono"][0]
+    one.duration_s = 20.0  # a short piece: the labels and the channels, not the decode
+    write_rx3_suite([one], tmp_path)
+    lab = json.loads((tmp_path / f"{one.name}.json").read_text())
+    assert all(tx["sender_index"] != 1 for tx in lab["signals"][0]["transmissions"])  # no sidetone: not in the reference
+    with wavmod.open(str(tmp_path / f"{one.name}.wav")) as w:
+        assert w.getnchannels() == 2
+    assert json.loads((tmp_path / "manifest.json").read_text())["recordings"][0]["channel"] == one.channel

@@ -171,6 +171,7 @@ struct ReceiverProfileConfig {
     double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1b)
     double silence_contrast_db = 10.0;  // dB re the band's lowest noise: in silence no bin's average stands over it (stage 1b)
     double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1b)
+    double bridge_s = 0.5;      // s: frames this soon after a silent one are held too (a sidetone's key-downs; stage 1b)
     double mismatch_s = 1.0;    // s: the time constant of each bin's share of frames under its S (stage 1d)
     int mismatch_bins = 4;      // bins: mismatched bins that make the profile start afresh (stage 1d)
     double own_factor = 0.5;    // c: the detector's own floor c S(k) (own_floor_fs2)
@@ -273,6 +274,8 @@ private:
     double profile_hit_alpha_ = 0.0;         // the key-down share's step, hop / time_s
     double profile_below_alpha_ = 0.0;       // the share under S's step, 1 - e^(-hop / mismatch_s)
     double silence_contrast_ = 10.0;         // 10^(silence_contrast_db / 10)
+    std::int64_t silence_bridge_frames_ = 0; // bridge_s in frames
+    std::int64_t since_silent_ = 0;          // frames since the last silent one
     std::vector<double> profile_noise_;      // S_n(k), FS^2: the profile as the noise's (stage 1c)
     std::vector<double> restart_mean_;       // each bin's mean since the (re)start, FS^2
     std::vector<double> keyed_;              // each bin's key-down share h (stage 1c)

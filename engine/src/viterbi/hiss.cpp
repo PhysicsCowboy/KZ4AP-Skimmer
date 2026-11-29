@@ -222,8 +222,10 @@ void HissEstimator::push(const SpectrumFrame& frame) {
     const auto bins = static_cast<std::size_t>(band_last_ - band_first_ + 1);
     const double q = profile_config_.quantile;
     if (profile_frames_ >= profile_start_frames_) {
-        // Silence (stage 1b): the whole band near the card's floor, in the filter and out of it alike. Its shape is no noise to learn:
-        // everything holds, up to hold_s.
+        // Silence (stage 1b): a frame with the whole band near the card's floor, in the filter and out of it alike (the receiver
+        // muted, transmitting, off). Its shape is no noise to learn: everything holds, through the frames within bridge_s after such
+        // a frame too (a transmitter's sidetone keyed into the muted audio: its key-downs, one tone, are bridged by its key-ups), up
+        // to hold_s in all.
         double band = 0.0, expected = 0.0, highest = 0.0;
         std::vector<double> noise;
         noise.reserve(bins);
@@ -231,7 +233,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
             const auto i = static_cast<std::size_t>(k);
             band += power_at(k);
             expected += profile_noise_[i];
-            highest = std::max(highest, average_fast_[i]);  // the 64 ms average: silence is seen within a fraction of a second
+            highest = std::max(highest, power_at(k));  // this frame's: a sidetone's key-up is silence at once
             noise.push_back(profile_noise_[i]);
         }
         expected /= profile_xi_;
@@ -239,8 +241,10 @@ void HissEstimator::push(const SpectrumFrame& frame) {
         std::nth_element(noise.begin(), noise.begin() + rank, noise.end());
         const double card = noise[static_cast<std::size_t>(rank)] / profile_xi_;  // the band's lowest noise: the card's own floor
         const bool silent = band < expected * silence_ratio_ && highest < card * silence_contrast_;
-        silent_frames_ = silent ? silent_frames_ + 1 : 0;
-        if (silent && silent_frames_ <= silence_hold_frames_) return;  // all held, S~ too
+        since_silent_ = silent ? 0 : since_silent_ + 1;
+        const bool holding = silent || (silent_frames_ > 0 && since_silent_ <= silence_bridge_frames_);
+        silent_frames_ = holding ? silent_frames_ + 1 : 0;
+        if (holding && silent_frames_ <= silence_hold_frames_) return;  // all held, S~ too
     }
     ++profile_frames_;
     const auto n_frames = static_cast<double>(profile_frames_);
@@ -314,6 +318,7 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     if (!positive_and_finite(config.time_s) || !positive_and_finite(config.region_hz) || !positive_and_finite(config.region_db) ||
         !positive_and_finite(config.level_s) || !positive_and_finite(config.silence_db) || !positive_and_finite(config.hold_s) ||
         !positive_and_finite(config.silence_contrast_db) || !positive_and_finite(config.mismatch_s) || config.mismatch_bins < 1 ||
+        !positive_and_finite(config.bridge_s) ||
         !(config.own_factor > 0.0 && std::isfinite(config.own_factor)) || config.smooth_bins < 0 || config.smooth_bins > 31)
         throw std::invalid_argument("hiss: the profile needs a positive, finite time_s, level_s, region_hz and region_db and 0-31 smooth_bins");
     profile_on_ = true;
@@ -326,6 +331,8 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     silence_hold_frames_ = static_cast<std::int64_t>(std::ceil(config.hold_s / hop_s));
     silent_frames_ = 0;
     silence_contrast_ = std::pow(10.0, config.silence_contrast_db / 10.0);
+    silence_bridge_frames_ = static_cast<std::int64_t>(std::ceil(config.bridge_s / hop_s));
+    since_silent_ = 0;
     start_frames_.clear();
     profile_frames_ = 0;
     restarts_ = 0;
