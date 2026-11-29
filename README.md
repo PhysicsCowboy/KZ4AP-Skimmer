@@ -25,6 +25,12 @@ an I/Q recording or a live SDRplay radio (receive only).
   like) show them; point the program's telnet cluster at `127.0.0.1`, port
   7300 (tick **Spot server**; see the
   [user guide](docs/user-guide.md#spot-server)).
+- **Receiver audio:** your own radio's audio through a sound card (or a WAV
+  file of it) decoded as well, every signal in its passband, calls at their RF
+  from the dial frequency you type in; and a small **plain decoder** window
+  (`--plain`) with the text of one to three signals, the first following the
+  signal at your CW pitch ([user guide](docs/user-guide.md#receiver-audio)).
+  Not yet tried on a real receiver.
 - Playback of I/Q recordings in WAV files.
 
 ## Building

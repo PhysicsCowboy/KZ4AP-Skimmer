@@ -1865,9 +1865,26 @@ same ring buffer).
   its SNRs as receiver-audio values; `kz4ap-listen --filter-center-hz` makes
   receiver-like clips (a 2.4 kHz filter with the station at a 600 Hz pitch).
   `docs/signal-processing.md` section 1 and A.1, "Receiver audio".
-- **Still to do:** a sound-card source (live, needs the owner's say for any
-  device), the plain decoder's spartan window (one or a few signals) and the
-  app's use of the passband; the dial frequency from CAT; AGC and a real
+- **Done (branch `rx-audio-1`, 2026-11-29), code only, no device opened:** a
+  live sound-card source (`AudioCapture`, `ReceiverAudioSource`: a 4 s ring,
+  overruns counted, the file reader's samples bit for bit); the app's device
+  side kept thin (`SoundCardInput`, Qt Multimedia's QAudioSource; the device
+  opened only by its exact name, never by default; left, right or both
+  channels); the receiver-audio rows in the skimmer's window (device, channel,
+  passband, CW pitch, sideband, dial typed in; calls at RF = dial ± (audio −
+  pitch); the waterfall the passband only), one-channel WAV files opened as
+  receiver audio; receiver audio refused while the SDR runs in the program and
+  the reverse (owner, 2026-11-28: one antenna); the plain decoder's window
+  (`--plain`, or Plain decoder...: a passband waterfall and one to three text
+  panes, the first following the signal nearest the pitch). Tested with a WAV
+  file standing in for the sound card (`--fake-audio-input`). User guide,
+  "Receiver audio" and "The plain decoder"; `docs/signal-processing.md`, A.1.
+- **For the owner's session (needs his say for the device):** list the
+  devices and pick the K3's input; check the format chosen, the channel, the
+  overruns and the decoded text against his ear. The comparison with SDR I/Q of
+  the same stations cannot run at once (the owner, 2026-11-28: "I only have the
+  one antenna"); how to compare is his choice.
+- **Still to do:** the dial frequency from CAT; AGC and a real
   receiver's filter (the clips so far are the SDR's, without AGC); recordings of
   the K3's audio beside SDR I/Q of the same stations; a passband estimated from
   the spectrum for a filter narrower than the stated passband; a real-input or
