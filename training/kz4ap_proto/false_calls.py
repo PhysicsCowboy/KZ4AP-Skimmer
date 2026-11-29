@@ -92,7 +92,7 @@ SCP_MIN_CHARS = 5
 NEIGHBOR_REPORTED_ONLY = True   # [False] the better-supported call must be one either program reported, or the RBN confirmed
 NEIGHBOR_SUPPORT_NAMED = False  # [True] a neighbor's support counted its named readings, the call's own did not
 NEIGHBOR_FCC_GUARD = True       # [False] no neighbor ruling against an active US license with other evidence that the call is real
-OTHERS_MODE = "named"           # ["any"] which readings on another track count as another station sending the call: any, framed,
+OTHERS_MODE = "framed"          # ["any"] which readings on another track count as another station sending the call: any, framed,
                                 # not_own (none on our own tracks for our own calls), named (only readings with the role named)
 DCW_ONLY_CELL = True            # [False] calls real by DeepCW alone get their own correction cell
 WEIGHTING = "census"            # ["pooled"] labeled calls at their known truth, set B's rate for the rest of each cell
@@ -773,8 +773,8 @@ def main(argv: list[str] | None = None) -> int:
         a.add_argument("--known")
         a.add_argument("--out", required=True)
         a.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a switch of the review (SWITCHES)")
+        a.add_argument("--labels-only", action="store_true", help="only the labeled clips' calls")
         if name == "clips":
-            a.add_argument("--labels-only", action="store_true", help="only the labeled clips' calls")
             a.add_argument("--wavs", required=True, help="recording,wav,mirror: each recording's I/Q file where DeepCW runs")
         else:
             a.add_argument("--clips", help="the clip jobs (clips' --out)")
@@ -943,7 +943,7 @@ CONFUSION_COLUMNS = ("subset", "judge", "labels", "real_real", "real_false", "re
 
 def subsets(rows: list[dict]) -> list[tuple[str, list[dict]]]:
     ear = [r for r in rows if r["label_source"] == "ear"]
-    out = [("ear, all", ear), ("ear, in main's lists", [r for r in ear if r["listed"] == "1"]),
+    out = [("ear, all", ear), ("ear, in main's lists", [r for r in ear if (r.get("listed") or r.get("in_population")) == "1"]),
            ("ear, held out", [r for r in ear if r["label_split"] == "held"]),
            ("ear, development half", [r for r in ear if r["label_split"] == "dev"])]
     for p in PROGRAMS:
@@ -996,7 +996,7 @@ def stratum(r: dict) -> tuple[str, str]:
 def rate_labels(rows: list[dict]) -> list[dict]:
     """The labels a cell's error rate is estimated from: ear verdicts on calls the program lists; with WEIGHTING `census`, set B's
     only, its random sample (set A was a census of the old unconfirmed CQ calls and enters as known truths instead)."""
-    return [r for r in rows if r["label_source"] == "ear" and r["listed"] == "1" and (WEIGHTING != "census" or r["label_set"] == "B")]
+    return [r for r in rows if r["label_source"] == "ear" and (r.get("listed") or r.get("in_population")) == "1" and (WEIGHTING != "census" or r["label_set"] == "B")]
 
 
 def label_counts(rows: list[dict], col: str = "combined") -> dict:
@@ -1016,7 +1016,7 @@ def known_truths(rows: list[dict]) -> dict[tuple[str, str, str], str]:
     if WEIGHTING != "census":
         return out
     for r in rows:
-        if r["label_source"] != "ear" or r["listed"] != "1":
+        if r["label_source"] != "ear" or (r.get("listed") or r.get("in_population")) != "1":
             continue
         lab = {k[len("label_"):]: v for k, v in r.items() if k.startswith("label_")}
         place = float(r["pop_place_hz"]) if r.get("pop_place_hz") else None
