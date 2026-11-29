@@ -56,7 +56,10 @@ bool SpotServer::start(const Options& options) {
                 servers_.clear();
                 return false;
             }
-            if (server->serverError() != QAbstractSocket::UnsupportedSocketOperationError)
+            // No IPv6 at all, or no ::1 on the loopback interface (e.g. disable_ipv6 on lo): not a conflict to report.
+            const auto err = server->serverError();
+            if (err != QAbstractSocket::UnsupportedSocketOperationError &&
+                err != QAbstractSocket::SocketAddressNotAvailableError)
                 note_ = tr("127.0.0.1 only: ::1 port %1: %2").arg(port).arg(server->errorString());
             continue;
         }

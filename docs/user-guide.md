@@ -127,7 +127,7 @@ Network uses: the program measures the signal's average power over the noise,
 which reads lower than the key-down power by about the keying's duty cycle,
 and adds 4.05 dB for it. Measured on clean computer-generated CW (the carrier
 anywhere within the detector's 5.9 Hz frequency bins, 15 to 35 WPM, 10 to 30
-dB): the estimate lies within 0.9 dB of the true value in 90% of cases and
+dB SNR in 500 Hz): the estimate lies within 0.9 dB of the true value in 90% of cases and
 within 1.0 dB in all; it reads high for slow keying and for a carrier at a
 bin's center, low for fast keying and for a carrier between bins. Fading moves
 it more. The speed is the decoder's, in

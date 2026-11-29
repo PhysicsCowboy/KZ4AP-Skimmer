@@ -122,7 +122,7 @@ Skimmer's and the Reverse Beacon Network's convention. Synthetic
 recordings add complex white noise of σ = 0.02 FS. A bin's noise bandwidth B is one ENBW, 35.2 Hz
 (8.79 Hz on the detector's fine bins), so a carrier reads
 **11.5 dB** (17.6 dB) higher as an SNR per bin than as S₅₀₀ (derived, white
-noise; a keyed signal less, A.5). Spots (A.16): 10 log₁₀(10^(L/10) − 1) + 10 log₁₀(B/500 Hz) for level L, + 4.05 dB (measured).
+noise; a keyed signal less, A.5). Spots (A.16): 10 log₁₀(10^(L/10) − 1) + 10 log₁₀(B/500 Hz) + 4.05 dB (measured), L the bin's SNR.
 
 Appendix: A.5.
 
