@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "kz4ap/bank/bank_config.hpp"
 #include "kz4ap/channel_follower.hpp"
@@ -12,6 +12,7 @@
 #include "kz4ap/spectrum.hpp"
 #include "kz4ap/track_evidence.hpp"
 #include "kz4ap/viterbi/config.hpp"
+#include "kz4ap/viterbi/hiss.hpp"
 
 #include <complex>
 #include <cstdint>
@@ -127,6 +128,12 @@ struct EngineConfig {
     // as for I/Q.
     double passband_lo_hz = 0.0;
     double passband_hi_hz = 0.0;
+    // Receiver audio's own noise floor (viterbi::ReceiverProfileConfig; docs/signal-processing.md, section 6): true, with the
+    // viterbi or segmental decoder, makes the hiss estimator learn the receiver's filter (HissEstimator::set_receiver_profile)
+    // and gives the detector its floor per bin (SignalDetector::set_floor_fs2) in place of the band's median. false (the
+    // default, and I/Q's): as before, bit for bit. The receiver-audio tools set it (audio_input.hpp, apply_receiver_audio).
+    bool receiver_audio = false;
+    viterbi::ReceiverProfileConfig receiver_profile;
     // Which retirements by the judge leave their place open the first time there (SignalDetector::retire's first_open): 0 none,
     // 1 a quiet one (TrackEnd::Quiet: it heard nothing, as when its station listens), 2 any.
     int first_retirement_open = 0;
@@ -384,6 +391,9 @@ private:
     // FrontEnd::Viterbi only: the hiss estimator, fed every spectrum frame, whose N0 at each channel's center bin the
     // channel's decoder gets before every block; and the parts its decoders share.
     std::unique_ptr<viterbi::HissEstimator> hiss_;
+    std::vector<double> band_floor_fs2_;    // receiver_audio: the hiss estimator's levels per band bin, FS^2
+    std::vector<double> detector_floor_fs2_;  // and per detector bin
+    void give_detector_floor();
     std::vector<float> band_power_fs2_;  // FrontEnd::Segmental only: the latest spectrum frame's power, FS^2 per bin (Decoder::set_band_spectrum)
     std::shared_ptr<const ViterbiShared> viterbi_shared_;
     std::shared_ptr<const SegmentalShared> segmental_shared_;  // FrontEnd::Segmental only

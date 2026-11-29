@@ -129,6 +129,37 @@
 
 namespace kz4ap::viterbi {
 
+// Receiver audio's noise floor (HissEstimator::set_receiver_profile; docs/signal-processing.md, section 6 and A.8d). A
+// receiver's audio holds its noise only within its own filter, shaped by it, and its AGC moves that noise's level with the
+// stations': the percentile across +/-2 kHz above then reads the near-silence outside a CW filter, tens of dB low. So, per
+// bin k of the band (in order, each frame that is not all exact zeros):
+//   1. The profile S(k), FS^2: a recursive estimate of the q-quantile over time of the bin's frame power p (stochastic
+//      approximation, as in quantile-based noise estimation: Stahl, Fischer and Bippus, ICASSP 2000), on ln S:
+//      ln S += eta (q - [p < S]), eta = hop_s / (time_s xi e^-xi), xi = -ln(1 - q) (derived: about the exponential's
+//      q-quantile the update relaxes by eta xi e^-xi a frame, so time_s is its time constant). For the first hiss_average_s
+//      it is xi x the bin's running mean instead (derived: an exponential's q-quantile is xi x its mean), so that it starts
+//      at once; from then on frame n's step is eta x max(1, (time_s / hop_s) / n), falling as 1 / n to eta (the decreasing
+//      gain of Robbins and Monro's stochastic approximation, 1951), so that the profile settles in seconds and then remembers
+//      time_s. It falls fast (eta (1 - q) nepers a frame while the power stays below it) and rises slowly (eta q), so a
+//      station's bin keeps the noise of its key-ups.
+//   2. Its value at a channel, S~(k): the median of S over k +/- smooth_bins (clipped to the band), which a carrier's own
+//      bin or two do not move.
+//   3. The neighbors that share k's place in the receiver's filter, R(k): the band's bins within region_hz of k whose S(j)
+//      lies within region_db of S~(k) either way (k itself always).
+//   4. The level now: the median over R(k) of a(j) / S(j), a(j) the bin's average power (stage 2 below: one-pole of
+//      hiss_average_s), divided by its bias on noise beta_50 (stage 4's beta at p = 0.5, the Gamma median; derived), times
+//      S~(k): L(k), FS^2 per bin, the noise in the filter around k now, carried to k through the profile's shape. A
+//      station and its keying's sidebands lift only their own few bins; the AGC, common to the whole filter, moves all of
+//      R(k) at once, and L(k) with it (1 s behind). N0 = L(k) / ENBW (stage 5).
+// Values: q, time_s, smooth_bins, region_hz and region_db heuristics; the forms derived or standard as stated.
+struct ReceiverProfileConfig {
+    double quantile = 0.10;     // q
+    double time_s = 10.0;       // s
+    int smooth_bins = 2;        // bins either side (23.4 Hz each at the engine's 48 kHz)
+    double region_hz = 500.0;   // Hz
+    double region_db = 10.0;    // dB re S~(k)
+};
+
 class HissEstimator {
 public:
     // sample_rate, Hz, and fft_size, bins, are those of the spectrum frames (SpectrumAnalyzer(sample_rate, fft_size,
@@ -161,6 +192,25 @@ public:
     // `frames`. Throws std::invalid_argument for frames below 1.
     double bias(int frames) const;
 
+    // Receiver audio (ReceiverProfileConfig above): from now on N0 comes from the profile and the neighbors in the receiver's
+    // filter, within the band set_band gave (the whole span if none). Throws std::invalid_argument for a quantile outside
+    // (0, 1), a time_s or region_hz not positive and finite, a negative smooth_bins or a region_db not positive.
+    void set_receiver_profile(const ReceiverProfileConfig& config);
+    bool receiver_profile() const { return profile_on_; }
+    // The noise power per bin at frame bin `index` (0 ... fft_size - 1) now, FS^2: with a receiver profile its L(k) (0 for
+    // a bin outside the band), else the percentile's (stages 3 to 4) power. 0 before any frame.
+    double level_fs2(int index) const;
+    // Every bin's level_fs2 at once (cheaper than one call a bin), into `out` (fft_size values).
+    void levels_fs2(std::vector<double>& out) const;
+    // With a receiver profile: the bin's own profile over xi, S(k) / xi, FS^2: its mean power were it noise. A bin keyed by a
+    // station keeps its key-ups' noise there; a steady tone (a sound card's or a receiver's own) reaches its own power, so the
+    // detector's floor, the larger of the two, finds no station in it once the profile has learned it (time_s x ln(1 / xi),
+    // 22.5 s at the defaults, from the start's xi x mean; derived). 0 without a profile or outside the band.
+    double own_floor_fs2(int index) const;
+    // The band's first and last frame bin (set_band).
+    int band_first() const { return band_first_; }
+    int band_last() const { return band_last_; }
+
 private:
     // The sums of stage 4 after some frames: A (the sum of the weights' squares), C (the sum of products of successive
     // weights) and the latest step.
@@ -186,6 +236,19 @@ private:
     Weights weights_;                     // after frames_ frames, or after settled_frames_ once past it
     double beta_ = 1.0;                   // beta for weights_
     std::vector<double> average_;         // FS^2: the average of each bin's power
+    // The receiver profile (set_receiver_profile).
+    bool profile_on_ = false;
+    ReceiverProfileConfig profile_config_;
+    double profile_xi_ = 0.0;                // -ln(1 - q)
+    double profile_eta_ = 0.0;               // nepers per frame, from time_s / hop_s frames on
+    double profile_steady_frames_ = 1.0;     // time_s / hop_s
+    std::int64_t profile_start_frames_ = 0;  // frames of the running-mean start
+    double beta_median_ = 1.0;               // beta at p = 0.5 for weights_
+    int profile_region_bins_ = 0;
+    std::vector<double> profile_;            // S(k), FS^2
+    std::vector<double> profile_smooth_;     // S~(k), FS^2, refreshed by each push
+    double percentile_level(int index) const;
+    double profile_level(int index, std::vector<double>& scratch) const;
 };
 
 }  // namespace kz4ap::viterbi

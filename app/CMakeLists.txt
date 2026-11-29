@@ -13,6 +13,7 @@ add_library(kz4ap_app_core
   core/recording_name.cpp
   core/signal_follow.cpp
   core/waterfall.cpp
+  core/wav_recorder.cpp
 )
 target_include_directories(kz4ap_app_core PUBLIC core)
 target_link_libraries(kz4ap_app_core PUBLIC kz4ap::engine PRIVATE nlohmann_json::nlohmann_json)
@@ -37,6 +38,7 @@ add_executable(kz4ap_app_tests
   tests/signal_follow_test.cpp
   tests/listen_feed_test.cpp
   tests/receiver_audio_test.cpp
+  tests/wav_recorder_test.cpp
 )
 target_link_libraries(kz4ap_app_tests PRIVATE kz4ap_app_core nlohmann_json::nlohmann_json GTest::gtest_main)
 gtest_discover_tests(kz4ap_app_tests)

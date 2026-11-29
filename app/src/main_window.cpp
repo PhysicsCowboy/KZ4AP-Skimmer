@@ -183,12 +183,12 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
             start_receiver_audio();
         }
     });
-    // A new passband, sideband, pitch or dial is a new stream from the same device: the engine's passband and the stream's center (its
-    // RF) are fixed for a stream.
+    // A new sideband, pitch or dial is a new stream from the same device: the engine's search range and the stream's center (its RF)
+    // are fixed for a stream.
     const auto restart_rx = [this] {
         if (rx_on_) start_receiver_audio();
     };
-    connect(rx_bar_, &ReceiverAudioBar::passbandChanged, this, restart_rx);
+    connect(rx_bar_, &ReceiverAudioBar::sidebandChanged, this, restart_rx);
     connect(rx_bar_, &ReceiverAudioBar::labelsChanged, this, restart_rx);
     connect(rx_bar_, &ReceiverAudioBar::plainPressed, this, [this] { open_plain_window(); });
     // The color scale: the range, then the floor by hand if the automatic one was off.
@@ -1344,10 +1344,11 @@ void MainWindow::start_stream(std::unique_ptr<IqSource> source, std::optional<Re
     follow_.clear();
     update_pane();
     if (tuning) {
-        // Receiver audio: the passband only, which also keeps the automatic floor's median among the receiver's noise. RF on the axis when
-        // the dial is known, else the engine's frequency (the audio's, negated on the lower sideband).
+        // Receiver audio: the audio range searched (ReceiverTuning), with the automatic floor on the receiver's filter's noise. RF on the
+        // axis when the dial is known, else the engine's frequency (the audio's, negated on the lower sideband).
         const auto [lo, hi] = engine_passband_hz(*tuning);
         rx_view_ = passband_view(rate, fft_size, lo, hi, false, -rate / 2.0);
+        waterfall_->set_receiver_audio_floor(true);
         waterfall_->start(rx_view_->columns * rx_view_->bin_hz, rx_view_->columns, std::nullopt, origin_s_);
         const std::optional<double> center = source->center_frequency_hz();
         waterfall_->set_absolute_axis(center.value_or(0.0) + rx_view_->center_audio_hz,
@@ -1356,6 +1357,7 @@ void MainWindow::start_stream(std::unique_ptr<IqSource> source, std::optional<Re
                                                                       : tr("Audio frequency (kHz; no dial frequency)"));
     } else {
         rx_view_.reset();
+        waterfall_->set_receiver_audio_floor(false);
         waterfall_->start(rate, fft_size, source->center_frequency_hz(), origin_s_);
         waterfall_->set_absolute_axis(std::nullopt, {});
     }
@@ -1373,8 +1375,11 @@ void MainWindow::start_stream(std::unique_ptr<IqSource> source, std::optional<Re
     DisplayFeed* feed = feed_.get();
     EngineConfig config = engine_config_for_decoder(decoder_name_);
     config.worker_threads = threads_;
-    // Receiver audio: the detector's floor and peaks, and the hiss estimator's bins, within the receiver's passband.
-    if (tuning) std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(*tuning);
+    // Receiver audio: stations sought within the audio range searched; the noise floor learned from the audio.
+    if (tuning) {
+        std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(*tuning);
+        config.receiver_audio = true;  // the receiver's filter and AGC learned from the audio (EngineConfig::receiver_audio)
+    }
     // Listening taps each block as it is read, before the engine (core/listen_feed.hpp); while it is off the tap returns at once.
     listen_feed_->stream_started();
     listen_new_signal_ = true;
@@ -1854,7 +1859,7 @@ void MainWindow::write_report(const StreamStatus& status) {
     // The input, and for receiver audio the receiver's tuning and the sound card's counts (core/receiver_audio.hpp).
     out << "input: " << (rx_on_ ? "receiver audio (sound card)" : stream_tuning_ ? "receiver audio (file)" : radio_on_ ? "sdr" : "recording") << "\n";
     if (stream_tuning_) {
-        out << "receiver_passband_hz: " << stream_tuning_->passband_lo_hz << "," << stream_tuning_->passband_hi_hz << "\n";
+        out << "receiver_search_hz: " << stream_tuning_->passband_lo_hz << "," << stream_tuning_->passband_hi_hz << "\n";
         out << "receiver_pitch_hz: " << stream_tuning_->pitch_hz << "\n";
         out << "receiver_sideband: " << (stream_tuning_->lower_sideband ? "lsb" : "usb") << "\n";
         out << "receiver_dial_khz: " << (stream_tuning_->dial_hz ? QString::number(*stream_tuning_->dial_hz / 1000.0, 'f', 3) : QStringLiteral("none")) << "\n";

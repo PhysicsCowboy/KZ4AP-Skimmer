@@ -226,6 +226,7 @@ add_executable(kz4ap_viterbi_tests
   tests/viterbi/observation_test.cpp
   tests/viterbi/search_test.cpp
   tests/viterbi/hiss_test.cpp
+  tests/viterbi/receiver_profile_test.cpp
   tests/viterbi/front_filter_test.cpp
   tests/viterbi/mark_template_test.cpp
   tests/viterbi/systematic_test.cpp

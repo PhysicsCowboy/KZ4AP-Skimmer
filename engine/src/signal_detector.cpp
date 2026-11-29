@@ -91,7 +91,7 @@ DetectorUpdate SignalDetector::process(const SpectrumFrame& frame) {
             const int b = it->bin + d;
             if (b >= 0 && b <= last) level_power = std::max(level_power, average_[b]);
         }
-        it->track.snr_db = static_cast<float>(10.0 * std::log10(level_power + 1e-30)) - floor_db;
+        it->track.snr_db = static_cast<float>(10.0 * std::log10(level_power + 1e-30)) - floor_at(it->bin, floor_db);
         if (it->track.snr_db >= config_.threshold_db - config_.hysteresis_db) it->track.last_active_s = now;
         if (now - it->track.last_active_s >= config_.death_s) {
             update.died.push_back(it->track.id);
@@ -119,9 +119,15 @@ DetectorUpdate SignalDetector::process(const SpectrumFrame& frame) {
     for (auto& c : candidates_) c.seen = false;
     // Below this linear power a bin cannot clear the threshold, dB rounded to float or not (the margin: 1e-3 dB).
     const double threshold_power = std::pow(10.0, (static_cast<double>(floor_db) + config_.threshold_db - 1e-3) / 10.0);
+    const double threshold_ratio = std::pow(10.0, (config_.threshold_db - 1e-3) / 10.0);
     for (int i = band_first_; i <= band_last_; ++i) {
-        if (average_[static_cast<std::size_t>(i)] + 1e-30 < threshold_power) continue;
-        const float snr = db_at(i) - floor_db;
+        if (bin_floor_db_.empty()) {
+            if (average_[static_cast<std::size_t>(i)] + 1e-30 < threshold_power) continue;
+        } else {
+            const double floor_i = bin_floor_fs2_[static_cast<std::size_t>(i)];
+            if (!(floor_i > 0.0) || average_[static_cast<std::size_t>(i)] + 1e-30 < floor_i * threshold_ratio) continue;
+        }
+        const float snr = db_at(i) - floor_at(i, floor_db);
         if (snr < config_.threshold_db) continue;
         if (!is_peak(i)) continue;
         bool near_track = false;
@@ -197,6 +203,15 @@ DetectorUpdate SignalDetector::process(const SpectrumFrame& frame) {
         update.born.push_back(t);
     }
     return update;
+}
+
+void SignalDetector::set_floor_fs2(const std::vector<double>& floor_fs2) {
+    if (!floor_fs2.empty() && floor_fs2.size() != static_cast<std::size_t>(config_.fft_size))
+        throw std::invalid_argument("signal detector: a floor per bin needs fft_size values");
+    bin_floor_fs2_ = floor_fs2;
+    bin_floor_db_.resize(floor_fs2.size());
+    for (std::size_t i = 0; i < floor_fs2.size(); ++i)
+        bin_floor_db_[i] = static_cast<float>(10.0 * std::log10(floor_fs2[i] + 1e-30));
 }
 
 void SignalDetector::retire(std::uint32_t id, double now_s, double hold_s, bool first_open) {
@@ -333,13 +348,40 @@ void SignalDetector::follow_peaks(float floor_db) {
         int best = -1;
         double best_freq = 0;
         for (int i = std::max(band_first_, t.bin - reach); i <= std::min(band_last_, t.bin + reach); ++i) {
-            if (db_at(i) - floor_db < keep_alive_db || !is_peak(i)) continue;
+            if (db_at(i) - floor_at(i, floor_db) < keep_alive_db || !is_peak(i)) continue;
             const double f = refined_freq(i);
             if (!(std::abs(f - t.track.freq_hz) < radius_hz)) continue;
             if (config_.one_track_per_peak && within_older(index, f)) continue;
             if (best < 0 || average_[i] > average_[best]) {
                 best = i;
                 best_freq = f;
+            }
+        }
+        if (config_.turnover_jump_db > 0.0f) {
+            // A turnover: a much stronger peak within D_ch (attribution_distance_hz) than what is left at the track's place.
+            double own = 0.0;
+            for (int d = -level_bins_; d <= level_bins_; ++d) {
+                const int b = t.bin + d;
+                if (b >= 0 && b < static_cast<int>(average_.size())) own = std::max(own, average_[static_cast<std::size_t>(b)]);
+            }
+            const double jump = own * std::pow(10.0, static_cast<double>(config_.turnover_jump_db) / 10.0);
+            const int far = static_cast<int>(std::ceil(config_.attribution_distance_hz / bin_hz)) + 1;
+            int strongest = -1;
+            double strongest_freq = 0;
+            for (int i = std::max(band_first_, t.bin - far); i <= std::min(band_last_, t.bin + far); ++i) {
+                if (average_[static_cast<std::size_t>(i)] <= jump) continue;
+                if (db_at(i) - floor_at(i, floor_db) < keep_alive_db || !is_peak(i)) continue;
+                const double f = refined_freq(i);
+                if (!(std::abs(f - t.track.freq_hz) < config_.attribution_distance_hz)) continue;
+                if (config_.one_track_per_peak && within_older(index, f)) continue;
+                if (strongest < 0 || average_[i] > average_[strongest]) {
+                    strongest = i;
+                    strongest_freq = f;
+                }
+            }
+            if (strongest >= 0) {
+                best = strongest;
+                best_freq = strongest_freq;
             }
         }
         if (best >= 0) {

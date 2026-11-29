@@ -49,11 +49,21 @@ void render_row(std::span<const float> dbfs, const DbScale& scale, std::vector<f
 // The noise floor of a row, dBFS: the median over its columns, which holds while signals occupy fewer than half of them.
 float median_dbfs(std::span<const float> row);
 
+// The value of rank ceil(q x n) from the smallest of a row's n columns, dBFS (q in (0, 1]; median_dbfs's rank at q = 0.5 for an
+// odd n is that of the column the median takes, n / 2 from 0).
+float quantile_dbfs(std::span<const float> row, double q);
+
 // The automatic floor: the rows' median, smoothed so the picture does not breathe. Exponential, kAlphaPerRow per row
 // (about 50 rows, 2 s at 25 rows/s; heuristic).
 class NoiseFloorTracker {
 public:
     static constexpr double kAlphaPerRow = 0.02;
+    // Receiver audio (set_receiver_audio): its noise fills only the receiver's filter, which may be a tenth of the view (a 300 Hz CW
+    // filter in a 3.1 kHz view), so the median lies in the near-silence outside it and the filter's noise draws white; the floor
+    // follows this quantile of each row instead, the filter's noise where the filter fills a tenth of the view or more. Heuristic.
+    static constexpr double kReceiverAudioQuantile = 0.9;
+    // true: the rows' kReceiverAudioQuantile, not their median, from the next row on (resets the floor).
+    void set_receiver_audio(bool on) { receiver_audio_ = on; median_.reset(); }
     // The display floor sits this far below the median, dB, so the noise shows as texture rather than black. Heuristic.
     static constexpr double kFloorBelowMedianDb = 5.0;
 
@@ -65,6 +75,7 @@ public:
 
 private:
     std::optional<double> median_;
+    bool receiver_audio_ = false;
 };
 
 // Labels over the picture without overlap: each label is a stretch [left_px, left_px + width_px) across, and goes into the

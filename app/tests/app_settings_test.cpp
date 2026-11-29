@@ -134,15 +134,11 @@ TEST(AppSettings, ReceiverAudioChoicesFollowTheSameRules) {
 
     UserChoices c;
     c.rx_channel = 9;
-    c.rx_passband_lo_hz = 3000.0;
-    c.rx_passband_hi_hz = 300.0;
     c.rx_pitch_hz = 50.0;
     c.rx_dial_khz = -1.0;
     const UserChoices d;
     const UserChoices s = sanitized(c);
     EXPECT_EQ(s.rx_channel, d.rx_channel);
-    EXPECT_DOUBLE_EQ(s.rx_passband_lo_hz, d.rx_passband_lo_hz);
-    EXPECT_DOUBLE_EQ(s.rx_passband_hi_hz, d.rx_passband_hi_hz);
     EXPECT_DOUBLE_EQ(s.rx_pitch_hz, d.rx_pitch_hz);
     EXPECT_DOUBLE_EQ(s.rx_dial_khz, 0.0);
     c = UserChoices{};

@@ -15,6 +15,7 @@
 #include "signal_follow.hpp"
 #include "sound_card_input.hpp"
 #include "track_table.hpp"
+#include "wav_recorder.hpp"
 #include "waterfall_widget.hpp"
 
 #include "kz4ap/stream_runner.hpp"
@@ -69,6 +70,16 @@ public:
     // The status line as shown now (refreshed about once a second).
     QString status_text() const;
 
+    // Record receiver audio: the sound card's audio as it delivers it (mono, its own rate), to a 16-bit WAV file at `path`, until
+    // stop_recording or the receiver audio stops (core/wav_recorder.hpp). Refused, saying so on the recording's line, while no receiver
+    // audio runs from the sound card (a WAV file playing is not recorded: it is a recording already). False if refused or the file
+    // cannot be made.
+    bool start_recording(const QString& path);
+    void stop_recording();
+    bool recording() const { return recorder_.is_open(); }
+    // The recording's line as shown now: the file's path and the audio's length, s.
+    QString recording_text() const;
+
 private:
     struct Pane {
         QFrame* frame = nullptr;
@@ -94,6 +105,7 @@ private:
     void write_report(const StreamStatus& status);
     void run_automation(const StreamStatus& status);
     void closeEvent(QCloseEvent* event) override;
+    void update_recording_label();
     double pitch_engine_hz() const;
 
     std::string decoder_name_;
@@ -129,6 +141,10 @@ private:
     QComboBox* count_box_ = nullptr;
     QLabel* stream_label_ = nullptr;
     QLabel* cpu_label_ = nullptr;
+    QAction* record_ = nullptr;
+    QLabel* record_label_ = nullptr;
+    MonoWavRecorder recorder_;
+    QString record_path_;
     QTimer* timer_ = nullptr;
 };
 

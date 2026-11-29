@@ -33,6 +33,10 @@ public:
     // Follows the row holding this track from now on, forgetting the signal followed before. False if no listed row holds it: then what
     // was followed stays as it was.
     bool follow(const TrackTable& table, std::uint32_t track_id);
+    // The same, but the text shown so far stays, followed by the new row's (a turnover in a QSO, as the plain decoder's automatic pane
+    // takes it): what each row has already given is remembered by its first track, as the end of the last symbol given, s of stream,
+    // so that going back to a row adds only its symbols that ended after it. Not active: as follow().
+    bool follow_on(const TrackTable& table, std::uint32_t track_id);
     void clear();
     bool active() const { return key_.has_value(); }
     // Whether this is the followed row (it holds the followed track): a selection restored after the list's layout changed.
@@ -51,10 +55,13 @@ public:
     float wpm() const { return wpm_; }
     bool live() const { return live_; }
     std::size_t rows_followed() const { return rows_followed_; }
+    // When the followed signal was last heard: its latest symbol's end, s of stream (else its start); -1e300 when none.
+    double last_heard_s() const { return last_heard_s_; }
 
 private:
     const TrackRow* find(const TrackTable& table) const;
     void take(const TrackRow& row);
+    void carry_current();
 
     std::optional<std::uint32_t> key_;  // a track of the followed row, the newest known
     std::uint32_t newest_track_ = 0;    // the newest track id the followed signal has had
@@ -67,6 +74,11 @@ private:
     bool live_ = false;
     std::uint64_t revision_ = 0;
     std::size_t rows_followed_ = 0;
+    // follow_on: for each row left (by its first track id), the end of the last of its symbols the earlier text holds, s of stream.
+    std::vector<std::pair<std::uint32_t, double>> given_;
+    std::uint32_t first_track_ = 0;     // the followed row's first track id
+    double given_until_s_ = -1e300;     // its symbols ending at or before this were given before (given_)
+    double row_last_end_s_ = -1e300;    // the latest end of the followed row's symbols
 };
 
 }  // namespace kz4ap::app

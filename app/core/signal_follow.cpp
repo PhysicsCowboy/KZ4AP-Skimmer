@@ -30,6 +30,43 @@ bool SignalFollow::follow(const TrackTable& table, std::uint32_t track_id) {
     return true;
 }
 
+bool SignalFollow::follow_on(const TrackTable& table, std::uint32_t track_id) {
+    if (!active()) return follow(table, track_id);
+    SignalFollow next;
+    next.key_ = track_id;
+    const TrackRow* row = next.find(table);
+    if (row == nullptr) return false;
+    carry_current();
+    next.earlier_ = std::move(earlier_);
+    next.given_ = std::move(given_);
+    next.last_heard_s_ = last_heard_s_;
+    next.rows_followed_ = rows_followed_ + 1;
+    next.take(*row);
+    *this = std::move(next);
+    return true;
+}
+
+void SignalFollow::carry_current() {
+    // The followed row's text so far goes to the earlier text, and the row remembers how much of it was given.
+    if (!current_.empty()) {
+        earlier_ += current_;
+        if (earlier_.back() != ' ') earlier_ += ' ';
+    }
+    if (first_track_ != 0) {
+        const double given = std::max(given_until_s_, row_last_end_s_);
+        const auto it = std::find_if(given_.begin(), given_.end(), [&](const auto& g) { return g.first == first_track_; });
+        if (it != given_.end()) it->second = given; else given_.emplace_back(first_track_, given);
+    }
+    current_.clear();
+    if (earlier_.size() > kMaxEarlierBytes) {
+        // Its oldest part goes, at a word space where there is one.
+        std::size_t cut = earlier_.size() - kMaxEarlierBytes;
+        const std::size_t space = earlier_.find(' ', cut);
+        if (space != std::string::npos) cut = space + 1;
+        earlier_.erase(0, cut);
+    }
+}
+
 void SignalFollow::clear() { *this = SignalFollow{}; }
 
 bool SignalFollow::is_row(const TrackRow& r) const {
@@ -48,7 +85,25 @@ void SignalFollow::take(const TrackRow& row) {
     for (const std::uint32_t id : row.track_ids) newest_track_ = std::max(newest_track_, id);
     newest_track_ = std::max(newest_track_, row.id);
     listed_ = true;
-    current_ = row.text();
+    const std::uint32_t first = row.track_ids.empty() ? row.id : row.track_ids.front();
+    if (first != first_track_) {
+        first_track_ = first;
+        const auto it = std::find_if(given_.begin(), given_.end(), [&](const auto& g) { return g.first == first; });
+        given_until_s_ = it == given_.end() ? -1e300 : it->second;
+    }
+    row_last_end_s_ = -1e300;
+    for (const double end_s : row.ends) row_last_end_s_ = std::max(row_last_end_s_, end_s);
+    if (given_until_s_ <= -1e299) {
+        current_ = row.text();
+    } else {
+        // Only what the row added since it was left: its last symbols that ended after given_until_s_ (a word space the table adds
+        // has no time and goes with them), from the first that is not a space.
+        const std::size_t n = std::min(row.symbols.size(), row.ends.size());
+        std::size_t from = n;
+        while (from > 0 && (row.ends[from - 1] > given_until_s_ || (row.symbols[from - 1] == " " && row.ends[from - 1] == 0.0))) --from;
+        while (from < n && row.symbols[from] == " ") ++from;
+        current_ = from < n ? row.text_tail(n - from) : std::string();
+    }
     freq_hz_ = row.freq_hz;
     if (row.wpm > 0) wpm_ = row.wpm;
     live_ = row.live();
@@ -82,18 +137,7 @@ bool SignalFollow::update(const TrackTable& table) {
         if (distance < TrackTable::kSamePlaceHz && (next == nullptr || distance < std::abs(next->freq_hz - freq_hz_))) next = &r;
     }
     if (next == nullptr) return changed;
-    if (!current_.empty()) {
-        earlier_ += current_;
-        if (earlier_.back() != ' ') earlier_ += ' ';
-    }
-    if (earlier_.size() > kMaxEarlierBytes) {
-        // Its oldest part goes, at a word space where there is one.
-        std::size_t cut = earlier_.size() - kMaxEarlierBytes;
-        const std::size_t space = earlier_.find(' ', cut);
-        if (space != std::string::npos) cut = space + 1;
-        earlier_.erase(0, cut);
-    }
-    current_.clear();
+    carry_current();
     wpm_ = 0;
     take(*next);
     ++rows_followed_;

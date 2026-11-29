@@ -90,6 +90,7 @@ ReceiverTuning receiver_tuning(const AudioOptions& o) {
 
 void apply_audio_passband(EngineConfig& config, const AudioOptions& o) {
     std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(receiver_tuning(o));
+    config.receiver_audio = true;
 }
 
 std::optional<double> audio_center_hz(const AudioOptions& o) { return receiver_center_hz(receiver_tuning(o)); }

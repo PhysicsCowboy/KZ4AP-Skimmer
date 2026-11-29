@@ -455,3 +455,55 @@ TEST(SignalDetectorSkirt, AWeakerPeakInsideAStrongerTracksSkirtKeepsNoTrackWithT
         if (on) EXPECT_NEAR(d.tracks().front().freq_hz, (100 - kN / 2) * 100.0, 50.0);
     }
 }
+
+// Receiver audio (SignalDetector::set_floor_fs2): a floor per bin in place of the median. Here the median is the near-silence outside
+// a receiver's filter (bins 90-110 at -60 dB re 1 FS^2, the rest at -100): against it the filter's noise itself stands 40 dB up and
+// makes tracks; against the filter's own floor only the station does.
+TEST(SignalDetectorReceiverFloor, AFloorPerBinFindsTheStationAndNotTheFilter) {
+    auto filter = [](double t, bool station) {
+        SpectrumFrame f = frame(t);
+        for (int b = 90; b <= 110; ++b) f.power_db[static_cast<std::size_t>(b)] = (b % 3 == 0) ? -59.0f : -60.0f;  // ripple
+        if (station) f.power_db[100] = -40.0f;
+        return f;
+    };
+    std::size_t median_born = 0, floor_born = 0;
+    SignalDetector median(config()), per_bin(config());
+    std::vector<double> floor(kN, 1e-10);  // -100 dB re 1 FS^2 per bin
+    for (int b = 90; b <= 110; ++b) floor[static_cast<std::size_t>(b)] = 1e-6;  // -60
+    per_bin.set_floor_fs2(floor);
+    std::vector<Track> born;
+    for (int i = 0; i < 400; ++i) {
+        median_born += median.process(filter(frame_time(i), true)).born.size();
+        const auto u = per_bin.process(filter(frame_time(i), true));
+        floor_born += u.born.size();
+        born.insert(born.end(), u.born.begin(), u.born.end());
+    }
+    EXPECT_GT(median_born, 1u);  // the filter's ripple peaks too (the defect the floor per bin removes)
+    ASSERT_EQ(floor_born, 1u);
+    EXPECT_NEAR(born[0].freq_hz, (100 - kN / 2) * 100.0, 50.0);  // the parabola leans to the ripple beside it
+    EXPECT_NEAR(born[0].snr_db, 20.0f, 0.5f);  // re the filter's floor, not the silence's
+    EXPECT_THROW(per_bin.set_floor_fs2(std::vector<double>(3, 1.0)), std::invalid_argument);
+    per_bin.set_floor_fs2({});  // the median again
+}
+
+// A QSO's turnover on one track (DetectorConfig::turnover_jump_db): the station a track follows falls silent and the other answers
+// 300 Hz away, within the attribution distance (400 Hz here) but beyond follow_radius_hz (150 Hz): with the jump the track moves to
+// it, without it the track holds its silent place.
+TEST(SignalDetectorReceiverFloor, ATrackMovesToTheAnsweringStationAtATurnover) {
+    for (const float jump : {0.0f, 6.0f}) {
+        auto c = config();
+        c.attribution = Attribution::Distance;
+        c.attribution_distance_hz = 400.0;
+        c.follow_radius_hz = 150.0;
+        c.turnover_jump_db = jump;
+        SignalDetector d(c);
+        int i = 0;
+        for (; i < 200; ++i) d.process(frame(frame_time(i), {{100, -70.0f}}));
+        ASSERT_EQ(d.tracks().size(), 1u);
+        std::size_t born = 0;
+        for (; i < 300; ++i) born += d.process(frame(frame_time(i), {{103, -70.0f}})).born.size();
+        EXPECT_EQ(born, 0u);  // within the distance: no track of its own
+        ASSERT_EQ(d.tracks().size(), 1u);
+        EXPECT_DOUBLE_EQ(d.tracks()[0].freq_hz, ((jump > 0.0f ? 103 : 100) - kN / 2) * 100.0) << jump;
+    }
+}
