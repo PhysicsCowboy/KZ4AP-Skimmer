@@ -97,6 +97,8 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"prefix_tie_longer", &c.prefix_tie_longer}, {"merged_split", &c.merged_split}, {"cq_after_call", &c.cq_after_call},
         {"row_flags_supported", &c.row_flags_supported}, {"element_ratio", &c.element_ratio}, {"element_added", &c.element_added},
         {"pool_min_place", &c.pool_min_place}, {"element_max_lost", &c.element_max_lost}, {"element_short_ratio", &c.element_short_ratio},
+        {"extension_tiny_tail", &c.extension_tiny_tail}, {"extension_tiny_ratio", &c.extension_tiny_ratio},{"prosign_split", &c.prosign_split}, {"cq_owner_hz", &c.cq_owner_hz},
+        {"cq_owner_s", &c.cq_owner_s},
         {"cq_lookback_chars", &c.cq_lookback_chars}, {"cq_lookback_after", &c.cq_lookback_after}, {"cq_lookback_repeats", &c.cq_lookback_repeats},
         {"cq_lookback_gap_spaces", &c.cq_lookback_gap_spaces},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},

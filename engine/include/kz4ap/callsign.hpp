@@ -741,6 +741,32 @@ struct CallSearchConfig {
     // off by measurement: at 5, 7 likely-false calls back and no confirmed one; at 2, no list of the 25 D1a recordings changed (A.12).
     double element_max_lost = 0.0;
     double element_short_ratio = 0.0;
+    // ---- The CQ stratum's busts (cq-false-1; D1a's RBN part). Each a setting; at 0 the rule before.
+    //
+    // When not 0, a tail that is a tiny word (E, T, I, EE, TT, IE, EI, ET, TE: the strays adds_tail exempts) counts for the extension rule
+    // too (extension_ratio), with only the longer call's occurrences that hold a whole or glued reading weighed (Occurrence::word): the
+    // tail read inside one word with the call, no word space between (W8UE, N0ZT), where a stray is a word of its own (W6SX E, a join).
+    // The stripped reading (a last E, T or K off) gives the shorter call a reading of every such word, so without this the two tie or
+    // the shorter wins (A.12). On by measurement over the 25 D1a recordings (at extension_tiny_ratio 1.5): our CQ-flagged false calls
+    // 8 to 6, confirmed 1 589 to 1 591, D1b unchanged (A.12).
+    double extension_tiny_tail = 1.0;
+    // The ratio the tiny tail's extension rule needs in place of extension_ratio: the longer call's whole and glued points on the carrier
+    // at least this many times the shorter's own (review of cq-false-1: at 1 a stray glued on in as many transmissions as the call
+    // was read clean took its place, W1AWT holding W1AW for 83 s). Any ratio above 1 keeps the real call at equal counts; 1.5 is
+    // covers_own_points's value, reused, a heuristic chosen after 2 was measured to lose N0ZT (post hoc: one call against 2; A.12).
+    double extension_tiny_ratio = 1.5;
+    // When not 0, a prosign run onto the letters before it (no word space: F5Z<AA>, its two letters' space lost) is also read as its two
+    // letters (<AA> A A, <AR> A R, <AS> A S, <BT> B T, <CL> C L, <KA> K A, <KN> K N, <SK> S K, <SN> S N), each reading of that one
+    // word that holds them a stripped one (stripped_points), as merged_split reads a `$` (A.12). Off, a variant: its corrected CQ
+    // share unchanged at the table's precision, for 818 readings more, nearly all junk (A.12).
+    double prosign_split = 0.0;
+    // Hz and s: when cq_owner_hz is above 0, a reading with the CQ flag (CallReading::cq) does not flag its call (CallRow::cq) when another
+    // reported call has more occurrences read with the CQ flag, its own (not named), within cq_owner_hz of the reading's place and
+    // cq_owner_s before its start than the call has there: the station calling CQ at that place just then is the other, and the
+    // reading an answerer after his CQ or his call garbled (A.12). It changes the column cq only. Off, a variant: it unflags set A's
+    // WA3AER, real and not answering by the owner's label (A.12).
+    double cq_owner_hz = 0.0;
+    double cq_owner_s = 60.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -840,8 +866,10 @@ private:
         bool loose = false;  // some reading of it had a frame tolerant of one garbled word (CallReading::loose_frame)
         std::uint32_t track = 0;  // the track of its first reading (CallSearchConfig::unproven_takes_back)
         bool shared = false;      // another track read it too
-        bool cq = false;  // some reading of it was CallReading::cq (CallSearchConfig::row_flags_supported)
+        bool cq = false;  // some reading of it was CallReading::cq (CallSearchConfig::row_flags_supported), less cq_owner_hz's
         bool de = false;  // and CallReading::de
+        bool cq_read = false;  // some reading of it was CallReading::cq, whatever cq_owner_hz decided (its counts)
+        bool word = false;     // some reading of it was a whole or glued word (CallSearchConfig::extension_tiny_tail)
     };
     struct Candidate {
         std::string base;
@@ -924,9 +952,16 @@ private:
     bool element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const;
     // The two sides of those rules at this place: the longer call's points within truncation_hz and window_s (with covers, leaving
     // out its joins that cover the fragment as a whole word), and the fragment's points within window_s over the band outside the
-    // transmissions those readings also read.
+    // transmissions those readings also read. With words_only, only the longer call's occurrences that hold a whole or glued reading
+    // count (CallSearchConfig::extension_tiny_tail).
     std::pair<double, double> carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
-                                             bool covers) const;
+                                             bool covers, bool words_only = false) const;
+    // The words [from, to) just read again with one prosign run onto the letters before it split into its two letters, each prosign in
+    // turn (CallSearchConfig::prosign_split).
+    void read_prosigns(TrackText& track, const std::vector<Word>& words, std::size_t from, std::size_t to, const std::vector<char>& skip,
+                       const ReadOptions& options);
+    // Whether another reported call was read calling CQ at this place more often than this one just before (CallSearchConfig::cq_owner_hz).
+    bool cq_owned_by_other(const Candidate& candidate, double freq_hz, double start_s) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
     // With forms, an occurrence a reported longer call contains is weighed down in Support::truncation_points; without, none is (cheaper).

@@ -163,6 +163,10 @@ bool adds_tail(std::string_view longer, std::string_view shorter) {
     const std::string_view added = longer.substr(shorter.size());
     return added.find_first_not_of("KR") != std::string_view::npos && !tiny_word(added);
 }
+// Whether `longer` is `shorter` with a tiny word added (W8UE, W8U): the tail adds_tail exempts (CallSearchConfig::extension_tiny_tail).
+bool adds_tiny_tail(std::string_view longer, std::string_view shorter) {
+    return longer.size() > shorter.size() && longer.starts_with(shorter) && tiny_word(longer.substr(shorter.size()));
+}
 
 // The piece of a word a keyword is glued to. Returned in order; empty when the word does not split that way.
 std::vector<std::string> split_glued(const std::string& w) {
@@ -1645,6 +1649,10 @@ void CallSearch::read_track(TrackText& t, bool all) {
         options.join_reread_from = 0;
         read_merged(t, words, from, to, skip, options);
     }
+    if (config_.prosign_split != 0.0) {
+        options.join_reread_from = 0;
+        read_prosigns(t, words, from, to, skip, options);
+    }
     t.read_to = t.base + words[to - 1].last;
     // Keep the context, eight words back (heuristic: a call's frame is at most a few words), and what a correction may yet change.
     std::size_t keep_word = to >= 8 ? to - 8 : 0;
@@ -1732,6 +1740,69 @@ void CallSearch::read_merged(TrackText& t, const std::vector<Word>& words, std::
     }
 }
 
+void CallSearch::read_prosigns(TrackText& t, const std::vector<Word>& words, std::size_t from, std::size_t to, const std::vector<char>& skip,
+                               const ReadOptions& options) {
+    // A prosign's two letters, each with its letters' lengths in dits (a dot 1, a dash 3, 1 inside a letter) and the letter space lost
+    // between them (1 dit): <AA> A A 5 + 1 + 5, <AR> A R 5 + 1 + 7, and so on (morse.cpp's codes).
+    struct Split {
+        const char* sign;
+        const char* first;
+        const char* second;
+        double first_dits;
+        double total_dits;
+    };
+    static constexpr Split kSplits[] = {{"<AA>", "A", "A", 5, 11}, {"<AR>", "A", "R", 5, 13}, {"<AS>", "A", "S", 5, 11},
+                                        {"<BT>", "B", "T", 9, 13},  {"<CL>", "C", "L", 11, 21}, {"<KA>", "K", "A", 9, 15},
+                                        {"<KN>", "K", "N", 9, 15},  {"<SK>", "S", "K", 5, 15},  {"<SN>", "S", "N", 5, 11}};
+    const std::span<const DecodedSymbol> none;
+    for (std::size_t w = from; w < to && w + 1 < words.size(); ++w) {
+        // A word of letters with a prosign right after it, no word space between (F6H<AA>).
+        const Word& sign = words[w + 1];
+        if (sign.first != words[w].last || sign.last != sign.first + 1) continue;
+        const std::size_t k = sign.first;
+        const Split* sp = nullptr;
+        for (const Split& x : kSplits)
+            if (t.symbols[k].text == x.sign) sp = &x;
+        if (!sp) continue;
+        const DecodedSymbol& s = t.symbols[k];
+        std::vector<DecodedSymbol> alt(t.symbols.begin(), t.symbols.begin() + static_cast<std::ptrdiff_t>(k));
+        std::vector<char> alt_skip(skip.begin(), skip.begin() + static_cast<std::ptrdiff_t>(std::min(k, skip.size())));
+        alt_skip.resize(alt.size(), 0);
+        const double d = s.end_s - s.start_s;
+        DecodedSymbol a = s, b = s;
+        a.text = sp->first;
+        b.text = sp->second;
+        a.end_s = s.start_s + d * sp->first_dits / sp->total_dits;
+        b.start_s = s.start_s + d * (sp->first_dits + 1.0) / sp->total_dits;
+        const char sk = k < skip.size() ? skip[k] : 0;
+        for (const DecodedSymbol& x : {a, b}) {
+            alt.push_back(x);
+            alt_skip.push_back(sk);
+        }
+        for (std::size_t i = k + 1; i < t.symbols.size(); ++i) {
+            alt.push_back(t.symbols[i]);
+            alt_skip.push_back(i < skip.size() ? skip[i] : 0);
+        }
+        const std::vector<Word> alt_words = words_of(alt, std::span<const char>(alt_skip));
+        std::size_t wi = 0;
+        while (wi < alt_words.size() && alt_words[wi].last <= k) ++wi;
+        if (wi == alt_words.size() || alt_words[wi].first > k) continue;
+        const std::span<const DecodedSymbol> timed_by = config_.glued_pieces_timed != 0.0 ? std::span<const DecodedSymbol>(alt) : none;
+        for (CallReading& r : read_calls(alt_words, wi, wi + 1, timed_by, options)) {
+            // That word's own readings that hold a split letter: the others are read already, and a join reaches other words.
+            if (r.first_word != wi || r.last_word != wi + 1) continue;
+            bool split = false;
+            for (std::size_t i = k; i < k + 2 && !split; ++i) split = alt[i].start_s >= r.start_s - 1e-9 && alt[i].end_s <= r.end_s + 1e-9;
+            if (!split) continue;
+            r.reading = Reading::Stripped;
+            double least = std::numeric_limits<double>::infinity();
+            for (std::size_t i = alt_words[wi].first; i < alt_words[wi].last; ++i) least = std::min(least, margin_of(alt[i].probability));
+            r.margin_nats = std::isfinite(least) ? least : CallReading::kUnknownMargin;
+            add(r, t);
+        }
+    }
+}
+
 void CallSearch::add(const CallReading& reading, TrackText& track) {
     const double freq_hz = track.freq_hz;
     // Around a slash with a call on both sides, the list decides when it holds exactly one of them (N4A/K4SV, K1A/W1AW).
@@ -1783,7 +1854,9 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     }
     c.heard = c.heard || r.role != Role::Named;
     c.framed = c.framed || r.role == Role::Sender;
-    c.cq = c.cq || r.cq;
+    // The CQ is another's when another reported call has called CQ at this place just before (CallSearchConfig::cq_owner_hz).
+    const bool cq = r.cq && !(config_.cq_owner_hz > 0.0 && cq_owned_by_other(c, freq_hz, r.start_s));
+    c.cq = c.cq || cq;
     c.de = c.de || r.de;
     const double margin = word ? r.margin_nats : 0.0;
     // A reading made by stripping a stray off the front gets no listed weight in the arbitration (CallSearchConfig::flat_stripped).
@@ -1807,8 +1880,10 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             if (r.role != Role::Unknown && o.role == Role::Unknown) o.role = r.role;
             o.margin = std::max(o.margin, margin);
             if (o.covers.empty() && !r.covers.empty()) o.covers = r.covers;
-            o.cq = o.cq || r.cq;
+            o.cq = o.cq || cq;
             o.de = o.de || r.de;
+            o.cq_read = o.cq_read || r.cq;
+            o.word = o.word || word;
             c.covers = c.covers || !r.covers.empty();
             const bool was_reported = c.reported;
             evaluate(c, freq_hz, r.end_s, &o);
@@ -1830,8 +1905,10 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     o.margin = margin;
     o.flat = flat;
     o.covers = r.covers;
-    o.cq = r.cq;
+    o.cq = cq;
     o.de = r.de;
+    o.cq_read = r.cq;
+    o.word = word;
     o.track = track.id;
     if (std::find(track.bases.begin(), track.bases.end(), c.base) == track.bases.end()) track.bases.push_back(c.base);
     c.covers = c.covers || !r.covers.empty();
@@ -2169,6 +2246,36 @@ bool CallSearch::stands(const Candidate& c, double now_s, bool weigh, Support* o
     return false;
 }
 
+bool CallSearch::cq_owned_by_other(const Candidate& c, double freq_hz, double start_s) const {
+    // Occurrences read calling CQ (whatever this rule made of their flags), the station's own, within cq_owner_hz of the place and
+    // cq_owner_s before the reading's start.
+    const auto calls_cq = [&](const Candidate& x) {
+        int n = 0;
+        for (const Occurrence& o : x.recent) {
+            if (o.cq_read && o.own && std::abs(o.freq_hz - freq_hz) <= config_.cq_owner_hz && o.start_s < start_s &&
+                o.start_s >= start_s - config_.cq_owner_s)
+                ++n;
+        }
+        return n;
+    };
+    const int mine = calls_cq(c);
+    const auto owns = [&](const Candidate& x) { return &x != &c && x.reported && calls_cq(x) > mine; };
+    if (config_.element_ratio > 0.0) {
+        // The carrier index (buckets truncation_hz wide) holds every candidate's places.
+        const std::int64_t lo = carrier_bucket(freq_hz - config_.cq_owner_hz), hi = carrier_bucket(freq_hz + config_.cq_owner_hz);
+        for (std::int64_t k = lo; k <= hi; ++k) {
+            const auto it = carrier_index_.find(k);
+            if (it == carrier_index_.end()) continue;
+            for (const std::string& base : it->second) {
+                const auto x = candidates_.find(base);
+                if (x != candidates_.end() && owns(x->second)) return true;
+            }
+        }
+        return false;
+    }
+    return std::any_of(candidates_.begin(), candidates_.end(), [&](const auto& kv) { return owns(kv.second); });
+}
+
 bool CallSearch::heard_near(const Candidate& c, double freq_hz, double now_s) const {
     for (const Occurrence& o : c.recent) {
         if (o.own && std::abs(o.freq_hz - freq_hz) <= config_.established_hz && std::abs(now_s - o.end_s) <= config_.window_s) return true;
@@ -2273,10 +2380,14 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, doubl
 
 bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
     if (config_.extension_ratio <= 0.0 || fragment.known) return false;
-    if (!adds_tail(longer.base, fragment.base)) return false;
-    const auto [longer_points, fragment_own] = carrier_points(longer, fragment, freq_hz, now_s, true);
+    // A tail of E, T or I only read inside one word with the call (CallSearchConfig::extension_tiny_tail): the longer's words alone.
+    const bool tiny = config_.extension_tiny_tail != 0.0 && adds_tiny_tail(longer.base, fragment.base);
+    if (!tiny && !adds_tail(longer.base, fragment.base)) return false;
+    const auto [longer_points, fragment_own] = carrier_points(longer, fragment, freq_hz, now_s, true, tiny);
     if (longer_points < config_.covers_own_points) return false;
-    return longer_points >= config_.extension_ratio * fragment_own;
+    // A tiny tail at its own, stricter ratio (CallSearchConfig::extension_tiny_ratio): a stray glued on as often as the call is read
+    // clean does not take its place.
+    return longer_points >= (tiny ? config_.extension_tiny_ratio : config_.extension_ratio) * fragment_own;
 }
 
 bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s, double ratio) const {
@@ -2296,13 +2407,14 @@ bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragmen
 }
 
 std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
-                                                     bool covers) const {
+                                                     bool covers, bool words_only) const {
     // The longer call's readings on the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its
     // longer call) in the window; with covers, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the
     // fragment's word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
     const auto in_window = [&](const Occurrence& o) { return std::abs(now_s - o.end_s) <= config_.window_s; };
     const auto counted = [&](const Occurrence& l) {
-        return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && (!covers || l.covers != fragment.base);
+        return in_window(l) && std::abs(l.freq_hz - freq_hz) <= config_.truncation_hz && (!covers || l.covers != fragment.base) &&
+               (!words_only || l.word);
     };
     double longer_points = 0.0;
     for (const Occurrence& l : longer.recent)

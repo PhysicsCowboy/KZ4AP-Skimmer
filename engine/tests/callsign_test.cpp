@@ -4299,18 +4299,26 @@ TEST(CallsTrunc1, APrefixTieGoesToTheLongerCall) {
     EXPECT_EQ(run(0.0)->row("WB3FNJ"), nullptr);
     EXPECT_EQ(run(1.0)->row("WB3F"), nullptr);
     EXPECT_NE(run(1.0)->row("WB3FNJ"), nullptr);
-    // Not for a stray letter added: W6SX against W6SXI (an I, which no stripping takes off the end) stays the earlier's.
-    CallSearchConfig config;
-    config.prefix_tie_longer = 1.0;
-    Stage s(config);
-    s.born(1, 1000.0);
-    s.text(1, 1000.0, "DE W6SX K ", 0.0);
-    s.text(1, 1000.0, "DE W6SX K ", 30.0);
-    s.text(1, 1000.0, "DE W6SXI K ", 60.0);
-    s.text(1, 1000.0, "DE W6SXI K ", 90.0);
-    s.search.advance(200.0);
-    EXPECT_NE(s.row("W6SX"), nullptr);
-    EXPECT_EQ(s.row("W6SXI"), nullptr);
+    // Not for a stray letter added: W6SX against W6SXI (an I, which no stripping takes off the end) stays the earlier's. Since
+    // cq-false-1 an I read inside the word is a tail for the extension rule (extension_tiny_tail), but at extension_tiny_ratio 1.5 two
+    // words of W6SXI against W6SX's two of its own hold nothing: W6SX keeps the place either way.
+    const auto stray = [](double tiny) {
+        CallSearchConfig config;
+        config.prefix_tie_longer = 1.0;
+        config.extension_tiny_tail = tiny;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "DE W6SX K ", 0.0);
+        s->text(1, 1000.0, "DE W6SX K ", 30.0);
+        s->text(1, 1000.0, "DE W6SXI K ", 60.0);
+        s->text(1, 1000.0, "DE W6SXI K ", 90.0);
+        s->search.advance(200.0);
+        return s;
+    };
+    EXPECT_NE(stray(0.0)->row("W6SX"), nullptr);
+    EXPECT_EQ(stray(0.0)->row("W6SXI"), nullptr);
+    EXPECT_NE(stray(1.0)->row("W6SX"), nullptr);
+    EXPECT_EQ(stray(1.0)->row("W6SXI"), nullptr);
 }
 
 TEST(CallsTrunc1, ADollarIsAlsoReadAsVAndU) {
@@ -4955,4 +4963,198 @@ TEST(CqRbn1, TheStageLooksBackOverTextReadBeforeAndChangesNoCall) {
     EXPECT_EQ(a.framed, b.framed);
     EXPECT_EQ(a.de, b.de);
     EXPECT_EQ(off->search.calls().size(), on->search.calls().size());
+}
+
+// ---- The CQ stratum's busts (cq-false-1). Made-up calls.
+
+TEST(CqFalse1, ATinyTailReadInsideTheWordHoldsTheShorterCall) {
+    // The station K3XYE signs twice with its E lost (K3XY, reported), then four times with its E read inside the word. Each K3XYE
+    // word also gives K3XY a stripped reading (0.5), so K3XY has 2 + 2 = 4 points to K3XYE's 4, the tie to the earlier K3XY. With
+    // extension_tiny_tail, K3XYE's 4 whole words on the carrier reach covers_own_points and extension_tiny_ratio (1.5) times K3XY's 2 of
+    // its own: K3XYE holds K3XY and takes the row.
+    const auto run = [](double tiny) {
+        CallSearchConfig config;
+        config.extension_tiny_tail = tiny;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < 2; ++i) s->text(1, 1000.0, "CQ K3XY K ", 30.0 * i);
+        for (int i = 0; i < 4; ++i) s->text(1, 1000.0, "CQ K3XYE K ", 60.0 + 30.0 * i);
+        s->search.advance(300.0);
+        return s;
+    };
+    EXPECT_NE(run(0.0)->row("K3XY"), nullptr);
+    EXPECT_EQ(run(0.0)->row("K3XYE"), nullptr);
+    EXPECT_EQ(run(1.0)->row("K3XY"), nullptr);
+    EXPECT_NE(run(1.0)->row("K3XYE"), nullptr);
+}
+
+TEST(CqFalse1, AStrayGluedOnAsOftenAsTheCallIsReadCleanKeepsTheCall) {
+    // The review's cases: K3XY signed clean n times, then with a stray E, T or I glued on n times (K3XYE, a word). At
+    // extension_tiny_ratio 1 the junk extension's n words reach K3XY's own n and take the row; above 1 (1.5, the default, or 2) they
+    // fall short, and the real call keeps its row. Each a made-up call.
+    const auto run = [](double ratio, const std::string& tail, int n) {
+        CallSearchConfig config;
+        config.extension_tiny_ratio = ratio;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < n; ++i) s->text(1, 1000.0, "DE K3XY K ", 30.0 * i);
+        for (int i = 0; i < n; ++i) s->text(1, 1000.0, "DE K3XY" + tail + " K ", 30.0 * (n + i));
+        s->search.advance(30.0 * 2 * n + 60.0);
+        return s;
+    };
+    for (const auto& [tail, n] : std::vector<std::pair<std::string, int>>{{"E", 3}, {"T", 2}, {"I", 2}}) {
+        for (const double keeps : {CallSearchConfig{}.extension_tiny_ratio, 2.0}) {
+            EXPECT_NE(run(keeps, tail, n)->row("K3XY"), nullptr) << tail << ' ' << keeps;
+            EXPECT_EQ(run(keeps, tail, n)->row("K3XY" + tail), nullptr) << tail << ' ' << keeps;
+        }
+        EXPECT_EQ(run(1.0, tail, n)->row("K3XY"), nullptr) << tail;
+        EXPECT_NE(run(1.0, tail, n)->row("K3XY" + tail), nullptr) << tail;
+    }
+}
+
+TEST(CqFalse1, ATinyTailReadOneAndAHalfTimesAsOftenTakesTheRow) {
+    // The default extension_tiny_ratio 1.5 (covers_own_points's value): K3XY read clean twice, then K3XYT (its T inside the word)
+    // three times. By points K3XY has 2 + 1.5 stripped = 3.5 to K3XYT's 3; the extension rule at 1.5 needs 1.5 x 2 = 3 whole words
+    // of K3XYT and gives it the row (N0ZT's case on the 25: 3 against 2); at 2 it needs 4, and K3XY keeps the row.
+    const auto run = [](double ratio) {
+        CallSearchConfig config;
+        config.extension_tiny_ratio = ratio;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < 2; ++i) s->text(1, 1000.0, "DE K3XY K ", 30.0 * i);
+        for (int i = 0; i < 3; ++i) s->text(1, 1000.0, "DE K3XYT K ", 60.0 + 30.0 * i);
+        s->search.advance(300.0);
+        return s;
+    };
+    EXPECT_EQ(CallSearchConfig{}.extension_tiny_ratio, 1.5);
+    EXPECT_EQ(run(1.5)->row("K3XY"), nullptr);
+    EXPECT_NE(run(1.5)->row("K3XYT"), nullptr);
+    EXPECT_NE(run(2.0)->row("K3XY"), nullptr);
+    EXPECT_EQ(run(2.0)->row("K3XYT"), nullptr);
+}
+
+TEST(CqFalse1, AStrayWordAfterTheCallIsStillNoTail) {
+    // K 3 X Y E letter-spaced three times (joins K3XY and K3XYE, 0.75 each, every transmission both) and K3XY signed twice: by
+    // carrier points alone K3XYE's 2.25 would reach K3XY's 2 of its own, but its E is a word of its own, a stray, and with
+    // extension_tiny_tail only the longer's whole and glued words weigh: no hold, and K3XY keeps the row by points.
+    for (const double tiny : {0.0, 1.0}) {
+        CallSearchConfig config;
+        config.extension_tiny_tail = tiny;
+        config.join_longest = 0.0;  // the shorter joins read too
+        Stage s(config);
+        s.born(1, 1000.0);
+        for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE K 3 X Y E K ", 30.0 * i);
+        for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K3XY K ", 90.0 + 30.0 * i);
+        s.search.advance(300.0);
+        EXPECT_NE(s.row("K3XY"), nullptr) << tiny;
+        EXPECT_EQ(s.row("K3XYE"), nullptr) << tiny;
+    }
+}
+
+TEST(CqFalse1, AProsignRunOntoACallIsAlsoReadAsItsLetters) {
+    // F5ZAA's last two letters run together are <AA> (.-.-), which ends the word: F5Z<AA> reads F5Z. With prosign_split the word is
+    // also read with A A, a stripped reading (0.5 point); letters run on after the prosign (F5Z<AA>K) join the word, and the K comes
+    // off the back as a stray. A prosign after a word space splits nothing.
+    const auto run = [](double split, const std::string& text) {
+        CallSearchConfig config;
+        config.prosign_split = split;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        for (int i = 0; i < 3; ++i) {
+            s->text(1, 1000.0, text, 30.0 * i);
+            s->search.advance(30.0 * i + 15.0);
+        }
+        s->search.advance(200.0);
+        return s;
+    };
+    EXPECT_FALSE(has_candidate(*run(0.0, "DE F5Z<AA> K "), "F5ZAA"));
+    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, "DE F5Z<AA> K "), "F5ZAA"), 1.5);
+    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, "DE F5Z<AA>K "), "F5ZAA"), 1.5);
+    EXPECT_DOUBLE_EQ(candidate_points(*run(1.0, "DE F5Z<AA> K "), "F5Z"), 3.0);  // the word without the prosign as before
+    EXPECT_FALSE(has_candidate(*run(1.0, "DE F5Z <AA> K "), "F5ZAA"));
+    EXPECT_FALSE(has_candidate(*run(1.0, "DE F5Z <AR> "), "F5ZAR"));
+    // The letters take the prosign's time (.-.-, 11 dits: A A 5 + 1 + 5), and the reading is a stripped one.
+    CallSearchConfig config;
+    config.prosign_split = 1.0;
+    Stage s(config);
+    std::vector<Reading> seen;
+    s.search.set_reading_log([&](const CallReading& r, double) {
+        if (r.base != "F5ZAA") return;
+        seen.push_back(r.reading);
+        EXPECT_NEAR(r.start_s, 10.3, 1e-9);  // "DE " then F at 10.3 s
+        EXPECT_NEAR(r.end_s, 10.7, 1e-9);    // <AA> from 10.6 to 10.7 s: its second A ends with it
+    });
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE F5Z<AA> K ", 10.0);
+    s.search.advance(40.0);
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen[0], Reading::Stripped);
+}
+
+TEST(CqFalse1, ACqWhereAnotherCallsCqFlagsNothing) {
+    // K3ABC calls CQ on track 1 (1 000 Hz) at 0, 20 and 40 s; K9XYZ is read after TEST on track 2, 10 Hz away, at 50 and 55 s (an
+    // answerer read after a TEST, or the runner's call garbled). With cq_owner_hz 30 the station calling CQ there just before is
+    // K3ABC, reported, read so within cq_owner_s more often than K9XYZ: K9XYZ is listed but not flagged. Off, flagged. Its row is
+    // otherwise the same.
+    const auto run = [](double hz, double other_hz, double later_s) {
+        CallSearchConfig config;
+        config.cq_owner_hz = hz;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, other_hz);
+        for (int i = 0; i < 3; ++i) s->text(1, 1000.0, "CQ TEST K3ABC K3ABC ", 20.0 * i);
+        s->search.advance(45.0);
+        s->text(2, other_hz, "TEST K9XYZ ", 50.0 + later_s);
+        s->text(2, other_hz, "TEST K9XYZ ", 55.0 + later_s);
+        s->search.advance(200.0 + later_s);
+        return s;
+    };
+    const auto off = run(0.0, 1010.0, 0.0), on = run(30.0, 1010.0, 0.0);
+    ASSERT_NE(off->row("K9XYZ"), nullptr);
+    ASSERT_NE(on->row("K9XYZ"), nullptr);
+    EXPECT_TRUE(off->row("K9XYZ")->cq);
+    EXPECT_FALSE(on->row("K9XYZ")->cq);
+    EXPECT_TRUE(on->row("K3ABC")->cq);
+    EXPECT_EQ(off->row("K9XYZ")->points, on->row("K9XYZ")->points);
+    EXPECT_EQ(off->row("K9XYZ")->framed, on->row("K9XYZ")->framed);
+    EXPECT_EQ(off->search.calls().size(), on->search.calls().size());
+    // Beyond cq_owner_hz (50 Hz away), or over cq_owner_s after the other's last CQ (from 100 s on), the flag stands.
+    EXPECT_TRUE(run(30.0, 1050.0, 0.0)->row("K9XYZ")->cq);
+    EXPECT_TRUE(run(30.0, 1010.0, 60.0)->row("K9XYZ")->cq);
+}
+
+TEST(CqFalse1, ACallThatCallsCqAsOftenKeepsItsFlag) {
+    // Two stations taking turns at one place: K3ABC calls CQ once, his call twice (two CQ occurrences); K9XYZ then calls CQ twice
+    // 5 Hz away, his call twice, and once more. The first two are K3ABC's place's (0 and 1 of K9XYZ's own against 2), the third is
+    // K9XYZ's own as often as K3ABC's within the minute: it flags him.
+    const auto run = [](int k9_sendings) {
+        CallSearchConfig config;
+        config.cq_owner_hz = 30.0;
+        auto s = std::make_unique<Stage>(config);
+        s->born(1, 1000.0);
+        s->born(2, 1005.0);
+        s->text(1, 1000.0, "CQ K3ABC K3ABC ", 0.0);
+        s->search.advance(15.0);
+        s->text(2, 1005.0, "CQ K9XYZ K9XYZ ", 20.0);
+        s->search.advance(35.0);
+        if (k9_sendings > 1) s->text(2, 1005.0, "CQ K9XYZ ", 40.0);
+        s->search.advance(200.0);
+        return s;
+    };
+    ASSERT_NE(run(1)->row("K3ABC"), nullptr);
+    ASSERT_NE(run(1)->row("K9XYZ"), nullptr);
+    EXPECT_FALSE(run(1)->row("K9XYZ")->cq);
+    EXPECT_TRUE(run(2)->row("K9XYZ")->cq);
+    EXPECT_TRUE(run(2)->row("K3ABC")->cq);
+}
+
+TEST(CqFalse1, TheDefaults) {
+    // The tiny tail on, the other two off, variants (decision log, cq-false-1); cq_owner_s 60 s, a heuristic, read only when
+    // cq_owner_hz is above 0.
+    const CallSearchConfig c;
+    EXPECT_EQ(c.extension_tiny_tail, 1.0);
+    EXPECT_EQ(c.extension_tiny_ratio, 1.5);
+    EXPECT_EQ(c.prosign_split, 0.0);
+    EXPECT_EQ(c.cq_owner_hz, 0.0);
+    EXPECT_EQ(c.cq_owner_s, 60.0);
 }
