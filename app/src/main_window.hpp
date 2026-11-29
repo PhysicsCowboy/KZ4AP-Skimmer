@@ -99,6 +99,9 @@ struct Startup {
     UserChoices start;    // the run's first choices: start_choices(saved, given)
     // The known-call list --known-calls read (main.cpp), or null: then the window reads start.known's from disk itself.
     std::shared_ptr<const callsign::KnownCalls> given_known;
+    // Tests only (SpotServer::Options::loopback_only_for_tests): the window's spot server on this computer's loopback, never every
+    // interface. Nothing in main.cpp, the settings or the controls sets it.
+    bool spot_loopback_only_for_tests = false;
 };
 
 class MainWindow : public QMainWindow {
@@ -117,6 +120,7 @@ public:
     void set_radio_factory(RadioFactory factory) { radio_factory_ = std::move(factory); }
     bool radio_running() const { return radio_on_; }
     bool receiver_audio_running() const { return rx_on_; }
+    const SpotServer& spot_server() const { return *spot_server_; }
     // The receiver-audio line as shown now (refreshed about once a second).
     QString receiver_audio_status() const;
     // Opens a plain decoder's window, closed with this one (the Plain decoder... button).
@@ -125,10 +129,12 @@ public:
 
     // Opens the recording and starts it, start_s into it. False (having told the operator) if it cannot be opened.
     bool open_recording(const QString& path, double start_s = 0.0);
-    // Starts the radio at the controls' settings. False (having told the operator) if it cannot start.
+    // Starts the radio at the controls' settings, in place of whatever this window runs (receiver audio too). False (having told the
+    // operator) if it cannot start.
     bool start_radio();
-    // Starts receiver audio from the sound device and channel the controls name, with the receiver's tuning they set. False (having told
-    // the operator) if it cannot: the SDR running in this program (one antenna), no device of that name, none of its formats taken.
+    // Starts receiver audio from the sound device and channel the controls name, with the receiver's tuning they set, in place of
+    // whatever this window runs (the radio too). False (having told the operator) if it cannot: no device of that name, none of its
+    // formats taken, a tuning refused. What other windows run is no reason.
     bool start_receiver_audio();
     // Stops receiver audio (the operator's Stop; why, if given, stays in its status line).
     void stop_receiver_audio(const QString& why = {});
@@ -158,8 +164,6 @@ private:
     void update_spot_status();
     void build_status_bar();
     void update_rx_status();
-    // The program's live inputs (core/receiver_audio.hpp, LiveInputs) as this window runs them now.
-    void sync_live_inputs();
     // Decoder-only mode on or off: the stage goes or comes (a new one, reading the tracks born from then on), with its controls and list.
     void set_decoder_only(bool on);
     void set_signed_only(bool on);
@@ -337,7 +341,6 @@ private:
     SpotServer* spot_server_ = nullptr;
     std::unique_ptr<spots::SpotSource> spot_source_;
     int spot_port_ = 7300;
-    bool spot_all_interfaces_ = false;
     std::string spot_call_;
     bool spot_cq_only_ = false;
     QString spot_problem_;  // why the server last failed to start

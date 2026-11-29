@@ -22,9 +22,9 @@ an I/Q recording or a live SDRplay radio (receive only).
   default), with automatic gain control (tick **Listen**).
 - **Spot server:** the call list's spots served by telnet as DX-cluster lines,
   so that logging and contest programs (N1MM Logger+, DXLog, Log4OM and the
-  like) show them; point the program's telnet cluster at `127.0.0.1`, port
-  7300 (tick **Spot server**; see the
-  [user guide](docs/user-guide.md#spot-server)).
+  like) show them; point the program's telnet cluster at `127.0.0.1` (or, from
+  another computer, at this one's address), port 7300 (tick **Spot server**;
+  see the [user guide](docs/user-guide.md#spot-server)).
 - **Receiver audio:** your own radio's audio through a sound card (or a WAV
   file of it) decoded as well, every signal in its passband, calls at their RF
   from the dial frequency you type in; and a small **plain decoder** window

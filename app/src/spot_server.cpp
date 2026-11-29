@@ -37,37 +37,52 @@ bool SpotServer::start(const Options& options) {
     stop();
     options_ = options;
     error_.clear();
-    note_.clear();
     if (const std::optional<std::string> problem = spots::call_problem(options.node_call)) {
         error_ = tr("your call: %1 (Settings...)").arg(QString::fromStdString(*problem));
         return false;
     }
-    // This computer only: IPv4's and IPv6's loopback on one port (a client's "localhost" may be either); IPv6 is skipped where the
-    // system has none, and said in note() where it has it but the port is taken there. All interfaces: one listener on both.
-    const std::vector<QHostAddress> addresses =
-        options.all_interfaces ? std::vector<QHostAddress>{QHostAddress(QHostAddress::Any)}
-                               : std::vector<QHostAddress>{QHostAddress(QHostAddress::LocalHost), QHostAddress(QHostAddress::LocalHostIPv6)};
+    const std::vector<QHostAddress> addresses = addresses_for(options);
     quint16 port = options.port;
     for (std::size_t i = 0; i < addresses.size(); ++i) {
         auto server = std::make_unique<QTcpServer>();
-        if (!server->listen(addresses[i], port)) {
+        bool listening = server->listen(addresses[i], port);
+        // Any is one socket for IPv4 and IPv6 (Qt 6.8.3: an AF_INET6 socket with IPV6_V6ONLY cleared, bound to ::). Where the system
+        // has no IPv6, Qt falls back to IPv4 by itself on Unix (EAFNOSUPPORT when the socket is made, qnativesocketengine_unix.cpp)
+        // but not on Windows, where WSAEAFNOSUPPORT comes back as UnsupportedSocketOperationError (qnativesocketengine_win.cpp): IPv4's
+        // any address is listened on then. A port taken is AddressInUseError, no reason to retry.
+        if (!listening && addresses[i] == QHostAddress(QHostAddress::Any)) {
+            const auto err = server->serverError();
+            if (err == QAbstractSocket::UnsupportedSocketOperationError || err == QAbstractSocket::SocketAddressNotAvailableError) {
+                server = std::make_unique<QTcpServer>();
+                listening = server->listen(QHostAddress::AnyIPv4, port);
+            }
+        }
+        if (!listening) {
             if (i == 0) {
                 error_ = tr("port %1: %2").arg(options.port).arg(server->errorString());
                 servers_.clear();
                 return false;
             }
-            // No IPv6 at all, or no ::1 on the loopback interface (e.g. disable_ipv6 on lo): not a conflict to report.
-            const auto err = server->serverError();
-            if (err != QAbstractSocket::UnsupportedSocketOperationError &&
-                err != QAbstractSocket::SocketAddressNotAvailableError)
-                note_ = tr("127.0.0.1 only: ::1 port %1: %2").arg(port).arg(server->errorString());
-            continue;
+            continue;  // the tests' ::1: no IPv6 loopback here, or its port taken; IPv4's loopback serves
         }
         port = server->serverPort();  // the system's choice for port 0, the same for the second address
         connect(server.get(), &QTcpServer::newConnection, this, &SpotServer::accept_clients);
         servers_.push_back(std::move(server));
     }
     return true;
+}
+
+std::vector<QHostAddress> SpotServer::addresses_for(const Options& options) {
+    if (options.loopback_only_for_tests) return {QHostAddress(QHostAddress::LocalHost), QHostAddress(QHostAddress::LocalHostIPv6)};
+    return {QHostAddress(QHostAddress::Any)};
+}
+
+QString SpotServer::listening_on() const {
+    if (servers_.empty()) return {};
+    const QHostAddress first = servers_.front()->serverAddress();
+    if (first.isLoopback()) return tr("this computer only");
+    if (first == QHostAddress(QHostAddress::AnyIPv4)) return tr("all network interfaces, IPv4 only (the system has no IPv6)");
+    return tr("all network interfaces");
 }
 
 void SpotServer::stop() { close_all(true); }

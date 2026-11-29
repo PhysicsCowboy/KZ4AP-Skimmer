@@ -189,7 +189,6 @@ TEST(AppSettings, SpotServerChoicesFollowTheSameRules) {
     const UserChoices d;
     EXPECT_FALSE(d.spots_on);
     EXPECT_EQ(d.spot_port, 7300);
-    EXPECT_FALSE(d.spot_all_interfaces);
     EXPECT_EQ(d.spot_call, "");
     EXPECT_FALSE(d.spot_cq_only);
     UserChoices saved = saved_choices();

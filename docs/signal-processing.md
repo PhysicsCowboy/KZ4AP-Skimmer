@@ -815,9 +815,9 @@ A receiver's audio output, as a sound card records it, decoded by the same chain
    drift slowly, no loss: its rate against the computer's clock, ppm, the least-squares slope of s (jumps taken out) after 60 s, is
    reported, never warned of; 5 s of exact zeros warn (a muted or privacy-blocked input). A device that stops ends the stream as failed, after the
    audio it delivered has been read (the failure is looked at before the ring), with its reason; one that delivers nothing for
-   5 s is reported, as the radio is (`DeliveryWatch`); Qt's error after the start (an unplugged device) is looked at every 0.25 s. Receiver audio and the SDR never run at once in the program (the owner,
-   2026-11-28: "We can't do receiver audio while you use the SDR, I only have the one antenna."; `LiveInputs`), and it runs one
-   receiver-audio input at a time (coordinator, 2026-11-29); each input has its own backend object.
+   5 s is reported, as the radio is (`DeliveryWatch`); Qt's error after the start (an unplugged device) is looked at every 0.25 s. A window runs one input at
+   a time, the newest replacing the one before; separate windows run separate inputs at once (the SDR beside receiver audio, or
+   several receiver-audio inputs), each input with its own backend object, capture ring and engine.
 10. **The plain decoder's window** (`plain_decoder.hpp`): the engine as above; a waterfall of the passband ±100 Hz (`kPassbandMarginHz`),
    bins in audio order on either sideband (the skimmer's window shows the same on receiver audio, in the engine's order, so that RF
    rises to the right; display only); one to three text panes (`kMaxPlainPanes`), each a SignalFollow; the first, on
@@ -859,8 +859,6 @@ CW filter's width), 50 Hz and 100 Hz: heuristics.
 - The plain decoder on a file reads one channel: Both reads the left; a channel the file lacks (Right on a mono file) its first,
   the status line saying so.
 - A " #k" picks the k-th device of a shared name as the system lists them now: if the list's order changes, another one.
-- Another program's use of the radio, or a second copy of this program (`--plain` started apart), is not seen by the one-antenna
-  rule.
 - Resampling costs about 3.5 ms per s of stream at 8, 12 and 44.1 kHz (the resampler on complex samples with zero imaginary
   parts); at 48 kHz none. The analytic filter, with the file's reading, about 1.85 ms per s of stream (measured, the desktop,
   one thread, 60 s of noise). One channel's whole cost, against the bar (at most 40 ms per channel-second required, about 8 ms
@@ -5573,7 +5571,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Spots: track and speed | the nearest track within 100 Hz with a level and a speed, a dead one's kept 120 s; its latest nonzero WPM | `SpotConfig::track_hz`, `track_keep_s` | heuristic (A.16) |
 | Spots: respot | within 500 Hz of its last spot, again only on a reading 600 s after the spotted one; sooner on a reading after a move or a rising tag (none, DE, CQ) | `SpotConfig::respot_s`, `respot_hz` | 600 s sourced (the RBN's skimmers); 500 Hz heuristic; the rising tag sourced (A.16) |
 | Spots: which calls | every reported call by default; only those read calling CQ an option | `SpotConfig::cq_only`, `UserChoices::spot_cq_only` | the coordinator's brief: the list's own default (owner, 2026-11-18) |
-| Spot server | port 7300 on 127.0.0.1 and ::1 by default (every interface an option); 32 clients; 256 KiB unsent per client, then disconnected; 100 spots kept for `sh/dx` (10 by default, at most 100); a line 256 characters; 5 logins refused close; 60 s to log in; input read 4 096 bytes ahead, a line answered only under half the bound; the skimmer's call 1 to 12 characters | `UserChoices::spot_port`, `SpotServer::Options` (`login_timeout_ms`), `SpotServer::kRecentSpots`, `kReadBufferBytes`, `ClusterSession::kMaxLineChars`, `kMaxLoginTries`, `spots::kMaxCallChars` | heuristics (7300 DXSpider's and manta's default; sh/dx's 10 DXSpider's; 60 s the coordinator's ruling) (A.16) |
+| Spot server | port 7300 on every interface, IPv4 and IPv6 (no option); 32 clients; 256 KiB unsent per client, then disconnected; 100 spots kept for `sh/dx` (10 by default, at most 100); a line 256 characters; 5 logins refused close; 60 s to log in; input read 4 096 bytes ahead, a line answered only under half the bound; the skimmer's call 1 to 12 characters | `UserChoices::spot_port`, `SpotServer::Options` (`login_timeout_ms`), `SpotServer::kRecentSpots`, `kReadBufferBytes`, `ClusterSession::kMaxLineChars`, `kMaxLoginTries`, `spots::kMaxCallChars` | heuristics (7300 DXSpider's and manta's default; sh/dx's 10 DXSpider's; 60 s the coordinator's ruling) (A.16) |
 | Segmental: margins | off (0); a variant: a merge's runner-up within R (measured at 16 nats; at most 16.6); symbols matched by time (30 ms or half the shorter's length; 2 ms; 3 agreeing; 24 steps); published at half-nat steps | `rival_margin_nats`; `note_rival`, `confidence_level` | the update derived (soft-output Viterbi); the constants heuristic (A.8e) |
 | Segmental: error sign | a run of E's in one word, 5 to 16 (variant: from 4; 0 off), gaps max/min ≤ 1.5, marks ≤ 2, mean gap 1.5 to 4 T, mean mark 0.5 to 2.5 T, T the median own dot of the 16 letters before (at least 8), under half of them E, I, T; decided once followed | `ErrorSignRule` (`error_sign_*`), `read_error_signs` | heuristic (A.8e, "Error sign"); English's 0.29 E, I, T derived |
 
@@ -7565,8 +7563,11 @@ Network: the sockets only).
   `set`, `unset`, `accept`, `reject` or `clear` is acknowledged and changes nothing; anything else is answered as unknown. Telnet's
   commands (IAC …, RFC 854) are removed and never answered; a line ends at CR, LF, CR LF or CR NUL; backspace and delete remove a
   character; other control characters are dropped; a line keeps its first 256 characters.
-- **The server** (`SpotServer`, Qt Network, the GUI's thread). Listens on 127.0.0.1 and ::1 (where the system has IPv6; if ::1's port
-  is taken, IPv4's alone, said in the status line), or on every interface with the option, port 7300 by default; at most 32 clients,
+- **The server** (`SpotServer`, Qt Network, the GUI's thread). Listens on every network interface (owner, 2026-11-29; no option): one
+  listener on `QHostAddress::Any`, which Qt 6.8.3 opens
+  as a dual-stack socket (AF_INET6, IPV6_V6ONLY cleared, bound to ::), taking IPv4 and IPv6 at once. Where the system has no IPv6,
+  Qt falls back to IPv4 by itself on Unix but not on Windows, so the server then listens on IPv4's any address (0.0.0.0), said in
+  the status line. Tests listen on 127.0.0.1 and ::1 only (`Options::loopback_only_for_tests`). Port 7300 by default; at most 32 clients,
   more refused with a line. Each write goes to the system's socket buffer at once (`flush`, never waiting); a client whose unsent
   bytes would pass 256 KiB is disconnected (design §7), so none waits for another; the engine runs on its own thread, behind the
   display feed, and never waits for the GUI. A client's input is read 4 096 bytes ahead at most and answered one line at a time

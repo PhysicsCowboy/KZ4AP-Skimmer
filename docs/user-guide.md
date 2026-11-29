@@ -139,14 +139,13 @@ change of passband, pitch, sideband or dial starts the stream afresh. The line
 beside the button names the device, its channel and rate, and any audio lost
 because the computer fell behind (each gap 4 to 6 s).
 
-Receiver audio and the SDR share the one antenna, so the program never runs
-both: **Start receiver audio** is refused while the radio runs, in any of the
-program's windows, and **Start radio** while receiver audio runs; each says so.
-It also runs one receiver-audio input at a time: a second **Start receiver
-audio**, in another window, is refused. Another program using the radio is not
-seen, nor is a second copy of this program (one started with `--plain` apart
-from the skimmer, for example). Closing the skimmer's window closes the plain
-decoders it opened. The line also gives the sound card's buffer as Windows granted it
+Each window decodes one input at a time: in the skimmer's window, **Start
+radio** replaces receiver audio, and **Start receiver audio** (or opening a
+recording) replaces the radio. Separate windows run separate inputs at once:
+the SDR in the skimmer's window and receiver audio in a plain decoder's window
+(**Plain decoder...**), or receiver audio in several windows, each from its own
+sound device (two receivers on two sound cards, for example). Closing the
+skimmer's window closes the plain decoders it opened. The line also gives the sound card's buffer as Windows granted it
 (about 1 s), and says so if the sound card delivers nothing for 5 s, sends only
 zeros for 5 s (muted, or blocked in Windows' privacy settings: Settings,
 Privacy, Microphone), or has had a gap in its deliveries (audio lost; said for
@@ -190,8 +189,8 @@ only move the first pane's aim and the labels.
 The spot server sends the call list's calls as spots to logging and contest
 programs (N1MM Logger+, DXLog, Log4OM and others that take a DX cluster by
 telnet), so that they appear in the program's band map and spot window. It is
-not a feed to the Reverse Beacon Network: it serves programs on your own
-computer (or your own network, if you allow it).
+not a feed to the Reverse Beacon Network: it serves the programs that connect
+to it, on this computer or another.
 
 1. Press **Settings...** on the Spot server row and enter your call (the spots
    carry it as `DX de YOURCALL-#`): up to 12 letters, digits, `/` or `-`,
@@ -200,10 +199,10 @@ computer (or your own network, if you allow it).
 2. Tick **Spot server**. The line beside it shows the port, how many programs
    are connected and logged in, and how many spots have been sent. If the port
    is taken by another program, it says so and the box stays clear: choose
-   another port in Settings. If only the IPv6 address (::1) has the port
-   taken, the server listens on 127.0.0.1 alone and the line says so.
+   another port in Settings.
 3. In the logging program, add a telnet cluster (a "DX cluster" or "telnet"
    node) with host `127.0.0.1` (or `localhost`) and port `7300`, and connect.
+   A program on another computer uses this computer's name or address instead.
    When it asks for a call, it sends yours. Most programs do this by
    themselves once the cluster is set up; with a plain telnet client, type
    your call at `Please enter your call:`.
@@ -242,10 +241,10 @@ cluster has no way to withdraw a spot. No spots are sent in decoder-only mode,
 or while the stream's center frequency is unknown (give `--center-khz` for a
 recording without one).
 
-**Who can connect.** By default only programs on this computer (the loopback
-addresses 127.0.0.1 and ::1). **Accept connections from other computers** in
-Settings listens on every network interface instead; the computer's firewall
-may then ask whether to allow it. At most 32 programs at once. A program that
+**Who can connect.** The server listens on every network interface, IPv4 and
+IPv6 (IPv4 alone where the computer has no IPv6, and the line says so), so a
+program on this computer or on any computer that can reach it may connect.
+At most 32 programs at once. A program that
 stops reading falls behind by at most 256 KiB of spot lines (about 3 400
 spots) and is then disconnected, so it never holds up the others or the
 decoders; a program that sends commands faster than it reads the answers is
@@ -304,7 +303,7 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--listen`, `--listen-wav FILE` | Start with listening on, to the sound device or to a WAV file. |
 | `--pitch HZ`, `--listen-width HZ`, `--volume DB` | Listening's pitch, filter width and volume. |
 | `--spot-server`, `--spot-port PORT`, `--spot-call CALL` | Start with the spot server on; its port and the call its spots carry. |
-| `--sound-card`, `--audio-device NAME`, `--audio-channel left\|right\|both` | Start receiver audio at once, from that sound input and channel. |
+| `--sound-card`, `--audio-device NAME`, `--audio-channel left\|right\|both` | Start receiver audio at once, from that sound input and channel (not with `--radio`: the skimmer's window runs one input at a time). |
 | `--passband-hz LO,HI`, `--pitch-hz HZ`, `--sideband usb\|lsb`, `--dial-khz KHZ` | The receiver's audio passband, CW pitch, sideband and dial frequency (0: unknown). |
 | `--plain` | Open the plain decoder instead of the skimmer (with a WAV file of receiver audio, or `--sound-card`). |
 | `--fake-audio-input FILE.wav` | For tests: a WAV file stands in for the sound card (one device, named "WAV file (no sound device)"); no device is listed or opened. |
@@ -318,7 +317,7 @@ the path): the Mode, the List filter, the known-call list (your file's path, or
 the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
 floor and range, Listen and its pitch, filter and volume, the spot server (on or
-off, its call, port, who may connect and which calls), receiver audio's device,
+off, its call, port and which calls), receiver audio's device,
 channel, passband, pitch, sideband and dial (the plain decoder saves these too
 when started as `--plain`), the window's size and
 layout, the tables' columns and sort, and the last recording folder. A saved list that is gone or refused leaves no

@@ -247,7 +247,8 @@ int main(int argc, char* argv[]) {
                        "audio (a WAV file given as the recording, or the sound card with --sound-card), no call list."));
     const QCommandLineOption sound_card_option(
         QStringLiteral("sound-card"),
-        QStringLiteral("Start receiver audio from the sound device at once (--audio-device, or the saved one). Not while the SDR runs."));
+        QStringLiteral("Start receiver audio from the sound device at once (--audio-device, or the saved one). Not with --radio: "
+                       "the skimmer's window runs one input at a time."));
     const QCommandLineOption audio_device_option(
         QStringLiteral("audio-device"),
         QStringLiteral("The sound input carrying the receiver's audio, by its name exactly as the system lists it (default: the saved one; "
@@ -501,11 +502,15 @@ int main(int argc, char* argv[]) {
         return QApplication::exec();
     }
 
+    // The skimmer's window runs one stream at a time, so it cannot start both. (Receiver audio can run beside the SDR in a plain
+    // decoder's window: its Plain decoder... button, or a second copy of the program with --plain --sound-card.)
+    if (parser.isSet(radio_option) && parser.isSet(sound_card_option))
+        return usage_error(QStringLiteral("--radio and --sound-card exclude each other: the skimmer's window runs one input at a time "
+                                          "(receiver audio beside the SDR: a plain decoder's window, --plain --sound-card)"),
+                           quiet);
     kz4ap::app::MainWindow window(decoder, threads, automation, std::move(startup), audio_backends);
     window.show();
-    if (parser.isSet(radio_option) && parser.isSet(sound_card_option)) {
-        return usage_error(QStringLiteral("--radio and --sound-card exclude each other: the SDR and receiver audio share the one antenna"), quiet);
-    } else if (parser.isSet(sound_card_option)) {
+    if (parser.isSet(sound_card_option)) {
         window.start_receiver_audio();
     } else if (parser.isSet(radio_option)) {
         window.start_radio();

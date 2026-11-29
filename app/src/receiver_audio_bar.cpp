@@ -42,7 +42,7 @@ ReceiverAudioBar::ReceiverAudioBar(QMainWindow* window, std::function<std::vecto
     bar->addWidget(channel_);
     bar->addSeparator();
     start_ = bar->addAction(tr("Start receiver audio"));
-    start_->setToolTip(tr("Decode the receiver's audio from the sound device. Not while the SDR runs: they share the one antenna."));
+    start_->setToolTip(tr("Decode the receiver's audio from the sound device, in place of whatever this window runs"));
     connect(start_, &QAction::triggered, this, &ReceiverAudioBar::startStopPressed);
     if (with_plain_button) {
         QAction* plain = bar->addAction(tr("Plain decoder..."));

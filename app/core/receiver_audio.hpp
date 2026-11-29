@@ -1,7 +1,6 @@
-// Receiver audio through a sound card, free of Qt: the device's bytes to mono audio, which device and format to open, and the rule
-// that receiver audio and the SDR never run at once in this program (owner, 2026-11-28: "We can't do receiver audio while you use the
-// SDR, I only have the one antenna."). The device itself is app/src/sound_card_input.hpp, kept to opening it and moving its bytes; the
-// signal processing is the engine's (kz4ap/receiver_audio_source.hpp). docs/signal-processing.md, section 1 and A.1, "Receiver audio".
+// Receiver audio through a sound card, free of Qt: the device's bytes to mono audio, which device and format to open, and a running
+// card's health. The device itself is app/src/sound_card_input.hpp, kept to opening it and moving its bytes; the signal processing
+// is the engine's (kz4ap/receiver_audio_source.hpp). docs/signal-processing.md, section 1 and A.1, "Receiver audio".
 #pragma once
 
 #include "listen_feed.hpp"
@@ -76,27 +75,6 @@ struct CaptureFormat {
 // has them (max_channels: the right channel of a device that prefers mono), then one. None if none is.
 std::optional<CaptureFormat> choose_capture_format(const AudioInputDevice& device, int channel,
                                                    const std::function<bool(const CaptureFormat&)>& supported);
-
-// The program's live inputs: the SDR and receiver audio. They share the one antenna, so neither starts while the other runs, in
-// any window of this program (another program's use is not seen). One of these per program; the GUI's thread only.
-enum class LiveInput { Sdr, ReceiverAudio };
-class LiveInputs {
-public:
-    // Why `wanted` may not start now for `owner`, for the user; none if it may. Refused: receiver audio while the SDR runs and the
-    // reverse (one antenna), and a second receiver-audio input in another window (coordinator's ruling, 2026-11-29: one a program).
-    // What the owner itself runs (a restart with new settings) is no reason.
-    std::optional<std::string> refusal(LiveInput wanted, const void* owner) const;
-    // `owner` runs it now / no longer (a window, any address that names it). Releasing what an owner does not hold does nothing.
-    void claim(LiveInput input, const void* owner);
-    void release(LiveInput input, const void* owner);
-    bool running(LiveInput input) const;
-    bool running_elsewhere(LiveInput input, const void* owner) const;
-
-private:
-    std::vector<std::pair<LiveInput, const void*>> held_;
-};
-// The program's one.
-LiveInputs& live_inputs();
 
 // A running sound card's health, for the windows' status lines (the radio's no-delivery watch is DeliveryWatch, 5 s).
 // Exact zeros this long warn: a muted or privacy-blocked input sends them, a receiver's line output never does. Heuristic, as the

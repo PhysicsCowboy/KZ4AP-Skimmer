@@ -1,6 +1,7 @@
 // The spot server (spot_server.hpp) on an ephemeral port of 127.0.0.1, its clients in this process: the login, spots, sh/dx and bye;
 // several clients with a slow one dropped; and the whole chain, a recording replayed through the engine, the call stage and the spot
-// source to a client logged in. Nothing reaches the network beyond this computer's loopback.
+// source to a client logged in. Every server here listens on the loopback only (Options::loopback_only_for_tests), except one test on
+// Linux of the default, every interface: on Windows that would make the firewall ask the user.
 // The engine's headers ahead of Qt's: Qt's macro emit breaks classical_decoder.hpp (call_list_model.hpp).
 #include "kz4ap/callsign.hpp"
 #include "kz4ap/decoder_name.hpp"
@@ -93,6 +94,7 @@ struct Client {
 SpotServer::Options options(std::size_t max_queued = 64 * 1024) {
     SpotServer::Options o;
     o.port = 0;  // any free one
+    o.loopback_only_for_tests = true;  // never every interface here: Windows' firewall would ask the user
     o.node_call = "N0CALL";
     o.max_queued_bytes = max_queued;
     return o;
@@ -130,18 +132,53 @@ TEST(SpotServer, LogsAClientInAndSendsItSpots) {
     EXPECT_TRUE(wait_for([&] { return server.clients() == 0; }));
 }
 
-TEST(SpotServer, ListensOnIpv4AndIpv6LoopbackOnly) {
-    // The default options (only the port and the call set for the test): every address listened on is a loopback, and there is no note.
-    SpotServer server;
-    SpotServer::Options defaults;
+// The owner (2026-11-29): "Leave the telnet server open to any incoming computer, it is the job of the firewall to block external
+// access, not this program." By default the server listens on QHostAddress::Any, one listener for IPv4 and IPv6; only the tests' seam
+// listens on the loopback. Checked here by the addresses the server would take, never by listening on them (on Windows that would make
+// the firewall ask the user); on Linux the test below listens on them too.
+TEST(SpotServer, ListensOnEveryInterfaceByDefault) {
+    const SpotServer::Options defaults;
     EXPECT_EQ(defaults.port, 7300);
-    EXPECT_FALSE(defaults.all_interfaces);
-    defaults.port = 0;
-    defaults.node_call = "N0CALL";
-    ASSERT_TRUE(server.start(defaults));
+    EXPECT_FALSE(defaults.loopback_only_for_tests);
+    const std::vector<QHostAddress> any = SpotServer::addresses_for(defaults);
+    ASSERT_EQ(any.size(), 1u);
+    EXPECT_EQ(any.front(), QHostAddress(QHostAddress::Any));
+    EXPECT_EQ(any.front().protocol(), QAbstractSocket::AnyIPProtocol);
+    const std::vector<QHostAddress> tests = SpotServer::addresses_for(options());
+    ASSERT_EQ(tests.size(), 2u);
+    EXPECT_EQ(tests[0], QHostAddress(QHostAddress::LocalHost));
+    EXPECT_EQ(tests[1], QHostAddress(QHostAddress::LocalHostIPv6));
+}
+
+#ifndef _WIN32
+// Linux only (no firewall dialog there): the default options listen on Any, dual-stack (or IPv4's any address where the system has no
+// IPv6), and a client reaches them by IPv4's loopback, and by IPv6's where the system has it.
+TEST(SpotServer, ListensOnIpv4AndIpv6AtOnceOnLinux) {
+    SpotServer server;
+    SpotServer::Options o;
+    o.port = 0;
+    o.node_call = "N0CALL";
+    ASSERT_TRUE(server.start(o)) << server.error().toStdString();
+    ASSERT_EQ(server.listen_addresses().size(), 1u);
+    const QHostAddress at = server.listen_addresses().front();
+    EXPECT_TRUE(at == QHostAddress(QHostAddress::Any) || at == QHostAddress(QHostAddress::AnyIPv4)) << at.toString().toStdString();
+    EXPECT_TRUE(server.listening_on().startsWith(QStringLiteral("all network interfaces"))) << server.listening_on().toStdString();
+    Client v4(server.port());
+    ASSERT_TRUE(v4.login("W1XYZ"));
+    if (at == QHostAddress(QHostAddress::Any)) {
+        QTcpSocket v6;
+        v6.connectToHost(QHostAddress::LocalHostIPv6, server.port());
+        if (v6.waitForConnected(2000)) EXPECT_TRUE(wait_for([&] { return server.clients() == 2; }));
+    }
+}
+#endif
+
+TEST(SpotServer, TheTestsSeamListensOnIpv4AndIpv6LoopbackOnly) {
+    SpotServer server;
+    ASSERT_TRUE(server.start(options()));
     ASSERT_FALSE(server.listen_addresses().empty());
     for (const QHostAddress& a : server.listen_addresses()) EXPECT_TRUE(a.isLoopback()) << a.toString().toStdString();
-    EXPECT_TRUE(server.note().isEmpty()) << server.note().toStdString();
+    EXPECT_EQ(server.listening_on(), QStringLiteral("this computer only"));
     QTcpSocket v6;
     v6.connectToHost(QHostAddress::LocalHostIPv6, server.port());
     // Where the system has IPv6 the server takes it too (a program's "localhost" may be ::1); either way IPv4 works.
@@ -205,17 +242,6 @@ TEST(SpotServer, RefusesClientsPastItsLimit) {
     EXPECT_TRUE(c.has("too many clients"));
     EXPECT_EQ(server.refused(), 1u);
     EXPECT_EQ(server.clients(), 2);
-}
-
-TEST(SpotServer, SaysSoWhenIpv6sLoopbackPortIsTaken) {
-    QTcpServer taker;
-    if (!taker.listen(QHostAddress::LocalHostIPv6, 0)) GTEST_SKIP() << "no IPv6 loopback here";
-    SpotServer server;
-    SpotServer::Options o = options();
-    o.port = taker.serverPort();
-    if (!server.start(o)) GTEST_SKIP() << "the port is taken on IPv4 too: " << server.error().toStdString();
-    EXPECT_TRUE(server.listening());
-    EXPECT_TRUE(server.note().contains(QStringLiteral("127.0.0.1 only"))) << server.note().toStdString();
 }
 
 // The main window's destruction (the review of telnet-1): its server, a child, goes after the window's members, so it must not tell

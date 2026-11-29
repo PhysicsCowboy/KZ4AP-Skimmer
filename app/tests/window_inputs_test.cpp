@@ -1,7 +1,10 @@
 // The windows' live inputs, offscreen, with stand-ins: a WAV file for the sound card (WavAudioInputBackend) and a radio that delivers
-// zeros (no SDRplay API is loaded). The owner (2026-11-28): "We can't do receiver audio while you use the SDR, I only have the one
-// antenna." So the skimmer's window refuses the SDR while receiver audio runs, in it or in a plain decoder's window, and the reverse;
-// and the program runs one receiver-audio input (coordinator's ruling, 2026-11-29). A refused start opens nothing.
+// zeros (no SDRplay API is loaded, no sound device is opened or listed). The owner (2026-11-29), of the rule these tests once checked:
+// "You have a one-antenna rule in the software???? That is particular to my system and is irrelevant to the software itself, right?"
+// So the SDR in the skimmer's window and receiver audio in a plain decoder's window run at once, and so do receiver-audio inputs in
+// several windows; one window runs one input at a time, the newest replacing the one before. And the window's spot server, in a test,
+// listens on this computer's loopback only (Startup::spot_loopback_only_for_tests): on every interface, Windows' firewall would ask
+// the user about the test program.
 #include "main_window.hpp"
 #include "plain_window.hpp"
 
@@ -11,9 +14,13 @@
 
 #include <QApplication>
 #include <QEventLoop>
+#include <QHostAddress>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <random>
 #include <thread>
@@ -24,9 +31,10 @@ using namespace kz4ap::app;
 
 namespace {
 
-// A live radio that delivers zeros at 192 kHz, paced loosely.
+// A live radio that delivers zeros at 192 kHz, paced loosely, counting the samples it has delivered.
 class StubRadio final : public IqSource {
 public:
+    explicit StubRadio(std::shared_ptr<std::atomic<std::uint64_t>> delivered) : delivered_(std::move(delivered)) {}
     int sample_rate() const override { return 192000; }
     std::string description() const override { return "stub radio"; }
     std::optional<double> center_frequency_hz() const override { return 7030000.0; }
@@ -35,95 +43,17 @@ public:
         std::this_thread::sleep_for(std::min(timeout, std::chrono::milliseconds(10)));
         const std::size_t n = std::min<std::size_t>(out.size(), 1920);
         std::fill_n(out.begin(), n, Sample(0.0f, 0.0f));
+        *delivered_ += n;
         return IqRead{n, false};
     }
     void interrupt() override { interrupted_ = true; }
 
 private:
+    std::shared_ptr<std::atomic<std::uint64_t>> delivered_;
     std::atomic<bool> interrupted_{false};
 };
 
-}  // namespace
-
-TEST(WindowInputs, TheSdrAndReceiverAudioNeverRunAtOnceAndOneReceiverAudio) {
-    QTemporaryDir dir;
-    ASSERT_TRUE(dir.isValid());
-    const std::filesystem::path wav = dir.filePath(QStringLiteral("noise.wav")).toStdWString();
-    std::vector<float> noise(48000 * 2);
-    std::mt19937 rng(1);
-    std::normal_distribution<float> gauss(0.0f, 0.05f);
-    for (float& v : noise) v = gauss(rng);
-    write_mono_wav16(wav, 48000, noise, 1.0);
-
-    std::vector<WavAudioInputBackend*> backends;
-    const AudioInputBackendFactory factory = [&] {
-        auto b = std::make_unique<WavAudioInputBackend>(wav);
-        backends.push_back(b.get());
-        return std::unique_ptr<AudioInputBackend>(std::move(b));
-    };
-    const auto opens = [&] {
-        int n = 0;
-        for (const WavAudioInputBackend* b : backends) n += b->opens();
-        return n;
-    };
-    int radios = 0;
-
-    // Runs without an operator, so that a refusal shows no dialog (a step far in the future keeps them so).
-    Automation automation;
-    automation.transport.push_back({1e9, QStringLiteral("quit")});
-    Startup startup;
-    startup.start.rx_device = WavAudioInputBackend::kDeviceName;
-    MainWindow skimmer("segmental", 1, automation, std::move(startup), factory);
-    skimmer.set_radio_factory([&](const SdrplaySettings&) {
-        ++radios;
-        return std::unique_ptr<IqSource>(std::make_unique<StubRadio>());
-    });
-    const auto plain_window = [&] {
-        PlainAutomation pa;
-        pa.quit_at_s = 1e9;
-        Startup ps;
-        ps.start.rx_device = WavAudioInputBackend::kDeviceName;
-        return std::make_unique<PlainWindow>("segmental", 1, pa, std::move(ps), factory);
-    };
-
-    // Receiver audio in the skimmer's window: the SDR refused, nothing opened for it.
-    ASSERT_TRUE(skimmer.start_receiver_audio());
-    EXPECT_EQ(opens(), 1);
-    EXPECT_FALSE(skimmer.start_radio());
-    EXPECT_EQ(radios, 0);
-    EXPECT_TRUE(skimmer.receiver_audio_running());
-    // A plain decoder's receiver audio refused too: one a program; its own backend opened nothing.
-    auto plain = plain_window();
-    EXPECT_FALSE(plain->start_sound_card());
-    EXPECT_EQ(opens(), 1);
-
-    // Receiver audio in the plain decoder's window instead: the skimmer's SDR and its receiver audio refused.
-    skimmer.stop_receiver_audio();
-    EXPECT_FALSE(skimmer.receiver_audio_running());
-    ASSERT_TRUE(plain->start_sound_card());
-    EXPECT_EQ(opens(), 2);
-    EXPECT_FALSE(skimmer.start_radio());
-    EXPECT_EQ(radios, 0);
-    EXPECT_FALSE(skimmer.start_receiver_audio());
-    EXPECT_EQ(opens(), 2);
-    // Every backend its own: the skimmer's and the plain window's are different objects.
-    EXPECT_GE(backends.size(), 2u);
-
-    // The SDR in the skimmer's window: receiver audio refused in both windows.
-    plain->close();
-    EXPECT_FALSE(plain->sound_card_running());
-    ASSERT_TRUE(skimmer.start_radio());
-    EXPECT_EQ(radios, 1);
-    EXPECT_TRUE(skimmer.radio_running());
-    EXPECT_FALSE(skimmer.start_receiver_audio());
-    auto another = plain_window();
-    EXPECT_FALSE(another->start_sound_card());
-    EXPECT_EQ(opens(), 2);
-}
-
-namespace {
-
-// Runs the GUI's events for up to limit_ms, until done(). By processEvents, not a nested loop: a refusal above posts the app's exit,
+// Runs the GUI's events for up to limit_ms, until done(). By processEvents, not a nested loop: a failure may post the app's exit,
 // after which a nested QEventLoop returns at once.
 template <typename Done>
 bool spin(Done done, int limit_ms) {
@@ -136,17 +66,196 @@ bool spin(Done done, int limit_ms) {
     return true;
 }
 
+void run_for(int ms) {
+    spin([] { return false; }, ms);
+}
+
+constexpr int kWavRate = 12000;  // Hz: the stand-ins' files
+
 std::filesystem::path noise_wav(const QTemporaryDir& dir, double seconds) {
     const std::filesystem::path wav = dir.filePath(QStringLiteral("long-noise.wav")).toStdWString();
-    std::vector<float> noise(static_cast<std::size_t>(12000 * seconds));
+    std::vector<float> noise(static_cast<std::size_t>(kWavRate * seconds));
     std::mt19937 rng(2);
     std::normal_distribution<float> gauss(0.0f, 0.05f);
     for (float& v : noise) v = gauss(rng);
-    write_mono_wav16(wav, 12000, noise, 1.0);
+    write_mono_wav16(wav, kWavRate, noise, 1.0);
     return wav;
 }
 
+// A factory of WAV stand-ins, each kept so that the test can see what it played.
+struct StandIns {
+    std::filesystem::path wav;
+    std::vector<WavAudioInputBackend*> made;
+    AudioInputBackendFactory factory() {
+        return [this] {
+            auto b = std::make_unique<WavAudioInputBackend>(wav);
+            made.push_back(b.get());
+            return std::unique_ptr<AudioInputBackend>(std::move(b));
+        };
+    }
+    // The file's frames each stand-in has played so far.
+    std::vector<std::uint64_t> played() const {
+        std::vector<std::uint64_t> out;
+        for (const WavAudioInputBackend* b : made) out.push_back(b->played());
+        return out;
+    }
+};
+
+// A transport step far in the future: a run without an operator (a failure shows no dialog) that never quits by itself.
+Automation no_operator() {
+    Automation automation;
+    automation.transport.push_back({1e9, QStringLiteral("quit")});
+    return automation;
+}
+
+std::unique_ptr<PlainWindow> plain_window(const AudioInputBackendFactory& factory) {
+    PlainAutomation pa;
+    pa.quit_at_s = 1e9;
+    Startup ps;
+    ps.start.rx_device = WavAudioInputBackend::kDeviceName;
+    return std::make_unique<PlainWindow>("segmental", 1, pa, std::move(ps), factory);
+}
+
+Startup skimmer_startup() {
+    Startup startup;
+    startup.start.rx_device = WavAudioInputBackend::kDeviceName;
+    return startup;
+}
+
 }  // namespace
+
+// The SDR in the skimmer's window and receiver audio in a plain decoder's window, at once, in either order: both start, and both keep
+// delivering.
+TEST(WindowInputs, TheSdrAndReceiverAudioRunAtOnceInTwoWindows) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 40.0), {}};
+    auto delivered = std::make_shared<std::atomic<std::uint64_t>>(0);
+    int radios = 0;
+    MainWindow skimmer("segmental", 1, no_operator(), skimmer_startup(), ins.factory());
+    skimmer.set_radio_factory([&](const SdrplaySettings&) {
+        ++radios;
+        return std::unique_ptr<IqSource>(std::make_unique<StubRadio>(delivered));
+    });
+
+    // The SDR first, then receiver audio beside it.
+    ASSERT_TRUE(skimmer.start_radio());
+    EXPECT_EQ(radios, 1);
+    auto plain = plain_window(ins.factory());
+    ASSERT_TRUE(plain->start_sound_card());
+    ASSERT_EQ(ins.made.size(), 1u);  // the plain window's input: the skimmer's window has made none
+    EXPECT_EQ(ins.made[0]->opens(), 1);
+    ASSERT_TRUE(spin([&] { return plain->status_text().contains(QStringLiteral("from WAV file")); }, 5000)) << plain->status_text().toStdString();
+    std::uint64_t radio_then = *delivered;
+    std::uint64_t audio_then = ins.made[0]->played();
+    run_for(2000);
+    EXPECT_GT(*delivered, radio_then);
+    EXPECT_GT(ins.made[0]->played(), audio_then + kWavRate);  // more than 1 s of the file in 2 s
+    EXPECT_TRUE(skimmer.radio_running());
+    EXPECT_TRUE(plain->sound_card_running());
+    plain->close();
+
+    // Receiver audio first, then the SDR beside it. The radio stopped first (receiver audio in the skimmer's window replaces it, and
+    // then stops).
+    ASSERT_TRUE(skimmer.start_receiver_audio());
+    skimmer.stop_receiver_audio();
+    EXPECT_FALSE(skimmer.radio_running());
+    auto second = plain_window(ins.factory());
+    ASSERT_TRUE(second->start_sound_card());
+    ASSERT_TRUE(skimmer.start_radio());
+    EXPECT_EQ(radios, 2);
+    radio_then = *delivered;
+    audio_then = ins.made.back()->played();
+    run_for(2000);
+    EXPECT_GT(*delivered, radio_then);
+    EXPECT_GT(ins.made.back()->played(), audio_then + kWavRate);
+    EXPECT_TRUE(skimmer.radio_running());
+    EXPECT_TRUE(second->sound_card_running());
+    second->close();
+}
+
+// Receiver audio in the skimmer's window and in two plain decoders' windows at once (a station with several receivers on several
+// sound cards): each input its own backend, each delivering; one closing leaves the others running.
+TEST(WindowInputs, ReceiverAudioRunsInSeveralWindowsAtOnce) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 40.0), {}};
+    MainWindow skimmer("segmental", 1, no_operator(), skimmer_startup(), ins.factory());
+    ASSERT_TRUE(skimmer.start_receiver_audio());
+    auto a = plain_window(ins.factory());
+    auto b = plain_window(ins.factory());
+    ASSERT_TRUE(a->start_sound_card());
+    ASSERT_TRUE(b->start_sound_card());
+    ASSERT_EQ(ins.made.size(), 3u);  // one backend for each input, none shared
+    for (const WavAudioInputBackend* m : ins.made) EXPECT_EQ(m->opens(), 1);
+    std::vector<std::uint64_t> then = ins.played();
+    run_for(2000);
+    std::vector<std::uint64_t> now = ins.played();
+    for (std::size_t i = 0; i < now.size(); ++i) EXPECT_GT(now[i], then[i] + kWavRate) << "input " << i;
+    EXPECT_TRUE(skimmer.receiver_audio_running());
+    EXPECT_TRUE(a->sound_card_running());
+    EXPECT_TRUE(b->sound_card_running());
+    EXPECT_TRUE(spin([&] { return skimmer.receiver_audio_status().contains(QStringLiteral("From WAV file")); }, 5000))
+        << skimmer.receiver_audio_status().toStdString();
+    // The first plain window closes: the skimmer's input and the second plain window's go on.
+    a->close();
+    EXPECT_FALSE(a->sound_card_running());
+    then = ins.played();
+    run_for(2000);
+    now = ins.played();
+    EXPECT_GT(now[0], then[0] + kWavRate);
+    EXPECT_EQ(now[1], then[1]);
+    EXPECT_GT(now[2], then[2] + kWavRate);
+    EXPECT_TRUE(skimmer.receiver_audio_running());
+    EXPECT_TRUE(b->sound_card_running());
+    b->close();
+    skimmer.stop_receiver_audio();
+}
+
+// One window runs one input: the radio replaces its receiver audio (the device closed), and receiver audio replaces its radio.
+TEST(WindowInputs, InOneWindowTheNewInputReplacesTheOld) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 40.0), {}};
+    auto delivered = std::make_shared<std::atomic<std::uint64_t>>(0);
+    MainWindow skimmer("segmental", 1, no_operator(), skimmer_startup(), ins.factory());
+    skimmer.set_radio_factory([&](const SdrplaySettings&) { return std::unique_ptr<IqSource>(std::make_unique<StubRadio>(delivered)); });
+    ASSERT_TRUE(skimmer.start_receiver_audio());
+    ASSERT_EQ(ins.made.size(), 1u);
+    ASSERT_TRUE(skimmer.start_radio());
+    EXPECT_TRUE(skimmer.radio_running());
+    EXPECT_FALSE(skimmer.receiver_audio_running());
+    const std::uint64_t played = ins.made[0]->played();
+    run_for(500);
+    EXPECT_EQ(ins.made[0]->played(), played);  // closed: it plays no more
+    ASSERT_TRUE(skimmer.start_receiver_audio());
+    EXPECT_TRUE(skimmer.receiver_audio_running());
+    EXPECT_FALSE(skimmer.radio_running());
+    EXPECT_EQ(ins.made[0]->opens(), 2);
+    skimmer.stop_receiver_audio();
+}
+
+// The window's spot server, on from the start as a saved choice would turn it on, in a test: on this computer's loopback only, and a
+// client there connects.
+TEST(WindowInputs, TheWindowsSpotServerInATestListensOnTheLoopbackOnly) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 1.0), {}};
+    Startup startup;
+    startup.spot_loopback_only_for_tests = true;
+    startup.start.spots_on = true;
+    startup.start.spot_call = "N0CALL";
+    startup.start.spot_port = 0;  // any free port (the settings never give 0: the test sets the start itself)
+    MainWindow skimmer("segmental", 1, no_operator(), std::move(startup), ins.factory());
+    const SpotServer& server = skimmer.spot_server();
+    ASSERT_TRUE(server.listening()) << server.error().toStdString();
+    EXPECT_TRUE(server.options().loopback_only_for_tests);
+    ASSERT_FALSE(server.listen_addresses().empty());
+    for (const QHostAddress& a : server.listen_addresses()) EXPECT_TRUE(a.isLoopback()) << a.toString().toStdString();
+    QTcpSocket client;
+    client.connectToHost(QHostAddress::LocalHost, server.port());
+    EXPECT_TRUE(spin([&] { return server.clients() == 1; }, 5000));
+}
 
 // The skimmer's window says when the sound card delivers nothing for 5 s, as it says of the radio, and stops saying it when audio comes
 // again; the receiver-audio line names the device's buffer as granted (the stand-in's: 0.01 s).
@@ -160,18 +269,14 @@ TEST(WindowInputs, ASoundCardThatGoesQuietIsReportedAndClearsWhenItResumes) {
         backend = b.get();
         return std::unique_ptr<AudioInputBackend>(std::move(b));
     };
-    Automation automation;
-    automation.transport.push_back({1e9, QStringLiteral("quit")});
-    Startup startup;
-    startup.start.rx_device = WavAudioInputBackend::kDeviceName;
-    MainWindow skimmer("segmental", 1, automation, std::move(startup), factory);
+    MainWindow skimmer("segmental", 1, no_operator(), skimmer_startup(), factory);
     ASSERT_TRUE(skimmer.start_receiver_audio());
     ASSERT_NE(backend, nullptr);
     const auto says = [&](const char* what) { return skimmer.receiver_audio_status().contains(QString::fromUtf8(what)); };
     ASSERT_TRUE(spin([&] { return says("From WAV file"); }, 5000)) << skimmer.receiver_audio_status().toStdString();
     EXPECT_TRUE(says("buffer 0.01 s")) << skimmer.receiver_audio_status().toStdString();
     EXPECT_FALSE(says("DELIVERED NOTHING"));
-    spin([] { return false; }, 3000);  // audio flowing first: the clock check starts at the first delivery
+    run_for(3000);  // audio flowing first: the clock check starts at the first delivery
     EXPECT_FALSE(says("a gap")) << skimmer.receiver_audio_status().toStdString();
     backend->set_quiet(true);
     EXPECT_TRUE(spin([&] { return says("THE SOUND CARD HAS DELIVERED NOTHING FOR"); }, 9000)) << skimmer.receiver_audio_status().toStdString();
@@ -182,7 +287,7 @@ TEST(WindowInputs, ASoundCardThatGoesQuietIsReportedAndClearsWhenItResumes) {
     EXPECT_TRUE(spin([&] { return !says("a gap"); }, 14000)) << skimmer.receiver_audio_status().toStdString();
     // A shorter drop (1.2 s: no silence message) is a gap too, and clears the same way; the total stays in the report.
     backend->set_quiet(true);
-    spin([] { return false; }, 1200);
+    run_for(1200);
     backend->set_quiet(false);
     EXPECT_TRUE(spin([&] { return says("a gap in the sound card's deliveries"); }, 4000)) << skimmer.receiver_audio_status().toStdString();
     EXPECT_FALSE(says("DELIVERED NOTHING"));
@@ -202,22 +307,19 @@ TEST(WindowInputs, ASoundCardSendingOnlyZerosIsWarnedOf) {
         backend = b.get();
         return std::unique_ptr<AudioInputBackend>(std::move(b));
     };
-    PlainAutomation pa;
-    pa.quit_at_s = 1e9;
-    Startup ps;
-    ps.start.rx_device = WavAudioInputBackend::kDeviceName;
-    PlainWindow plain("segmental", 1, pa, std::move(ps), factory);
-    ASSERT_TRUE(plain.start_sound_card());
-    const auto says = [&](const char* what) { return plain.status_text().contains(QString::fromUtf8(what)); };
-    ASSERT_TRUE(spin([&] { return says("from WAV file"); }, 5000)) << plain.status_text().toStdString();
+    auto plain = plain_window(factory);
+    ASSERT_TRUE(plain->start_sound_card());
+    const auto says = [&](const char* what) { return plain->status_text().contains(QString::fromUtf8(what)); };
+    ASSERT_TRUE(spin([&] { return says("from WAV file"); }, 5000)) << plain->status_text().toStdString();
     EXPECT_FALSE(says("only zeros"));
     backend->set_zeros(true);
-    EXPECT_TRUE(spin([&] { return says("the sound card sends only zeros"); }, 9000)) << plain.status_text().toStdString();
+    EXPECT_TRUE(spin([&] { return says("the sound card sends only zeros"); }, 9000)) << plain->status_text().toStdString();
     EXPECT_FALSE(says("DELIVERED NOTHING"));
     backend->set_zeros(false);
-    EXPECT_TRUE(spin([&] { return !says("only zeros"); }, 5000)) << plain.status_text().toStdString();
-    plain.close();
+    EXPECT_TRUE(spin([&] { return !says("only zeros"); }, 5000)) << plain->status_text().toStdString();
+    plain->close();
 }
+
 int main(int argc, char** argv) {
     // No window on the desktop: the offscreen platform, as the app's scripted runs use.
     qputenv("QT_QPA_PLATFORM", "offscreen");

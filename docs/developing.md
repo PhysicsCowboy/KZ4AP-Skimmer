@@ -98,7 +98,7 @@ the owner runs them.
 11. `--listen-wav OUT.wav` writes the sound to a file instead (no sound
     device).
 12. Spot server: **Settings...**, enter a call, tick **Spot server**; the line
-    shows the port.
+    shows the port and all network interfaces.
 13. A logging program (N1MM Logger+, DXLog or Log4OM) with a telnet cluster at
     127.0.0.1 port 7300 connects, logs in and shows spots in its band map;
     `sh/dx` and `sh/version` answer in a telnet client.
@@ -118,18 +118,19 @@ the owner runs them.
     defaults.
 20. `kz4ap-listen.exe IN.wav OUT.wav --khz F --start S --seconds 30` writes a
     clip; `kz4ap-resample.exe IN.wav OUT.wav` writes a copy.
-21. Receiver audio (*his say*: it opens a sound device). The receiver's line
-    out into the sound card's line in; `kz4ap-skimmer --plain`; **List
+21. Receiver audio (*his say*: it opens a sound device; on his station, where
+    the SDR and the receiver share one antenna, stop the SDR first). The
+    receiver's line out into the sound card's line in; `kz4ap-skimmer --plain`; **List
     devices**, pick the receiver's input by its exact name; set **Channel**
     (a K3: main receiver left), **CW pitch** to the radio's, **Sideband**,
     **Dial** in kHz, and the passband to a narrow CW filter's edges if one is
     in; **Start receiver audio**. The line names the device, channel and rate
     and reports no lost audio; the first pane's text matches the ear for the
     station tuned to the pitch. In the skimmer's window the same rows decode
-    the passband and list calls at their RF; **Start radio** is then refused
-    with the one-antenna message, and so is a second **Start receiver audio**
-    in a plain window. Unplug the device while running: the line says it
-    stopped and why.22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
+    the passband and list calls at their RF; **Start radio** there replaces
+    the receiver audio. Unplug the device while running: the line says it
+    stopped and why.
+22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
     settings and the downloaded list; nothing else is left.
 
 ## Tests

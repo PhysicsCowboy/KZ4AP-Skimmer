@@ -105,8 +105,8 @@ add_executable(kz4ap-skimmer src/main.cpp)
 set_target_properties(kz4ap-skimmer PROPERTIES AUTOMOC ON WIN32_EXECUTABLE ON)
 target_link_libraries(kz4ap-skimmer PRIVATE kz4ap_app_windows)
 
-# The windows' live inputs, offscreen: receiver audio and the SDR refused at once, with a WAV stand-in for the sound card and a stand-in
-# for the radio (no device or radio is opened).
+# The windows' live inputs, offscreen: the SDR and receiver audio in two windows at once, two receiver-audio inputs at once, and the
+# window's spot server on the loopback; a WAV stand-in for the sound card and a stand-in for the radio (no device or radio is opened).
 add_executable(kz4ap_app_window_tests tests/window_inputs_test.cpp)
 set_target_properties(kz4ap_app_window_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(kz4ap_app_window_tests PRIVATE kz4ap_app_windows GTest::gtest)
