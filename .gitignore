@@ -3,3 +3,6 @@
 __pycache__/
 .pytest_cache/
 /.claude/settings.local.json
+# Local only, never committed: papers (copyrighted PDFs the research notes cite) and the owner's recordings
+/papers/
+/recordings/

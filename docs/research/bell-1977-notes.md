@@ -1,6 +1,6 @@
 # Bell (1977): implementation notes for a Bell-style Morse decoder
 
-Source: Edison Lee Bell, *Optimal Bayesian Estimation of the State of a Probabilistically Mapped Memory-Conditional Markov Process with Application to Manual Morse Decoding*. Doctor of Engineering thesis, Naval Postgraduate School, Monterey, September 1977. Advisor: S. Jauregui. Public domain. Local copy: `C:\KZ4APSkimmer-papers\Bell1977-optimal-bayesian-estimation-morse.pdf` (Internet Archive scan, 404 PDF pages).
+Source: Edison Lee Bell, *Optimal Bayesian Estimation of the State of a Probabilistically Mapped Memory-Conditional Markov Process with Application to Manual Morse Decoding*. Doctor of Engineering thesis, Naval Postgraduate School, Monterey, September 1977. Advisor: S. Jauregui. Public domain. Local copy: `papers\Bell1977-optimal-bayesian-estimation-morse.pdf` (Internet Archive scan, 404 PDF pages).
 
 **Page citations.** "p. N" is the page number printed on the thesis page. In this scan, printed page N is PDF page 2N + 3: every other PDF page is a blank verso. So p. 128 is PDF page 259.
 

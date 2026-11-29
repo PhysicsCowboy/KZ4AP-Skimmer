@@ -5,7 +5,7 @@
 Julian [callsign G4ILO, blog byline shows as "Unknown"], "Best Morse Decoder,"
 *G4ILO's Blog* (Blogger), posted Monday, December 10, 2012.
 URL: http://blog.g4ilo.com/2012/12/best-morse-decoder.html
-Saved as: `C:\KZ4APSkimmer-papers\G4ILO's Blog_ Best Morse Decoder.pdf` (3 pp.,
+Saved as: `papers\G4ILO's Blog_ Best Morse Decoder.pdf` (3 pp.,
 printed from the live page on 2026-09-27; page numbers below are PDF pages,
 i.e., print pagination of the blog page, not a paginated original document).
 The post itself is short (a few paragraphs); most of the document is the
