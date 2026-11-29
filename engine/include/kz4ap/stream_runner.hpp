@@ -42,7 +42,9 @@ struct StreamStatus {
 // Sees the stream's samples as they are read, each block before the engine takes it, so that what it does with them never waits
 // for the engine (the app's listening, app/core/listen_feed.hpp). With a tap the runner reads the source on a thread of its own,
 // which calls the tap and queues the block for the engine's thread (at most 2 s of stream; past that the reader waits, and a live
-// source's ring takes the backlog as it does without a tap). The tap must be quick and must not throw.
+// source's ring takes the backlog as it does without a tap). The track budget counts the queue in a live source's backlog only: a
+// recording (a source with playback()) behind the engine just plays slower, as without a tap. The tap must be quick and must not
+// throw.
 class IqTap {
 public:
     virtual ~IqTap() = default;

@@ -66,8 +66,8 @@ public:
 
     // In place: x[n] becomes g[n] x[n - D] (the look-ahead's first D outputs come from zeros).
     void process(std::span<Sample> x);
-    // The peak and hang start over (a new station); the noise estimate is kept, its blocks scaled to the band's new noise
-    // bandwidth, Hz (the noise power in a band of white noise goes with its width).
+    // A new station (or pitch or width): the peak, the hang, the look-ahead and the noise estimate start over, the last for the
+    // band's noise bandwidth, Hz; the gain is 0 until the new band's first noise block.
     void restart(double noise_bandwidth_hz);
     // The next `samples` are left out of the noise estimate (the filters' start, which reads low).
     void skip_noise(std::size_t samples) { skip_ = samples; }
@@ -155,6 +155,10 @@ public:
     // A drifting station's new frequency moves the mixer only when it is this far from the frequency tuned, Hz, so that the track's
     // estimate jittering does not wobble the pitch. Heuristic: under a 1% change of a 600 Hz pitch.
     static constexpr double kDriftDeadbandHz = 5.0;
+    // The last stage clips every output sample to +/-kSafetyClipFs, FS, whatever the AGC does: a burst can never reach full scale.
+    // 0.9 FS is +5.1 dB re the AGC's 0.5 FS target, above any level the AGC sets (its overshoot under 1 dB, tested), so it touches
+    // nothing but a fault. Heuristic.
+    static constexpr double kSafetyClipFs = 0.9;
 
     // Throws std::invalid_argument for a configuration outside the ranges above, or rates the resamplers cannot take.
     explicit LiveListener(const LiveListenConfig& config);

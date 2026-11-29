@@ -79,7 +79,9 @@ only while Listen is ticked.
 
 A recording is heard at 1x speed only: at other speeds, or paused, listening is
 silent. The line beside the controls says what is heard, the delay from the I/Q
-samples to the speaker (about 0.1 s), and the processor time listening takes.
+samples to the speaker (about 0.15 s), and the processor time listening takes.
+If the computer cannot decode the recording in real time, the recording plays
+slower and the sound breaks up. No sample is ever louder than 0.9 of full scale.
 
 Options: `--listen` starts with listening on; `--pitch HZ`,
 `--listen-width HZ` and `--volume DB` set the controls; `--listen-wav FILE`

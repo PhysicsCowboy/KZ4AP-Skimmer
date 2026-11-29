@@ -424,8 +424,8 @@ void MainWindow::build_listen_controls() {
     volume_slider_->setValue(-10);
     volume_slider_->setToolTip(tr("dB below the level the AGC holds signals at (half of full scale)"));
     bar->addWidget(volume_slider_);
-    volume_label_ = new QLabel(tr("-10 dB"));
-    volume_label_->setMinimumWidth(50);
+    volume_label_ = new QLabel(tr("-10 dB re AGC"));
+    volume_label_->setMinimumWidth(100);
     bar->addWidget(volume_label_);
     bar->addSeparator();
     listen_label_ = new QLabel;
@@ -440,7 +440,7 @@ void MainWindow::build_listen_controls() {
     });
     connect(width_box_, &QSpinBox::valueChanged, this, [this] { listen_settings_changed(); });
     connect(volume_slider_, &QSlider::valueChanged, this, [this](int db) {
-        volume_label_->setText(tr("%1 dB").arg(db));
+        volume_label_->setText(tr("%1 dB re AGC").arg(db));
         listen_settings_changed();
     });
 }

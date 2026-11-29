@@ -313,7 +313,7 @@ int main(int argc, char* argv[]) {
     }
     if (parser.isSet(volume_option)) {
         given.listen_volume_db = listen_number(volume_option, kz4ap::LiveListener::kMinVolumeDb, 0.0);
-        if (!given.listen_volume_db) return usage_error(QStringLiteral("the volume must be -60 to 0 dB, not %1").arg(parser.value(volume_option)), quiet);
+        if (!given.listen_volume_db) return usage_error(QStringLiteral("the volume must be -60 to 0 dB re the AGC's level, not %1").arg(parser.value(volume_option)), quiet);
     }
 
     // The options set the start. --known-calls and --signed-only configure a call list that decoder-only mode does not have, so they

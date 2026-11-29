@@ -16,6 +16,7 @@
 #include <numbers>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 using namespace kz4ap;
@@ -240,6 +241,55 @@ TEST(LiveListener, SwitchesToANewStationWithoutAClick) {
     std::size_t back = quiet;
     while (back < y.size() && std::abs(y[back]) < 0.1f) ++back;
     EXPECT_LT(static_cast<double>(back - before) / kOut, 0.020 + l.delay_s() + LiveListener::kRampS + 0.002);
+}
+
+// The same with the AGC on, from a strong station to one 40 dB weaker, and a change of width on the strong one: the AGC starts
+// afresh with an empty look-ahead, so no sample after the switch passes the target by more than 1 dB (the review found the old
+// station's look-ahead played at the new gain: up to 13.9 FS).
+TEST(LiveListenerAgc, SwitchesWithoutABurst) {
+    LiveListenConfig c;
+    c.volume_db = 0.0;
+    std::vector<Sample> x = tone(kIn, 1000.0, 0.4, static_cast<std::size_t>(2.0 * kIn));
+    const std::vector<Sample> weak = tone(kIn, 9000.0, 0.004, x.size());
+    // Both keyed in dits of 60 ms, so the noise estimate sees the gaps.
+    const auto dit = static_cast<std::size_t>(0.06 * kIn);
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] = (i / dit) % 2 == 0 ? x[i] + weak[i] : Sample(0.0f, 0.0f);
+    test::add_portable_noise(x, 1e-5, 13);
+    const double limit = c.agc.target_fs * std::pow(10.0, 1.0 / 20.0);
+    const auto after = [&](const auto& change) {
+        LiveListener l(c);
+        l.tune(1000.0, true);
+        std::vector<float> y;
+        const std::size_t half = x.size() / 2;
+        for (std::size_t at = 0; at < half; at += 3840) l.push(std::span<const Sample>(x).subspan(at, 3840), y);
+        const std::size_t before = y.size();
+        change(l);
+        for (std::size_t at = half; at < x.size(); at += 3840) l.push(std::span<const Sample>(x).subspan(at, std::min<std::size_t>(3840, x.size() - at)), y);
+        float most = 0.0f, late = 0.0f;
+        for (std::size_t i = before; i < y.size(); ++i) most = std::max(most, std::abs(y[i]));
+        for (std::size_t i = y.size() - kOut / 4; i < y.size(); ++i) late = std::max(late, std::abs(y[i]));
+        return std::pair(static_cast<double>(most), static_cast<double>(late));  // the key-down level at the end, its peak
+    };
+    const auto [switch_peak, switch_level] = after([](LiveListener& l) { l.tune(9000.0, true); });
+    std::printf("switch to a station 40 dB weaker: peak %.4f FS after it, level %.4f FS\n", switch_peak, switch_level);
+    EXPECT_LT(switch_peak, limit);
+    EXPECT_NEAR(db20(switch_level / c.agc.target_fs), 0.0, 1.0);
+    const auto [width_peak, width_level] = after([](LiveListener& l) { l.set_pitch_and_bandwidth(600.0, 500.0); });
+    std::printf("a change of width: peak %.4f FS after it, level %.4f FS\n", width_peak, width_level);
+    EXPECT_LT(width_peak, limit);
+    EXPECT_NEAR(db20(width_level / c.agc.target_fs), 0.0, 1.0);
+}
+
+// Whatever the gain, no sample passes the safety clip, kSafetyClipFs (a fixed gain of +40 dB on a 0.1 FS carrier: 10 FS asked).
+TEST(LiveListener, ClipsEverySampleToItsSafetyLevel) {
+    LiveListenConfig c = fixed_gain();
+    c.agc.fixed_gain_db = 40.0;
+    LiveListener l(c);
+    l.tune(1000.0, true);
+    const std::vector<float> y = run(l, tone(kIn, 1000.0, 0.1, kIn / 2));
+    float most = 0.0f;
+    for (const float v : y) most = std::max(most, std::abs(v));
+    EXPECT_FLOAT_EQ(most, static_cast<float>(LiveListener::kSafetyClipFs));
 }
 
 // None tuned: silence; out of the stream's band: silence, said.

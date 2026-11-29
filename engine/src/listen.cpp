@@ -13,6 +13,10 @@
 #include <stdexcept>
 #include <string>
 
+#if defined(_WIN32)
+#include <share.h>
+#endif
+
 namespace kz4ap {
 namespace {
 
@@ -322,7 +326,7 @@ std::uint64_t write_mono_wav16(const std::filesystem::path& path, int rate, std:
 MonoWavWriter::MonoWavWriter(const std::filesystem::path& path, int rate) : path_(path), rate_(rate) {
     if (rate <= 0) throw std::invalid_argument("the audio's rate must be positive (samples/s)");
 #if defined(_WIN32)
-    file_ = _wfopen(path.c_str(), L"wb");
+    file_ = _wfsopen(path.c_str(), L"wb", _SH_DENYWR);  // others may read it as it grows, as the I/Q recorder's
 #else
     file_ = std::fopen(path.c_str(), "wb");
 #endif

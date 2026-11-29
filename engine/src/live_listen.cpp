@@ -59,14 +59,20 @@ std::optional<double> CwAgc::noise_power_fs2() const { return noise_; }
 void CwAgc::restart(double noise_bandwidth_hz) {
     peak_ = 0.0;
     hang_ = 0;
-    if (noise_bandwidth_hz > 0.0 && noise_bandwidth_hz != noise_bandwidth_hz_) {
-        const double scale = noise_bandwidth_hz / noise_bandwidth_hz_;
-        for (double& b : blocks_) b *= scale;
-        if (noise_) *noise_ *= scale;
-        block_sum_ *= scale;
-        noise_bandwidth_hz_ = noise_bandwidth_hz;
-        ratio_ = noise_quantile_ratio(2.0 * noise_bandwidth_hz * static_cast<double>(block_samples_) / rate_);
-    }
+    // The look-ahead holds the old station's last samples: played at the new gain they would be a burst (the review: up to
+    // 13.9 FS). The new station starts from silence, as the filters do.
+    std::fill(delay_.begin(), delay_.end(), Sample(0.0f, 0.0f));
+    delay_at_ = 0;
+    // The noise estimate starts afresh too: the old band's blocks hold the old station's filter tails between its elements (a
+    // strong station's 200 Hz ringing fills 60 ms gaps), which would hold a weaker new station under its level for up to 3 s.
+    // Until the new band's first block, the gain is 0.
+    blocks_kept_ = 0;
+    ring_at_ = 0;
+    block_sum_ = 0.0;
+    in_block_ = 0;
+    noise_.reset();
+    noise_bandwidth_hz_ = noise_bandwidth_hz;
+    ratio_ = noise_quantile_ratio(2.0 * noise_bandwidth_hz * static_cast<double>(block_samples_) / rate_);
 }
 
 void CwAgc::end_block() {
@@ -302,7 +308,8 @@ void LiveListener::push(std::span<const Sample> iq, std::vector<float>& out) {
         if (level_ < target) level_ = std::min(target, level_ + ramp_step_);
         else if (level_ > target) level_ = std::max(target, level_ - ramp_step_);
         const double y = static_cast<double>(z.real()) * out_phasor_.real() - static_cast<double>(z.imag()) * out_phasor_.imag();
-        out.push_back(static_cast<float>(level_ * y));
+        // The safety clip: whatever the AGC does, no sample passes kSafetyClipFs.
+        out.push_back(static_cast<float>(std::clamp(level_ * y, -kSafetyClipFs, kSafetyClipFs)));
         out_phasor_ *= out_step_;
         if (++out_since_normalized_ == kNormalizeEvery) {
             normalize(out_phasor_);

@@ -423,7 +423,29 @@ std::vector<Sample> many_stations(int count, double duration_s) {
     return x;
 }
 
-StreamStatus run_to_end(std::unique_ptr<IqSource> source) {
+// A recording: samples in memory with a transport, read as fast as the reader asks (a recording at a pace the engine cannot keep).
+class RecordingLikeSource final : public IqSource, public PlaybackControl {
+public:
+    explicit RecordingLikeSource(std::vector<Sample> samples) : inner_(std::move(samples), 4800) {}
+    int sample_rate() const override { return inner_.sample_rate(); }
+    std::string description() const override { return "recording"; }
+    IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override { return inner_.read(out, timeout); }
+    void interrupt() override {}
+    PlaybackControl* playback() override { return this; }
+    void set_speed(double) override {}
+    void set_paused(bool) override {}
+    bool paused() const override { return false; }
+    double speed() const override { return 1.0; }
+
+private:
+    MemorySource inner_;
+};
+
+struct NoTap final : IqTap {
+    void on_samples(std::span<const Sample>, int) noexcept override {}
+};
+
+StreamStatus run_to_end(std::unique_ptr<IqSource> source, std::shared_ptr<IqTap> tap = nullptr) {
     EngineConfig config;
     config.decoder.front_end = FrontEnd::Segmental;
     std::size_t most = 0, live = 0;
@@ -432,7 +454,7 @@ StreamStatus run_to_end(std::unique_ptr<IqSource> source) {
             live += t->kind == TrackEvent::Kind::Born ? 1 : static_cast<std::size_t>(-1);
             most = std::max(most, live);
         }
-    });
+    }, std::move(tap));
     while (runner.status().state != StreamStatus::State::Finished && runner.status().state != StreamStatus::State::Failed)
         std::this_thread::sleep_for(5ms);
     return runner.status();
@@ -471,6 +493,19 @@ TEST(StreamRunnerBudget, APipelineBehindALiveSourceGivesUpTracks) {
     ASSERT_EQ(caught_up.state, StreamStatus::State::Finished) << caught_up.error;
     EXPECT_EQ(caught_up.track_budget, 0u);
     EXPECT_LT(behind.channel_seconds, caught_up.channel_seconds);
+}
+
+// With a tap, the reader queues up to 2 s ahead of an engine that cannot keep up with a recording; that queue is no backlog of a
+// recording (it plays slower instead), so it sheds no track. A live source behind still gives up tracks through the tap's reader.
+TEST(StreamRunnerBudget, ATapsQueueShedsNoTrackFromARecording) {
+    const StreamStatus recording = run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0)), std::make_shared<NoTap>());
+    ASSERT_EQ(recording.state, StreamStatus::State::Finished) << recording.error;
+    EXPECT_EQ(recording.track_budget, 0u);
+    const StreamStatus untapped = run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0)));
+    EXPECT_DOUBLE_EQ(recording.channel_seconds, untapped.channel_seconds);
+    const StreamStatus behind = run_to_end(std::make_unique<BehindSource>(many_stations(24, 8.0), 0.0, 0.1), std::make_shared<NoTap>());
+    ASSERT_EQ(behind.state, StreamStatus::State::Finished) << behind.error;
+    EXPECT_GT(behind.track_budget, 0u);
 }
 
 TEST(FileIqSource, OpensAFileNamedOutsideTheSystemsCodePage) {

@@ -230,7 +230,7 @@ Key times into characters by dits from the last marks (A.8).
 
 ## 8b. Matched decoder (the bench's default)
 
-Re-centered ±12 Hz; a moving average 0.8 dit long, a Rician log-likelihood per sample, keyed at ±1 nat; the shared back end (A.8b).
+Re-centered ±12 Hz; a moving average 0.8 dit long, a Rician log-likelihood, keyed at ±1 nat (heuristics); the shared back end (A.8b).
 
 ## 8c. Bank decoder (selectable; frozen as the reference)
 
@@ -457,7 +457,7 @@ Scores are MAP, not probabilities (A.8e, "What a score is").
 | Viterbi | the whole text when the channel ends; front filter 8.000 ms |
 | Segmental | text every 0.25 s, corrected as it firms up; evidence lag ≤ 0.387 s (m = 1), 0.46 s (m = 3); final error rate about 0.75 s behind (measured, m = 1; A.8e) |
 | Track removal | about 6–7 s for the average to decay (S₅₀₀ = 20 dB), plus the 10 s timeout |
-| Listening (12) | 114 ms (measured, file output) |
+| Listening (12) | 133 ms (measured, file output) |
 
 Other decoders: A.9.
 
@@ -541,8 +541,8 @@ The app's Listen plays the followed signal as a receiver would (A.15; heuristics
 engine. **Chain:** mix f + C − p to 0 Hz; decimate to 6 kHz; A.13's filter, **B = 200 Hz** (≤ 2.5p); AGC;
 interpolate to the device's rate; v Re(z e^(j2πCt)), **p = 600 Hz**, C = max(p, 0.7B) (derived: no fold), v −10 dB re the AGC's
 level. **AGC:** the peak of |z| (τ 1 ms, look-ahead 5 ms, hang 0.5 s, then −17.4 dB/s) sets the gain to 0.5 FS, capped to put the
-noise 20 dB below it. A click restarts it; drift past 5 Hz moves the mixer. A 30 ms buffer, +20 ms per underrun.
-**Latency** 114 ms (file); **CPU** 4.0 ms per s of stream.
+noise 20 dB below it. A click restarts it; drift past 5 Hz moves the mixer. Buffered 55 ms on average;
+clipped at 0.9 FS. **Latency** 133 ms (file); **CPU** 4.9 ms per s of stream.
 
 # A. Appendix: derivations, provenance, limitations, parameters, definitions
 
@@ -5141,7 +5141,9 @@ Nothing beyond section 9: its delays are derived in the sections it names (A.6 f
 
 **Overflow.** `SdrplaySource::read`: when the driver's callback finds no room it sets a flag, and the next read empties the ring and counts the samples as lost. So one gap, not a click each read.
 
-**Budget (`StreamRunner`, with a live source).** At each check, at least 1 s of stream after the last: grown = b > b_last + m, m = 0.05 s if b_last ≤ 0.25 s, else 0; g = grown ? g + 1 : 0. If b > 1 s, g ≥ 2 and live > 8: budget = max(8, ¾ live), and the engine closes the rest at its next block, ranked (proven, E) lowest first, `TrackEnd::Shed`, hold 8 s; a new track must then replace a weaker. Else if a budget is in force, b < 0.25 s and 5 s have passed since it changed: budget + 5; at `max_tracks` it goes away.
+**Budget (`StreamRunner`, with a live source).** b, s of stream: the source's backlog (`IqSource::backlog_s`, the ring's), and
+with a tap (A.15) for a live source the reader's queue besides; a recording's queue is never counted (an engine behind a recording
+plays it slower, with or without a tap, and sheds nothing; a recording's backlog is 0). At each check, at least 1 s of stream after the last: grown = b > b_last + m, m = 0.05 s if b_last ≤ 0.25 s, else 0; g = grown ? g + 1 : 0. If b > 1 s, g ≥ 2 and live > 8: budget = max(8, ¾ live), and the engine closes the rest at its next block, ranked (proven, E) lowest first, `TrackEnd::Shed`, hold 8 s; a new track must then replace a weaker. Else if a budget is in force, b < 0.25 s and 5 s have passed since it changed: budget + 5; at `max_tracks` it goes away.
 
 **Silence (`DeliveryWatch`).** No new sample from the radio for 5 s of wall clock: the status says so, a recording shows as recording nothing, the markers stop showing live. A recorder keeps its own ring, 10 s; its file is valid at any stop.
 
@@ -5200,7 +5202,8 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Listening live: rates (A.15) | baseband 6000 samples/s; decimator and interpolator flat to ±800 Hz, stopband from 3000 Hz, design value 82 dB re the passband (452 taps at 192 kHz; 15 a phase to 48 kHz) | `LiveListener::kBasebandRate`, `kDecimatorPassHz` | heuristic (Kaiser's formulas sourced) |
 | Listening live: pitch, filter, volume | pitch 600 Hz (200–1500 Hz); width 200 Hz (100–1000 Hz, ≤ 2.5 × pitch; 500 Hz until 2026-11-28), listen_filter_taps at 6 kHz (389 taps, delay 32.33 ms; the chain 39.75 ms); filter center max(pitch, 0.7 × width); volume −10 dB re the AGC's level (−60 to 0 dB), ramps of 5 ms | `LiveListenConfig`, `kMaxWidthPerPitch`, `kRampS` | heuristic; 200 Hz the coordinator's ruling on the owner's "much narrower"; the 2.5 and the center derived |
 | Listening live: AGC | target 0.5 FS; attack τ 1 ms; look-ahead 5 ms; hang 0.5 s; decay τ 0.5 s (17.37 dB/s); cap: the noise 20 dB below the target, the noise the 20th percentile of 20 ms block powers over 3 s / its χ² value (Wilson–Hilferty); at most 100 dB re unity | `CwAgcConfig`, `CwAgc::kNoiseBlockS`, `kNoiseWindowS`, `kNoiseQuantile`, `kMaxGainDb` | heuristic; the χ² correction derived (approximate), the noise level measured within 1.5 dB |
-| Listening live: tuning | a new station: ramp out, filters afresh, ramp in; a drift moves the mixer past 5 Hz | `kDriftDeadbandHz` | heuristic |
+| Listening live: tuning | a new station: ramp out, filters and the AGC (peak, look-ahead, noise) afresh, ramp in; a drift moves the mixer past 5 Hz | `kDriftDeadbandHz` | heuristic |
+| Listening live: safety clip | every output sample to ±0.9 FS (+5.1 dB re the AGC's target) | `LiveListener::kSafetyClipFs` | heuristic |
 | Listening live: buffer and output | margin 30 ms to start, + 20 ms an underrun, at most 150 ms; start at margin + 30 ms; cut to the margin when the least fill over 2 s exceeds it by 40 ms, 2.5 ms cross-fade; at most 1 s; the runner's reader queue at most 2 s; device buffer asked 40 ms; file 48 000 samples/s, 10 ms timer | `ListenFeed::kMarginS` and the rest, `kQueueS` (stream_runner.cpp), `AudioOutput::kDeviceBufferS`, `kFileRate`, `kFileTickMs` | heuristic |
 | Receiver audio's rate | 48 000 complex samples/s | `kAudioEngineRate` | derived (the decoders' lowest rate) |
 | Analytic filter | h(t) = w(t)[sinc t + j(1 − cos πt)/(πt)], Kaiser β = 8.078, 1 240 taps, transitions 200 Hz wide at 0 Hz and 24 kHz, design value 82 dB re the passband; center D + μ, μ the resampler's fraction of a sample; overlap-save, FFT 4 096 | `analytic_filter_taps`, `kAnalyticTransitionHz`, `kAnalyticAttenuationDb`, `AudioAnalytic` | form standard (sourced); Δ, A and the FFT size heuristic; the delay's removal derived |
@@ -7211,9 +7214,11 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
 
 - **Where it reads.** Given an `IqTap`, `StreamRunner` reads the source on a thread of its own, which hands each block to the tap
   (`ListenFeed::on_samples`) and then queues it for the engine's thread (at most 2 s of stream, `kQueueS`, heuristic; past it the
-  reader waits and a live source's ring takes the backlog, as without a tap; the backlog the track budget reads is the ring's plus
-  the queue's). The engine's time on a block never delays the audio, and its events are those of a direct run whatever the blocks
-  (tested). With listening off, with no output running, or with a recording not at 1x or paused, the tap returns at once.
+  reader waits and a live source's ring takes the backlog, as without a tap; the backlog the track budget reads is the ring's plus,
+  for a live source only, the queue's: A.9b, "Budget"). The app always passes its tap, so every app run reads this way, listening
+  on or off. The engine's time on a block never delays the audio while the engine keeps up, and its events are those of a direct
+  run whatever the blocks (tested). An engine behind a recording at 1x plays it slower, as without a tap; the audio then has gaps
+  once the 2 s queue is full (measured below). With listening off, with no output running, or with a recording not at 1x or paused, the tap returns at once.
 - **The chain** (`LiveListener::push`), at input rate fs (192 000 samples/s by default), baseband rate f_b = 6000 samples/s
   (heuristic: holds the widest band, ±700 Hz, with room for the resamplers' transitions), output rate f_d (the device's; the file's
   48 000 samples/s), pitch p (default **600 Hz**, 200–1500 Hz; heuristic), width B (default **200 Hz**, 100–1000 Hz and B ≤ 2.5 p;
@@ -7265,14 +7270,22 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
      click). A complex tone of amplitude A FS at f_s comes out, AGC off at 0 dB, as a real tone of amplitude A FS at p (derived;
      tested at 8 000, 44 100, 48 000 and 96 000 samples/s out, 96, 192 and 768 kHz in, pitches 400, 600 and 1000 Hz: the pitch
      within 0.02 Hz, the amplitude within 0.05 dB). The band outside the stream's, |f_m| + 0.7 B > fs/2: silent, and said.
+  7. *Safety clip:* every output sample clipped to ±**0.9 FS** (`kSafetyClipFs`; heuristic: +5.1 dB re the AGC's 0.5 FS target,
+     above any level the AGC sets, so it touches nothing but a fault), so that no burst can reach full scale whatever the AGC does
+     (tested: a fixed gain of +40 dB on a 0.1 FS carrier, 10 FS asked, comes out at 0.9 FS).
 - **The chain's delay** d_c = decimator + (L − 1)/(2 f_b) + D/f_b + interpolator: **39.75 ms** at the defaults (1.174 + 32.333 +
   5.000 + 1.240 ms; derived), 1.47 times the 28.91 ms at 300 Hz (the filter's part scales as 1/B, the rest, 7.41 ms, does not), 71.91
   ms at 100 Hz, 20.41 ms at 500 Hz. Measured with the AGC off (no look-ahead): a key-down's half-amplitude point 34.743 ms after it
   went in at 200 Hz against 34.747 ms computed, 66.913 against 66.914 ms at 100 Hz, 15.411 against 15.414 ms at 500 Hz (tested within
   0.05 ms).
 - **Tuning.** A click on another signal (`MainWindow::follow_track`) is a new station: v ramps to 0; at the next block the filters
-  and the AGC's peak start afresh (its noise estimate kept, scaled by the new B_n over the old), the mixer at the new f_m; v ramps
-  up. The gap: the rest of the block, the chain's delay and the ramp (tested: under 20 ms + d_c + 5 ms + 2 ms). The pane's own
+  and the AGC start afresh: its peak, hang and look-ahead emptied (the look-ahead's old samples at the new gain were a burst of up
+  to 13.9 FS, +28.9 dB re the target, found by the review), its noise estimate begun again for the new band (the old one's blocks
+  hold the old station's filter tails between its elements), its gain 0 until the new band's first block; the mixer at the new
+  f_m; v ramps up. The gap: the rest of the block, the chain's delay and the ramp (tested with the AGC off: under 20 ms + d_c +
+  5 ms + 2 ms), and with the AGC on about 87 ms more at 200 Hz (the filters' start left out of the estimate, 67 ms, and its first
+  20 ms block; derived). After a switch from a station to one 40 dB weaker, and after a change of width, no sample passes the target
+  by more than 1 dB and the key-down comes to it within 1 dB (tested: peaks 0.507 and 0.537 FS). The pane's own
   following (the track's frequency as it drifts, a successor row at the same place) moves the mixer, phase-continuous, once f_s is
   more than **5 Hz** from the frequency tuned (`kDriftDeadbandHz`, heuristic: under 1% of a 600 Hz pitch), with no gap or dip
   (tested within 0.5 dB); the GUI passes f_s at each 80 ms tick. A new pitch or width is taken as a new station.
@@ -7297,15 +7310,26 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
 - **CPU** (measured, 2026-11-28, on the desktop, Intel Core i7-9700F at 3.0 GHz, at Idle priority under the agents' CPU cap; real
   recording `20m_20261128_1400Z_14050kHz.wav`, 192 kHz, CQ WW CW): `kz4ap-listen --live` over 300 s from 600 s at 14 030.0 kHz, one
   thread: **4.90 ms per s of stream** at the default B = 200 Hz, 4.04 ms at 500 Hz, 5.69 ms at 100 Hz, 3.84 ms at 1000 Hz (the
-  filter's symmetric float form; 4.72 ms at 500 Hz before it). In the app (`--listen-wav`, 4 decoder threads, 75 s at 1x, two stations followed, pitch, width and
-  volume changed): **4.60 ms per s of stream** on the reader's thread, buffer included, beside a pipeline at 8.05 ms per
-  channel-second over about 218 channels on average (258 at most): about 0.02 ms per channel-second, 0.3% of the pipeline's.
-- **Latency** (measured): that app run, file output: L = 114 ms (block 20.6 ms, chain 28.9 ms at the 300 Hz filter it ended with,
-  buffer 54.5 ms mean, 65.8 ms at most, timer 10 ms), no underrun, no cut. Before the reader's thread (the tap on the engine's
-  thread), the same run had 4 underruns, the buffer's mean at 156 ms and L = 218 ms: blocks came in bursts whenever the engine took
-  longer than a block. `AudioOutput`'s test (a synthetic carrier, 20 ms blocks at real time): 61.7 ms from a key-down's block
-  reaching the tap to its half-amplitude point in the file at 200 Hz (58.4 ms at 500 Hz). With the device's 40 ms in place of the file's 10 ms, about 135 ms at the
-  defaults (20.6 + 20.4 + 54.5 + 40 ms; inference: the device's own figure is reported when it opens).
+  filter's symmetric float form; 4.72 ms at 500 Hz before it). In the app (`--listen-wav`, 4 decoder threads, 75 s at 1x, two
+  stations followed, the defaults): **5.26 ms per s of stream** on the reader's thread, buffer included, beside a pipeline at
+  7.99 ms per channel-second over about 218 channels on average (259 at most): about 0.02 ms per channel-second, 0.3% of the
+  pipeline's (4.60 ms at the old 500 Hz default).
+- **Latency** (measured, that app run at the defaults, file output): L = **133 ms** (block 20.6 ms, chain 39.7 ms, buffer 62.4 ms
+  mean, timer 10 ms), 1 underrun in 75 s, the engine at 0.999 of real time. At 500 Hz the same run gave 114 ms, no underrun.
+  Before the reader's thread (the tap on the engine's thread), 4 underruns and 218 ms: blocks came in bursts whenever the engine
+  took longer than a block. With the device's 40 ms in place of the file's 10 ms, about 163 ms (20.6 + 39.7 + 62.4 + 40 ms;
+  inference: the device's own figure is reported when it opens). `AudioOutput`'s test (a synthetic carrier, 20 ms blocks at real
+  time): 61.7 ms from a key-down's block reaching the tap to its half-amplitude point in the file at 200 Hz (58.4 ms at 500 Hz).
+- **An engine that cannot keep up** (measured, the same recording at 1x with 1 decoder thread: the stream at 0.58 of real time):
+  195 underruns in 60 s of stream (104 s of wall clock), the buffer 95.2 ms on average (200 ms at most), L = 220 ms; no track shed,
+  259 at most. A recording then plays slower than real time, with or without a tap; the audio comes as the engine takes it and
+  breaks up. The review measured 11 underruns and 287 ms on its run before the fix below.
+- **The tap and the track budget** (measured, review F1; the same recording, 1x, 4 threads, 60 s of stream, listening off):
+  `listen-1` as first built counted the reader's queue in a recording's backlog and shed tracks (the review: 8 708 channel-seconds,
+  181 tracks at most, budget 181, against `main`'s 13 243, 259, none; at 3x a budget of 56 and 173 rows against 278). Counting the
+  queue for a live source only: 13 247.1 channel-seconds, 259 tracks at most, no budget, 278 rows, against `main` (its build of 2026-11-27, `lv-3`)
+  13 251.5, 258, none, 278; at 3x 13 251.5, 258, none, 278 against 13 247.1, 259, none, 278 (runs of either binary differ by this
+  much between themselves).
 - The defaults are standard practice for a CW receiver's audio taken as starting points; none was chosen on a test set. The ranges
   follow CW Skimmer's (a pitch, a filter of 20 to 700 Hz; `docs/research/2026-11-18-cw-skimmer-survey.md`), the narrow end raised to
   100 Hz for the linear-phase filter's delay, the wide end to 1000 Hz.
@@ -7321,3 +7345,7 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
 - The sound device has not been tried (it needs the owner's say): its own latency beyond the buffer it reports, and Qt's pull on
   WASAPI, are untested; the file output and the format conversion are tested.
 - A recording is heard at 1x only; faster playback is silent.
+- A source whose clock runs slower than the device's empties the buffer: at 50 ppm the fill falls 3 ms a minute, so the buffer
+  (60 ms at the start) runs dry after about 15 to 20 min, then (each underrun adds 20 ms of margin and refills to margin + 30 ms)
+  about every 25 min and longer, each a gap of the refill, 80 ms or more (estimated, not measured: the device's clock against a recording's or the radio's is unknown
+  until the device is tried). A faster source is cut, as above.

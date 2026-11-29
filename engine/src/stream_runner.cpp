@@ -80,10 +80,12 @@ public:
         changed_.notify_all();
         return IqRead{out.size(), ended_ && chunks_.empty() && error_.empty()};  // a failure is thrown at the next call
     }
-    // The source's backlog as of its last read, and the queue's, s of stream.
-    double backlog_s() const {
+    // The source's backlog as of its last read, s of stream, and with_queue the queue's besides: for a live source only, whose
+    // samples come whether the engine keeps up or not. A recording is read at a set pace, and an engine behind it only plays it
+    // slower (as without a tap): its queue is no backlog, and counting it would shed tracks from a recording.
+    double backlog_s(bool with_queue) const {
         std::lock_guard lock(mutex_);
-        return source_backlog_s_ + static_cast<double>(queued_) / rate_;
+        return source_backlog_s_ + (with_queue ? static_cast<double>(queued_) / rate_ : 0.0);
     }
     double cpu_s() const { return cpu_s_.load(); }
 
@@ -197,6 +199,7 @@ void StreamRunner::run(EngineConfig config, EventBus::Handler subscriber) {
         report(&engine, StreamStatus::State::Running);
         std::vector<Sample> buffer(block);
         if (tap_) reader = std::make_unique<TapReader>(*source_, *tap_, rate, block);
+        const bool live = source_->playback() == nullptr;  // a radio; a recording has a transport
         double budget_changed_s = 0.0;
         double backlog_checked_s = 0.0, checked_at_s = 0.0;  // s of stream
         int growing_checks = 0;
@@ -206,7 +209,7 @@ void StreamRunner::run(EngineConfig config, EventBus::Handler subscriber) {
                 engine.process(std::span<const Sample>(buffer).first(got.count));
                 delivered += got.count;
                 const double stream_s = static_cast<double>(delivered) / rate;
-                const double backlog_s = reader ? reader->backlog_s() : source_->backlog_s();
+                const double backlog_s = reader ? reader->backlog_s(live) : source_->backlog_s();
                 bool shed = false;
                 if (stream_s - checked_at_s >= kShedEveryS) {
                     // Near no backlog at all it wanders by milliseconds, read to read, and a stall's one jump would then be the
