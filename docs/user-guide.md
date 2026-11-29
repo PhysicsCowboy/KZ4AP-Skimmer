@@ -12,6 +12,20 @@ described in [developing.md](developing.md). On Windows the program is
 With no argument it opens idle: press **Open...** for a recording, or type your
 radio's serial number in **Radio serial** and press **Start radio**.
 
+## Installing
+
+On Windows, unzip `KZ4AP-Skimmer-<version>-win64.zip` anywhere you can write
+(your Documents folder, for example) and double-click `kz4ap-skimmer.exe` in
+the folder it makes. There is no installer, and the program writes nothing to
+the registry; the folder holds everything the program needs except the SDRplay
+API, which the radio needs installed from SDRplay (see The radio). Windows may
+warn that the program is from an unknown publisher, since it is not signed.
+
+The program keeps its settings in `%LOCALAPPDATA%\kz4ap-skimmer\settings.ini`
+and a downloaded MASTER.SCP beside it (see Settings kept between runs). To
+remove the program, delete its folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for
+the settings and the list.
+
 ## The window
 
 - **Waterfall.** The whole span of the recording or radio (on receiver audio,
