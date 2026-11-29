@@ -153,7 +153,7 @@ namespace kz4ap::viterbi {
 //      their share of frames under S (over mismatch_s) under 0.02, or over 0.8, for mismatch_s on end, the profile starts afresh
 //      (the 48-frame start, the 1/n steps). A station's bins (tonal ones, their power's moments M2 / M1^2 under 1.4, and those
 //      their Hann leakage lifts by a twentieth of the noise or more) never count, and are no neighbor's noise in R(k) when
-//      lifted by a quarter or more; a pumped frame (the passband's noise as a whole under -6 dB re its profile: an AGC's
+//      lifted by a quarter or more (a keyed bin's level at most +6 dB re its key-up noise); a pumped frame (the passband's noise as a whole under -6 dB re its profile: an AGC's
 //      pumping, QSK's muting) within bridge_s of one that was not is learned into neither S, S_n nor the shares.
 //      docs/signal-processing.md, A.8d, has the derivations and measurements.
 //   2. Its value at a channel, S~(k): the median of S_n over k +/- smooth_bins (clipped to the band), which a carrier's own

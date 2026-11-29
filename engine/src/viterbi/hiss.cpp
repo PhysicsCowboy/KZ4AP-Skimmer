@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace kz4ap::viterbi {
@@ -45,10 +46,9 @@ constexpr double kMismatchLow = 0.02;
 constexpr double kMismatchHigh = 0.8;
 // Stage 1d: a station's bin is tonal, its power's 1 s moments M2 / M1^2 under kTonal (derived: 2 for noise, exponential; 1 for
 // a steady tone; 1/h for a tone keyed down a share h of the frames; 1 + N^2/(T+N)^2 for a tone T over noise N). kTonal = 1.4
-// between them: heuristic. A tonal bin, the bins beside it (kLobeBins: a tone between two bins) and those its leakage reaches
-// (kSkirt) are a station's: they never count toward a shape change, and are no neighbor's noise in R(k).
+// between them: heuristic. A tonal bin and those its leakage reaches (kSkirt) are a station's: they never count toward a shape
+// change, and are no neighbor's noise in R(k).
 constexpr double kTonal = 1.4;
-constexpr int kLobeBins = 1;
 // Stage 1d: a pumped frame, the passband's noise as a whole under kPumped x its profile (an AGC's pumping by a strong station, a
 // receiver muted in a QSK key-down), within bridge_s of a frame that was not, is learned into neither S nor S_n and left out of
 // the shape test: a scale that comes and goes with keying, not a shape. kPumped = 1/4 (-6 dB re the profile): heuristic. The median of p / S_n over the passband's
@@ -61,6 +61,7 @@ constexpr double kSkirt = 0.05;  // a lift of a twentieth of the noise: half the
 // Stage 4: R(k) leaves out a tonal bin and those a tonal bin's leakage lifts by a quarter of their noise or more (1 dB: a bin
 // lifted less reads its a / S_n at most 1 dB high): heuristic.
 constexpr double kRegionLift = 0.25;
+constexpr double kKeyedCap = 4.0;  // a keyed bin's level at most +6 dB re its key-up noise (profile_level): heuristic
 
 bool positive_and_finite(double x) { return x > 0.0 && std::isfinite(x); }
 
@@ -197,22 +198,23 @@ double HissEstimator::beta_of(const Weights& weights) const {
     return gamma_quantile(shape, fraction_) / shape;
 }
 
+// |W(d - 1/2)|^2 / |W(1/2)|^2 for the Hann window (lift_of): at a half-integer offset sin^2 = 1.
+static double hann_leak_ratio(int d) {
+    const auto w = [](double x) { return 1.0 / (std::numbers::pi * std::numbers::pi * x * x * (1.0 - x * x) * (1.0 - x * x)); };
+    return w(static_cast<double>(d) - 0.5) / w(0.5);
+}
+
 template <class Power>
 double HissEstimator::lift_of(int k, const std::vector<int>& sources, const Power& power) const {
     // Stage 1d's reach: the most that any source bin j's power lifts bin k through the band spectrum's Hann window, as a share of
-    // k's noise (S_n / xi): 0.14 / d^6 of a tone's power d bins off its center (derived, d >= 2), the tone taken half a bin nearer
-    // (the worst case); a bin beside a source (within kLobeBins) by as much as the source's own power (a tone between the two).
+    // k's noise (S_n / xi). A tone delta bins off a bin's center puts |W(delta)|^2 = sin^2(pi delta) / (pi^2 delta^2 (1 - delta^2)^2)
+    // of its power there (the Hann window's exact response, derived); with the tone half a bin from j toward k (the worst case), k
+    // gets |W(d - 1/2)|^2 / |W(1/2)|^2 of j's power, d = |k - j|: 1 beside j, 0.040 at d = 2, 0.14 / (d - 1/2)^6 for large d.
     double most = 0.0;
     const double noise = profile_noise_[static_cast<std::size_t>(k)] / profile_xi_;
     for (const int j : sources) {
         if (j == k) continue;
-        const int d = std::abs(k - j);
-        if (d <= kLobeBins) {
-            most = std::max(most, power(j) / noise);
-            continue;
-        }
-        const double e = static_cast<double>(d) - 0.5;
-        most = std::max(most, 0.14 * power(j) / (e * e * e * e * e * e * noise));
+        most = std::max(most, hann_leak_ratio(std::abs(k - j)) * power(j) / noise);
     }
     return most;
 }
@@ -364,13 +366,12 @@ void HissEstimator::push(const SpectrumFrame& frame) {
             s = std::max(below ? s * down : s * up, kProfileFloorFs2);
         }
         // A shape change (stage 1d): a new filter, a radio come on: bins persistently above or below their profile, stations'
-        // bins (tonal ones, those beside them and those their leakage reaches) left out, pumped frames not counted. Learned afresh.
+        // bins (tonal ones and those their leakage reaches) left out, pumped frames not counted. Learned afresh.
         // Only runs of kRunBins or more adjacent bins mismatched the same way count: a filter's passband or edge, never one bin's
         // below-share wandering on noise alone (its 1 s average's standard deviation, sqrt(alpha q (1 - q) / (2 - alpha)), is 0.03).
-        // A station: its tonal bins and the bins beside them, and any bin that a tonal bin's leakage could lift by
-        // kSkirt x its noise or more: the band spectrum's Hann window puts 0.14 / d^6 of a tone's power d bins off its center
-        // (derived, d >= 2; the tone taken half a bin nearer, the worst case), and a lift of 0.1 x the noise already takes a bin's
-        // below-share under kMismatchLow. Each tonal bin's power is its 1 s mean, the bin's noise its S_n / xi.
+        // A station: its tonal bins, and any bin that a tonal bin's leakage could lift by kSkirt x its noise or more (lift_of: the
+        // Hann window's exact response, the tone at the worst offset); a lift of 0.1 x the noise already takes a bin's below-share
+        // under kMismatchLow. Each tonal bin's power is its 1 s mean, the bin's noise its S_n / xi.
         tonal_bins_.clear();
         for (int k = band_first_; k <= band_last_; ++k)
             if (tonal_[static_cast<std::size_t>(k)]) tonal_bins_.push_back(k);
@@ -503,7 +504,12 @@ double HissEstimator::profile_level(int index, std::vector<double>& scratch, boo
     const std::size_t rank = rank_of(count) - 1;
     std::nth_element(scratch.begin(), scratch.begin() + static_cast<std::ptrdiff_t>(rank), scratch.end());
     const std::vector<double>& bias = fast ? rank_bias_fast_ : rank_bias_;
-    return center * scratch[rank] / (count < bias.size() ? bias[count] : 1.0);
+    const double level = center * scratch[rank] / (count < bias.size() ? bias[count] : 1.0);
+    // A keyed bin's level is at most kKeyedCap x its key-up noise (S_n / xi): where a strong station's leakage fills the region (a
+    // QSK sidetone 60 dB over the noise, its 90% dashes: +33 dB at the sidetone's bin before), its own key-ups still say what the
+    // noise is. kKeyedCap = 4 (+6 dB): heuristic.
+    const auto u = static_cast<std::size_t>(index);
+    return keyed_[u] > kKeyedBin ? std::min(level, kKeyedCap * profile_noise_[u] / profile_xi_) : level;
 }
 
 std::size_t HissEstimator::rank_of(std::size_t count) const {

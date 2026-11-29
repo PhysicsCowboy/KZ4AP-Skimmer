@@ -4358,14 +4358,18 @@ truth; `symbol_prior_on_air` off.
        - *a station's bins.* A bin is *tonal* when its power's moments over 1 s give M₂/M₁² under **1.4**: on noise
          (exponential) the ratio is 2, a steady tone 1, a tone keyed down a share h of the frames 1/h, a tone T over noise N
          1 + N²/(T + N)² (derived); 1.4 lies between (heuristic). A bin k is a *station's* when tonal or lifted by a tonal bin
-         j's leakage by **0.05** of its noise (S_n/ξ) or more: by M₁(j) when beside it (a tone between the two), else by
-         0.14 M₁(j)/(|k − j| − ½)⁶, the band spectrum's Hann window putting 0.14/d⁶ of a tone's power d ≥ 2 bins off its
-         center (derived; the tone taken half a bin nearer, the worst case). A lift of 0.1 N already takes a bin's share under
+         j's leakage by **0.05** of its noise (S_n/ξ) or more: by M₁(j) |W(d − ½)|²/|W(½)|², d = |k − j|, where
+         |W(δ)|² = sin²(πδ)/(π²δ²(1 − δ²)²) is the band spectrum's Hann window's exact power response δ bins off a tone
+         (derived), the tone taken half a bin from j toward k (the worst case): 1 beside j, 0.040 at d = 2, 0.14/(d − ½)⁶ for
+         large d. A lift of 0.1 N already takes a bin's share under
          0.02 (P(0.1 + E < ξ) ≈ 0.005 for E exponential, derived); 0.05 is a margin of 2 (heuristic). Over a filter 70 dB
          above its surroundings a 20 dB tone's leakage stands over the card's floor 30 bins away (derived), so no fixed
          main-lobe margin does. A station's bin not itself keyed (h ≤ 0.15, lifted in every frame) holds S_n, so its
          leakage is not learned as noise; R(k) leaves out tonal bins and those lifted by **0.25** of their noise or more
-         (1 dB; heuristic), k itself too, while 3 or more remain.
+         (1 dB; heuristic), k itself too, while 3 or more remain. A keyed bin's L (and L_f) is at most **4** × its key-up
+         noise S_n/ξ (+6 dB; heuristic): where a strong station's leakage fills the region (a QSK sidetone 60 dB over the
+         noise with 90% dashes), its own key-ups still bound the noise; before, N₀ there read up to +33 dB (third review of
+         `rx-audio-2`).
        - *pumped frames.* The median over the passband's bins that are not tonal (S_n/ξ over 10 × the card's floor) of
          p/S_n, divided by ln 2/ξ = 6.58 (its value on noise, derived), is the frame's gain; under **¼** (−6 dB re the
          profile; heuristic) the frame is pumped (an AGC pumped by a strong station, the receiver muted in a QSK key-down).
@@ -4389,7 +4393,10 @@ truth; `symbol_prior_on_air` off.
      mean of 1.5 dB and a 95th percentile of 4 dB of the noise where the noise can be seen (the carriers at 20 and 40 dB, the
      dashes, the AGC's key-ups from 0.15 s), and in every case from 1 s after the tone ends. At 60 dB the carrier's leakage
      stands over the noise across the 300 Hz filter (+1.5 dB at its edges, derived) and N₀ reads it; through QSK and the 40 ms
-     key-ups of the AGC's dashes N₀'s 64 ms average holds the key-downs. Values: heuristics.
+     key-ups of the AGC's dashes N₀'s 64 ms average holds the key-downs. QSK at 60 dB with 90% dashes: N₀ in the key-ups at
+     most 8 dB high from 3 s after the sidetone starts (seeds 61–70; the cap's 6 dB over a key-up quantile itself a little
+     lifted). *Limitation:* for the first 1.8 s of a keyed station (its key-down share's 10 s average reaching 0.15) the cap
+     does not yet apply, and at 60 dB N₀ at its bin then reads up to +43 dB (measured, the same test). Values: heuristics.
   3. S̃(k): the median of S over k ± 2 bins clipped to the band (an odd count's middle, an even count's upper middle).
   4. R(k): the band's bins within ±⌊500 Hz/Δf⌋ = ±21 bins of k whose S(j) lies in [S̃(k)/10, 10 S̃(k)] (k itself always,
      unless a station's by 1d), keyed bins and 1d's stations left out while 3 or more remain.
@@ -5399,7 +5406,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Receiver audio's range searched | 100–3000 Hz unless the bench's `--passband-hz` (the app: no setting); bounds the detector's peaks and local floor and the receiver profile's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
 | Receiver profile (A.8d) | per band bin, the 10% quantile over time of the frame power, ln-domain stochastic approximation, τ 10 s, step × max(1, 469/n), ξ × running mean for the first 1 s; S̃ the median over ±2 bins; the level the median over ±500 Hz and ±10 dB re S̃ of a(j)/S(j), ÷ β₅₀, a the 1 s average for the detector and a 64 ms one for N₀ | `ReceiverProfileConfig` (`quantile`, `time_s`, `smooth_bins`, `region_hz`, `region_db`, `level_s`); `EngineConfig::receiver_audio`, `receiver_profile` | heuristic (values); the update's form sourced (Robbins–Monro 1951; Stahl et al. 2000); ξ, η and β₅₀ derived |
 | Receiver audio: detector floor and turnover | max(L(k), 0.5 S(k)) per band bin, ÷ 4 on the detector's bins, clamped to the band; a peak within D 6 dB over a track's level takes the track | `Engine::give_detector_floor`, `receiver_detector_floor`, `ReceiverProfileConfig::own_factor`, `SignalDetector::set_floor_fs2`, `DetectorConfig::turnover_jump_db` | ÷ 4 derived; 0.5 and 6 dB heuristic |
-| Receiver profile: start, silence, own keying, shape change | the empirical 10% quantile of the first 48 frames; held while the band is 10 dB under its noise with no bin 10 dB over the card's floor, bridged 0.5 s, up to 120 s; S_n the same quantile over key-up frames (under 50 S_n), keyed bins (h > 0.15) out of R(k); restarted when 4 bins in runs of 4 or more have had their share under S (1 s) under 0.02 or over 0.8 for 1 s, stations' bins (M₂/M₁² < 1.4, or lifted 0.05 N by a tonal bin's Hann leakage) left out (out of R(k) at a lift of 0.25 N), frames pumped under −6 dB re the profile within 0.5 s of one that was not learned into nothing | `ReceiverProfileConfig::silence_db`, `silence_contrast_db`, `bridge_s`, `hold_s`, `mismatch_s`, `mismatch_bins` | heuristic (the false-alarm chances and the bias derived) |
+| Receiver profile: start, silence, own keying, shape change | the empirical 10% quantile of the first 48 frames; held while the band is 10 dB under its noise with no bin 10 dB over the card's floor, bridged 0.5 s, up to 120 s; S_n the same quantile over key-up frames (under 50 S_n), keyed bins (h > 0.15) out of R(k); restarted when 4 bins in runs of 4 or more have had their share under S (1 s) under 0.02 or over 0.8 for 1 s, stations' bins (M₂/M₁² < 1.4, or lifted 0.05 N by a tonal bin's Hann leakage, exact form) left out (out of R(k) at a lift of 0.25 N; a keyed bin's L at most 4 S_n/ξ), frames pumped under −6 dB re the profile within 0.5 s of one that was not learned into nothing | `ReceiverProfileConfig::silence_db`, `silence_contrast_db`, `bridge_s`, `hold_s`, `mismatch_s`, `mismatch_bins` | heuristic (the false-alarm chances and the bias derived) |
 | Plain decoder: turnover | another live row within 250 Hz of the pitch and 60 Hz of the followed one, with 4 own characters started since the followed one was last heard; the text kept | `kTurnoverChars`, `kTurnoverHz`, `turnover_pick`, `SignalFollow::follow_on` | heuristic |
 | Plain decoder: recording | the sound card's mono audio at its rate, 16-bit PCM WAV, header rewritten every 0.5 s of audio; refused while no sound card runs | `MonoWavRecorder`, `PlainWindow::start_recording` | heuristic (0.5 s) |
 | Receiver audio's waterfall scale | automatic floor 5 dB below the rows' 90th percentile instead of their median | `NoiseFloorTracker::kReceiverAudioQuantile` | heuristic |
