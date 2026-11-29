@@ -30,11 +30,15 @@ constexpr double kSettleNepers = 37.0;
 // FS^2 (-300 dB re 1 FS^2) is far below any reading the analyzer makes from samples (its own guard is 1e-20 FS^2; derived).
 constexpr double kProfileFloorFs2 = 1.0e-30;
 
-// Stage 1c: a frame counts as key-down at a bin when its power exceeds this many times the bin's profile S: 50 x the noise's
+// Stage 1c: a frame counts as key-down at a bin when its power exceeds this many times the bin's noise quantile S_n: 50 x the noise's
 // 10% quantile is 5.27 x its mean, which noise alone exceeds with chance e^-5.27 = 0.0051 (derived), and a key-down at 0 dB S500
 // (11.5 dB per bin) nearly always does. Heuristic: 50.
 constexpr double kKeyDownRatio = 50.0;
-constexpr double kKeyDownNoiseChance = 0.0051;  // exp(-50 x 0.10536) (derived, at q = 0.10)
+// Stage 3: a bin whose key-down share h exceeds this is left out of R(k): 30 x noise's own 0.0051, which a noise bin reaches
+// only with its S 4.4 dB low (e^(-5.27 x) = 0.15 at x = 0.36; derived), so that the noise bins left are not those whose S reads
+// high; heuristic.
+constexpr double kKeyedBin = 0.15;
+constexpr std::size_t kMinUnkeyed = 3;  // heuristic
 // Stage 1d: a bin's share of frames under its S, averaged over mismatch_s, is q on its noise; under this or over that it is
 // mismatched (heuristics: a new steady carrier reads 0, a bin whose noise has gone 1).
 constexpr double kMismatchLow = 0.02;
@@ -194,10 +198,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
     if (frames_ <= settled_frames_) {
         advance(weights_, step);
         beta_ = beta_of(weights_);
-        if (profile_on_) {
-            const double shape = 1.0 / (weights_.sum_squares + 2.0 * kSuccessivePowerCorrelation * weights_.sum_products);
-            beta_median_ = gamma_quantile(shape, 0.5) / shape;
-        }
+        if (profile_on_) rank_biases(weights_, rank_bias_);
     }
     if (!profile_on_) return;
     // The fast average for N0 (ReceiverProfileConfig::level_s), with its own weights and median bias.
@@ -211,8 +212,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
     }
     if (frames_ <= fast_settled_frames_) {
         advance(weights_fast_, fast_step);
-        const double shape = 1.0 / (weights_fast_.sum_squares + 2.0 * kSuccessivePowerCorrelation * weights_fast_.sum_products);
-        beta_median_fast_ = gamma_quantile(shape, 0.5) / shape;
+        rank_biases(weights_fast_, rank_bias_fast_);
     }
     // The profile (ReceiverProfileConfig, stage 1), over the band's bins.
     const auto power_at = [&](int k) {
@@ -256,6 +256,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
             const double p = power_at(k);
             restart_mean_[i] += (p - restart_mean_[i]) / n_frames;
             profile_[i] = std::max(profile_xi_ * restart_mean_[i], kProfileFloorFs2);
+            profile_noise_[i] = profile_[i];
             start_frames_.push_back(p);
             keyed_[i] += hit_step * ((p > kKeyDownRatio * profile_[i] ? 1.0 : 0.0) - keyed_[i]);
         }
@@ -267,6 +268,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
                 for (std::size_t f = 0; f < n; ++f) column[f] = start_frames_[f * bins + b];
                 std::nth_element(column.begin(), column.begin() + static_cast<std::ptrdiff_t>(rank), column.end());
                 profile_[static_cast<std::size_t>(band_first_) + b] = std::max(column[rank], kProfileFloorFs2);
+                profile_noise_[static_cast<std::size_t>(band_first_) + b] = profile_[static_cast<std::size_t>(band_first_) + b];
             }
             start_frames_.clear();
             std::fill(below_.begin(), below_.end(), q);
@@ -283,7 +285,14 @@ void HissEstimator::push(const SpectrumFrame& frame) {
             double& s = profile_[i];
             const bool below = p < s;
             below_[i] += profile_below_alpha_ * ((below ? 1.0 : 0.0) - below_[i]);
-            keyed_[i] += hit_step * ((p > kKeyDownRatio * s ? 1.0 : 0.0) - keyed_[i]);
+            const bool key_down = p > kKeyDownRatio * profile_noise_[i];  // against the noise's own quantile
+            keyed_[i] += hit_step * ((key_down ? 1.0 : 0.0) - keyed_[i]);
+            // Stage 1c: S_n, the same quantile of the key-up frames only (a frame over kKeyDownRatio x S is a station's key-down),
+            // so that a keyed station's own bins keep their noise's quantile, not its mixture's, -ln(1 - q / f) / xi times it.
+            if (!key_down) {
+                double& sn = profile_noise_[i];
+                sn = std::max(p < sn ? sn * down : sn * up, kProfileFloorFs2);
+            }
             s = std::max(below ? s * down : s * up, kProfileFloorFs2);
             if (below_[i] < kMismatchLow || below_[i] > kMismatchHigh) ++mismatched;
         }
@@ -295,13 +304,7 @@ void HissEstimator::push(const SpectrumFrame& frame) {
             std::fill(keyed_.begin(), keyed_.end(), 0.0);
         }
     }
-    // Stage 1c: the profile as noise, S_n = S x xi / -ln(1 - q / f), f the bin's key-up share (1 - its key-down share h, the frames
-    // over kKeyDownRatio x S, less noise's own chance of that), so that a keyed station's bins do not lift the shape. Stage 2: S~(k).
-    for (int k = band_first_; k <= band_last_; ++k) {
-        const auto i = static_cast<std::size_t>(k);
-        const double f = std::clamp((1.0 - keyed_[i]) / (1.0 - kKeyDownNoiseChance), q / 0.9, 1.0);
-        profile_noise_[i] = profile_[i] * profile_xi_ / -std::log1p(-q / f);
-    }
+    // Stage 2: S~(k), from S_n (stage 1c).
     const int w = profile_config_.smooth_bins;
     double window[64];
     for (int k = band_first_; k <= band_last_; ++k) {
@@ -318,7 +321,7 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     if (!positive_and_finite(config.time_s) || !positive_and_finite(config.region_hz) || !positive_and_finite(config.region_db) ||
         !positive_and_finite(config.level_s) || !positive_and_finite(config.silence_db) || !positive_and_finite(config.hold_s) ||
         !positive_and_finite(config.silence_contrast_db) || !positive_and_finite(config.mismatch_s) || config.mismatch_bins < 1 ||
-        !positive_and_finite(config.bridge_s) ||
+        !positive_and_finite(config.bridge_s) || !(config.level_rank > 0.0 && config.level_rank < 1.0) ||
         !(config.own_factor > 0.0 && std::isfinite(config.own_factor)) || config.smooth_bins < 0 || config.smooth_bins > 31)
         throw std::invalid_argument("hiss: the profile needs a positive, finite time_s, level_s, region_hz and region_db and 0-31 smooth_bins");
     profile_on_ = true;
@@ -351,11 +354,11 @@ void HissEstimator::set_receiver_profile(const ReceiverProfileConfig& config) {
     fast_settled_frames_ = static_cast<std::int64_t>(std::ceil(1.0 / fast_alpha_) + std::ceil(kSettleNepers / (2.0 * fast_decay)) + 1.0);
     average_fast_.assign(static_cast<std::size_t>(fft_size_), 0.0);
     weights_fast_ = Weights{};
-    beta_median_fast_ = 1.0;
+    rank_bias_fast_.clear();
     frames_ = 0;
     weights_ = Weights{};
     beta_ = 1.0;
-    beta_median_ = 1.0;
+    rank_bias_.clear();
     std::fill(average_.begin(), average_.end(), 0.0);
 }
 
@@ -368,15 +371,39 @@ double HissEstimator::profile_level(int index, std::vector<double>& scratch, boo
     const double lowest = center / span, highest = center * span;
     scratch.clear();
     const int lo = std::max(band_first_, index - profile_region_bins_), hi = std::min(band_last_, index + profile_region_bins_);
-    for (int j = lo; j <= hi; ++j) {
-        const double s = profile_noise_[static_cast<std::size_t>(j)];
-        if (j != index && (s < lowest || s > highest)) continue;
-        scratch.push_back(average[static_cast<std::size_t>(j)] / s);
+    // A keyed bin (a station's, its sidebands': stage 1c's share of key-down frames over kKeyedBin) is no neighbor's noise (k itself
+    // stays, as before), and if fewer than kMinUnkeyed bins are left (a strong station's sidebands over a narrow filter), all stay.
+    for (const bool unkeyed_only : {true, false}) {
+        scratch.clear();
+        for (int j = lo; j <= hi; ++j) {
+            const double s = profile_noise_[static_cast<std::size_t>(j)];
+            if (j != index && (s < lowest || s > highest)) continue;
+            if (j != index && unkeyed_only && keyed_[static_cast<std::size_t>(j)] > kKeyedBin) continue;
+            scratch.push_back(average[static_cast<std::size_t>(j)] / s);
+        }
+        if (scratch.size() >= kMinUnkeyed) break;
     }
-    // The median, the lower of the middle two for an even count (rank ceil(0.5 x count) from the smallest, as stage 3's).
-    const std::size_t rank = (scratch.size() + 1) / 2 - 1;
+    // The value of rank r = ceil(level_rank x count) from the smallest, over its bias on noise at p = r / (count + 1), where that
+    // order statistic sits on average (stage 4; the bias table, rank_biases).
+    const std::size_t count = scratch.size();
+    const std::size_t rank = rank_of(count) - 1;
     std::nth_element(scratch.begin(), scratch.begin() + static_cast<std::ptrdiff_t>(rank), scratch.end());
-    return center * scratch[rank] / (fast ? beta_median_fast_ : beta_median_);
+    const std::vector<double>& bias = fast ? rank_bias_fast_ : rank_bias_;
+    return center * scratch[rank] / (count < bias.size() ? bias[count] : 1.0);
+}
+
+std::size_t HissEstimator::rank_of(std::size_t count) const {
+    return static_cast<std::size_t>(std::clamp(std::ceil(profile_config_.level_rank * static_cast<double>(count) - 1e-9), 1.0,
+                                               static_cast<double>(count)));
+}
+
+void HissEstimator::rank_biases(const Weights& weights, std::vector<double>& out) const {
+    // For each count n of R(k)'s bins: Q(K, r / (n + 1)) / K, K the average's Gamma shape (stage 4), r = rank_of(n).
+    const double shape = 1.0 / (weights.sum_squares + 2.0 * kSuccessivePowerCorrelation * weights.sum_products);
+    const auto top = static_cast<std::size_t>(2 * profile_region_bins_ + 1);
+    out.assign(top + 1, 1.0);
+    for (std::size_t n = 1; n <= top; ++n)
+        out[n] = gamma_quantile(shape, static_cast<double>(rank_of(n)) / static_cast<double>(n + 1)) / shape;
 }
 
 double HissEstimator::fast_level_fs2(int index) const {

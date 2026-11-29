@@ -168,6 +168,7 @@ struct ReceiverProfileConfig {
     double region_hz = 500.0;   // Hz
     double region_db = 10.0;    // dB re S~(k)
     double level_s = 0.064;     // s: the time constant of the average a(j) that N0's level (stage 4) reads
+    double level_rank = 0.50;   // the rank of a(j) / S(j) over R(k) that the level reads, as a fraction of R(k)'s bins (stage 4)
     double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1b)
     double silence_contrast_db = 10.0;  // dB re the band's lowest noise: in silence no bin's average stands over it (stage 1b)
     double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1b)
@@ -283,18 +284,20 @@ private:
     double silence_ratio_ = 0.1;             // 10^(-silence_db / 10)
     std::int64_t silence_hold_frames_ = 0;   // hold_s in frames
     std::int64_t silent_frames_ = 0;         // frames of silence so far
-    double beta_median_ = 1.0;               // beta at p = 0.5 for weights_
+    std::vector<double> rank_bias_;          // stage 4's bias of R(k)'s rank, by R(k)'s count, for weights_
     int profile_region_bins_ = 0;
     std::vector<double> profile_;            // S(k), FS^2
     std::vector<double> profile_smooth_;     // S~(k), FS^2, refreshed by each push
     double percentile_level(int index) const;
     double profile_level(int index, std::vector<double>& scratch, bool fast) const;
+    std::size_t rank_of(std::size_t count) const;
+    void rank_biases(const Weights& weights, std::vector<double>& out) const;
     // The fast average for N0 (ReceiverProfileConfig::level_s).
     double fast_alpha_ = 0.0;
     std::int64_t fast_settled_frames_ = 0;
     std::vector<double> average_fast_;
     Weights weights_fast_;
-    double beta_median_fast_ = 1.0;
+    std::vector<double> rank_bias_fast_;     // the same for the fast average
 };
 
 }  // namespace kz4ap::viterbi
