@@ -143,12 +143,16 @@ namespace kz4ap::viterbi {
 //      gain of Robbins and Monro's stochastic approximation, 1951), so that the profile settles in seconds and then remembers
 //      time_s. It falls fast (eta (1 - q) nepers a frame while the power stays below it) and rises slowly (eta q), so a
 //      station's bin keeps the noise of its key-ups.
-//      Silence (the receiver muted, transmitting or off, a cable out) is no noise to learn: while the band's frame power,
-//      summed over its bins, is below silence_db under the noise the profile holds (the sum of S / xi), the profile holds,
-//      for up to hold_s; past that the drop is taken as the noise's own. On the receiver's noise alone that sum is a sum of
-//      exponentials of at least the filter's bins (13 for a 300 Hz filter: Gamma of shape 13 or more, whose chance to fall
-//      10 dB under its mean is about 1e-8; derived), so the hold does not fire on noise; it fires on silence at once.
-//   2. Its value at a channel, S~(k): the median of S over k +/- smooth_bins (clipped to the band), which a carrier's own
+//      1b. Silence (the receiver muted, transmitting, off): a frame whose band power is silence_db under the profile's noise and
+//      in which no bin stands silence_contrast_db over the card's floor (the band's lowest noise) holds everything, as do the
+//      frames within bridge_s after one (a sidetone keyed into muted audio), up to hold_s.
+//      1c. S_n(k): the same quantile over the bin's key-up frames only (a frame over kKeyDownRatio x S_n is a key-down), which
+//      stages 2-4 read in place of S, so that a keyed station's own bins keep their noise's quantile; h(k), the share of such
+//      frames, leaves keyed bins out of R(k).
+//      1d. A shape change (a new filter, a radio come on): when mismatch_bins bins' share of frames under S, over mismatch_s, is
+//      under 0.02 or over 0.8, the profile starts afresh (the 48-frame start, the 1/n steps).
+//      docs/signal-processing.md, A.8d, has the derivations and measurements.
+//   2. Its value at a channel, S~(k): the median of S_n over k +/- smooth_bins (clipped to the band), which a carrier's own
 //      bin or two do not move.
 //   3. The neighbors that share k's place in the receiver's filter, R(k): the band's bins within region_hz of k whose S(j)
 //      lies within region_db of S~(k) either way (k itself always).

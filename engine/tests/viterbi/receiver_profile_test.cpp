@@ -298,7 +298,7 @@ TEST(ReceiverProfile, LearnsTheFilterWhenTheRadioComesOn) {
 }
 
 // A keyed station's own bins (stage 1c): its key-down frames lift the bins' 10% quantile by 1 / f (3.3 dB at f = 0.5), which,
-// through S~, lifted N0 at the station itself and the floor there; corrected by the bin's key-up share, N0 at the carrier reads
+// through S~, lifted N0 at the station itself and the floor there; tracked over the bin's key-up frames only, N0 at the carrier reads
 // the noise within 1 dB with two stations 31 Hz apart on an SSB filter.
 TEST(ReceiverProfile, AStationsOwnKeyingDoesNotLiftItsNoise) {
     constexpr double kIn = 1e-6, kOut = 1e-13;
