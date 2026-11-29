@@ -849,9 +849,10 @@ filter form: standard (the FIR Hilbert transformer, Oppenheim and Schafer; sourc
 to 0 Hz and low-passing (the same filter, shifted) because it leaves frequencies as audio tones. Δ = 200 Hz: heuristic, below
 any receiver's audio passband (which starts at 200 Hz or more). A = 82 dB re the passband: as the resampler's (heuristic). Measured
 (`AudioAnalytic.ARealToneBecomesItsAnalyticSignal`, 2026-11-19, at 8, 12, 44.1 and 48 kHz): gain within 0.0007 dB re the input
-from 100 Hz to 2.9 kHz, the image at −f at most −84.1 dB re the tone at 100 Hz and −95 dB re the tone from 300 Hz. The passband default
-300–3000 Hz: heuristic, a typical SSB receiver's audio (2.7 kHz); the median holds the in-band noise while the receiver's
-filter covers more than half of it (derived for a median). The pitch default 600 Hz: heuristic, a common CW pitch. Live
+from 100 Hz to 2.9 kHz, the image at −f at most −84.1 dB re the tone at 100 Hz and −95 dB re the tone from 300 Hz. The range
+searched, 100–3000 Hz: heuristic (from the analytic filter's flat edge to the top of a typical SSB receiver's audio; until
+2026-11-29 it was 300–3000 Hz and also the receiver's passband, whose median floor held only while the filter covered more than
+half of it; derived for a median). The pitch default 600 Hz: heuristic, a common CW pitch. Live
 (`rx-audio-1`, 2026-11-29): the 4 s ring and its emptying on overflow, heuristics as the SDR's (A.9b); 0.1 s a read and the
 1 s device buffer (so that a GUI stall of about 0.5 s loses nothing), heuristics, the unit error and the half-full reads read in Qt 6.8.3's
 `qwindowsaudiosource.cpp` (lines 268, 284, 167–171) by the review and checked; the clock check's half buffer + 0.25 s, 10 s and 60 s
