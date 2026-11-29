@@ -423,15 +423,24 @@ std::vector<Sample> many_stations(int count, double duration_s) {
     return x;
 }
 
-// A recording: samples in memory with a transport, read as fast as the reader asks (a recording at a pace the engine cannot keep).
+// A recording: samples in memory with a transport, in blocks of 0.1 s of stream, each due at its time at real time (a recording
+// played at 1x), or with paced false as fast as the reader asks.
 class RecordingLikeSource final : public IqSource, public PlaybackControl {
 public:
-    explicit RecordingLikeSource(std::vector<Sample> samples) : inner_(std::move(samples), 4800) {}
+    explicit RecordingLikeSource(std::vector<Sample> samples, bool paced = false, bool transport = true)
+        : inner_(std::move(samples), 4800), paced_(paced), transport_(transport) {}
     int sample_rate() const override { return inner_.sample_rate(); }
     std::string description() const override { return "recording"; }
-    IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override { return inner_.read(out, timeout); }
+    IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override {
+        if (paced_) {
+            if (reads_ == 0) start_ = std::chrono::steady_clock::now();
+            std::this_thread::sleep_until(start_ + std::chrono::milliseconds(100 * reads_));
+            ++reads_;
+        }
+        return inner_.read(out, timeout);
+    }
     void interrupt() override {}
-    PlaybackControl* playback() override { return this; }
+    PlaybackControl* playback() override { return transport_ ? this : nullptr; }  // none: a live radio's stand-in
     void set_speed(double) override {}
     void set_paused(bool) override {}
     bool paused() const override { return false; }
@@ -439,17 +448,25 @@ public:
 
 private:
     MemorySource inner_;
+    bool paced_;
+    bool transport_;
+    int reads_ = 0;
+    std::chrono::steady_clock::time_point start_;
 };
 
 struct NoTap final : IqTap {
     void on_samples(std::span<const Sample>, int) noexcept override {}
 };
 
-StreamStatus run_to_end(std::unique_ptr<IqSource> source, std::shared_ptr<IqTap> tap = nullptr) {
+// slow_per_frame: the engine's thread waits that long at each spectrum frame (21.33 ms of stream at 48 kHz), so that it cannot keep
+// up with a source at real time.
+StreamStatus run_to_end(std::unique_ptr<IqSource> source, std::shared_ptr<IqTap> tap = nullptr,
+                        std::chrono::milliseconds slow_per_frame = 0ms) {
     EngineConfig config;
     config.decoder.front_end = FrontEnd::Segmental;
     std::size_t most = 0, live = 0;
     StreamRunner runner(std::move(source), config, [&](const Event& e) {
+        if (slow_per_frame > 0ms && std::holds_alternative<SpectrumFrame>(e)) std::this_thread::sleep_for(slow_per_frame);
         if (const auto* t = std::get_if<TrackEvent>(&e)) {
             live += t->kind == TrackEvent::Kind::Born ? 1 : static_cast<std::size_t>(-1);
             most = std::max(most, live);
@@ -498,6 +515,18 @@ TEST(StreamRunnerBudget, APipelineBehindALiveSourceGivesUpTracks) {
 // With a tap, the reader queues up to 2 s ahead of an engine that cannot keep up with a recording; that queue is no backlog of a
 // recording (it plays slower instead), so it sheds no track. A live source behind still gives up tracks through the tap's reader.
 TEST(StreamRunnerBudget, ATapsQueueShedsNoTrackFromARecording) {
+    // At 1x against an engine slowed to about 0.7 of real time (30 ms a 21.33 ms frame): the queue grows by about 0.4 s a second of
+    // stream, past 1 s by the third check and growing at each, as a live backlog that sheds; it must not here.
+    const StreamStatus paced =
+        run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0), true), std::make_shared<NoTap>(), 30ms);
+    ASSERT_EQ(paced.state, StreamStatus::State::Finished) << paced.error;
+    EXPECT_GT(paced.wall_s, 1.2 * paced.stream_s);  // the engine was behind
+    EXPECT_EQ(paced.track_budget, 0u);
+    // The same stream with no transport, a live radio's stand-in: its queue is backlog, and tracks go.
+    const StreamStatus live =
+        run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0), true, false), std::make_shared<NoTap>(), 30ms);
+    ASSERT_EQ(live.state, StreamStatus::State::Finished) << live.error;
+    EXPECT_GT(live.track_budget, 0u);
     const StreamStatus recording = run_to_end(std::make_unique<RecordingLikeSource>(many_stations(24, 8.0)), std::make_shared<NoTap>());
     ASSERT_EQ(recording.state, StreamStatus::State::Finished) << recording.error;
     EXPECT_EQ(recording.track_budget, 0u);

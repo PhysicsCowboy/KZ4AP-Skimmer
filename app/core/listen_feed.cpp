@@ -50,6 +50,7 @@ void ListenFeed::stream_started() {
     target_.reset();
     new_signal_ = true;
     margin_s_ = kMarginS;
+    quiet_pulled_ = 0;
     window_pulled_ = 0;
     window_least_ = SIZE_MAX;
     const bool running = stats_.output_running;
@@ -82,6 +83,7 @@ void ListenFeed::start_output(int rate, double device_buffer_s) {
     playing_ = false;
     new_signal_ = true;
     margin_s_ = kMarginS;
+    quiet_pulled_ = 0;
     window_pulled_ = 0;
     window_least_ = SIZE_MAX;
     fill_weighted_ = 0.0;
@@ -147,10 +149,18 @@ std::size_t ListenFeed::pull(std::span<float> out) {
         if (expecting) {
             ++stats_.underruns;
             margin_s_ = std::min(kMaxMarginS, margin_s_ + kMarginStepS);
+            quiet_pulled_ = 0;
         }
         return n;
     }
     window_least_ = std::min(window_least_, buffer_.size());
+    // A margin raised by underruns comes back down, a step each kMarginDecayEveryS of audio once kMarginQuietS have passed
+    // without one; the trim below then takes the fill down to it.
+    quiet_pulled_ += out.size();
+    if (margin_s_ > kMarginS && static_cast<double>(quiet_pulled_) >= (kMarginQuietS + kMarginDecayEveryS) * rate) {
+        margin_s_ = std::max(kMarginS, margin_s_ - kMarginStepS);
+        quiet_pulled_ = static_cast<std::size_t>(kMarginQuietS * rate);
+    }
     window_pulled_ += out.size();
     if (static_cast<double>(window_pulled_) >= kTrimWindowS * rate) {
         const auto keep = static_cast<std::size_t>(std::lround(margin_s_ * rate));

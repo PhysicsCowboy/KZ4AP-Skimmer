@@ -290,6 +290,7 @@ TEST(LiveListener, ClipsEverySampleToItsSafetyLevel) {
     float most = 0.0f;
     for (const float v : y) most = std::max(most, std::abs(v));
     EXPECT_FLOAT_EQ(most, static_cast<float>(LiveListener::kSafetyClipFs));
+    EXPECT_GT(l.clipped(), y.size() / 4);  // counted: most of a carrier 21 dB over the clip
 }
 
 // None tuned: silence; out of the stream's band: silence, said.

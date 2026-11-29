@@ -541,7 +541,7 @@ The app's Listen plays the followed signal as a receiver would (A.15; heuristics
 engine. **Chain:** mix f + C − p to 0 Hz; decimate to 6 kHz; A.13's filter, **B = 200 Hz** (≤ 2.5p); AGC;
 interpolate to the device's rate; v Re(z e^(j2πCt)), **p = 600 Hz**, C = max(p, 0.7B) (derived: no fold), v −10 dB re the AGC's
 level. **AGC:** the peak of |z| (τ 1 ms, look-ahead 5 ms, hang 0.5 s, then −17.4 dB/s) sets the gain to 0.5 FS, capped to put the
-noise 20 dB below it. A click restarts it; drift past 5 Hz moves the mixer. Buffered 55 ms on average;
+noise 20 dB below it. A click restarts it; drift past 5 Hz moves the mixer. Buffered 62 ms on average;
 clipped at 0.9 FS. **Latency** 133 ms (file); **CPU** 4.9 ms per s of stream.
 
 # A. Appendix: derivations, provenance, limitations, parameters, definitions
@@ -5204,7 +5204,7 @@ Decisions and their measurements: `docs/decision-log.md`, 2026-10-30 and 2026-10
 | Listening live: AGC | target 0.5 FS; attack τ 1 ms; look-ahead 5 ms; hang 0.5 s; decay τ 0.5 s (17.37 dB/s); cap: the noise 20 dB below the target, the noise the 20th percentile of 20 ms block powers over 3 s / its χ² value (Wilson–Hilferty); at most 100 dB re unity | `CwAgcConfig`, `CwAgc::kNoiseBlockS`, `kNoiseWindowS`, `kNoiseQuantile`, `kMaxGainDb` | heuristic; the χ² correction derived (approximate), the noise level measured within 1.5 dB |
 | Listening live: tuning | a new station: ramp out, filters and the AGC (peak, look-ahead, noise) afresh, ramp in; a drift moves the mixer past 5 Hz | `kDriftDeadbandHz` | heuristic |
 | Listening live: safety clip | every output sample to ±0.9 FS (+5.1 dB re the AGC's target) | `LiveListener::kSafetyClipFs` | heuristic |
-| Listening live: buffer and output | margin 30 ms to start, + 20 ms an underrun, at most 150 ms; start at margin + 30 ms; cut to the margin when the least fill over 2 s exceeds it by 40 ms, 2.5 ms cross-fade; at most 1 s; the runner's reader queue at most 2 s; device buffer asked 40 ms; file 48 000 samples/s, 10 ms timer | `ListenFeed::kMarginS` and the rest, `kQueueS` (stream_runner.cpp), `AudioOutput::kDeviceBufferS`, `kFileRate`, `kFileTickMs` | heuristic |
+| Listening live: buffer and output | margin 30 ms to start, + 20 ms an underrun, at most 150 ms, − 20 ms after 30 s without one and each 10 s after; start at margin + 30 ms; cut to the margin when the least fill over 2 s exceeds it by 40 ms, 2.5 ms cross-fade; at most 1 s; the runner's reader queue at most 2 s; device buffer asked 40 ms; file 48 000 samples/s, 10 ms timer | `ListenFeed::kMarginS` and the rest, `kQueueS` (stream_runner.cpp), `AudioOutput::kDeviceBufferS`, `kFileRate`, `kFileTickMs` | heuristic |
 | Receiver audio's rate | 48 000 complex samples/s | `kAudioEngineRate` | derived (the decoders' lowest rate) |
 | Analytic filter | h(t) = w(t)[sinc t + j(1 − cos πt)/(πt)], Kaiser β = 8.078, 1 240 taps, transitions 200 Hz wide at 0 Hz and 24 kHz, design value 82 dB re the passband; center D + μ, μ the resampler's fraction of a sample; overlap-save, FFT 4 096 | `analytic_filter_taps`, `kAnalyticTransitionHz`, `kAnalyticAttenuationDb`, `AudioAnalytic` | form standard (sourced); Δ, A and the FFT size heuristic; the delay's removal derived |
 | Receiver's passband | 300–3000 Hz unless `--passband-hz`; bounds the detector's floor, peaks and local floor and the hiss estimator's bins | `kAudioPassbandLoHz`, `kAudioPassbandHiHz`; `EngineConfig::passband_lo_hz`, `passband_hi_hz` | heuristic |
@@ -7291,7 +7291,9 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
   (tested within 0.5 dB); the GUI passes f_s at each 80 ms tick. A new pitch or width is taken as a new station.
 - **The buffer** (`ListenFeed`), in samples at f_d, between the blocks and the output's pulls. It plays once it holds the margin M
   plus 30 ms (`kStartExtraS`), M = **30 ms** to start (`kMarginS`; heuristic, against blocks of 20 ms); run dry, it plays zeros,
-  counts an underrun while audio is expected, adds 20 ms to M (at most 150 ms) and waits for M + 30 ms again. When the least fill
+  counts an underrun while audio is expected, adds 20 ms to M (at most 150 ms) and waits for M + 30 ms again. Once 30 s of audio
+  have passed with no underrun (20 s quiet and a 10 s step) M comes down by 20 ms, and again each 10 s, to 30 ms (`kMarginQuietS`, `kMarginDecayEveryS`; heuristics: one
+  transient, a start under load, would otherwise keep the latency high for the session; 150 ms back to 30 ms in 80 s; tested). When the least fill
   over 2 s of audio pulled exceeds M + 40 ms, the fill is cut to M, the 2.5 ms after the cut cross-faded from the samples dropped
   into those kept (heuristics: a source's clock and the device's differ by tens of ppm, a few ms a minute; tested with a source 1%
   fast: no underrun, 0.6 s dropped over 60 s). It holds at most 1 s.

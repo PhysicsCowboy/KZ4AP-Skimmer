@@ -62,6 +62,10 @@ public:
     static constexpr double kMarginS = 0.03;      // the least fill the buffer aims to keep, s
     static constexpr double kMarginStepS = 0.02;  // added to the margin at each underrun, s
     static constexpr double kMaxMarginS = 0.15;   // s
+    // After kMarginQuietS of audio with no underrun, the margin comes down by kMarginStepS each kMarginDecayEveryS, to kMarginS,
+    // so that one transient (a start under load) does not keep the latency high for the session: 150 ms back to 30 ms in 80 s.
+    static constexpr double kMarginQuietS = 20.0;      // s
+    static constexpr double kMarginDecayEveryS = 10.0;  // s
     static constexpr double kStartExtraS = 0.03;  // a start or a refill waits for the margin and this much more, s
     static constexpr double kTrimWindowS = 2.0;   // s of audio pulled over which the least fill is taken
     static constexpr double kTrimSlackS = 0.04;   // the least fill may exceed the margin by this much before it is dropped, s
@@ -107,6 +111,7 @@ private:
     bool playing_ = false;
     double margin_s_ = kMarginS;
     std::size_t window_pulled_ = 0;
+    std::size_t quiet_pulled_ = 0;  // samples pulled since the last underrun (or the last step down, less kMarginQuietS)
     std::size_t window_least_ = SIZE_MAX;
     ListenStats stats_;
     double fill_weighted_ = 0.0;  // sum of fill x samples pulled, samples^2

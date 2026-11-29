@@ -184,6 +184,8 @@ public:
     bool out_of_band() const { return out_of_band_; }
     // The AGC's gain last applied, re unity, and its noise estimate, FS^2.
     double agc_gain() const { return agc_ ? agc_->gain() : 0.0; }
+    // The output samples the safety clip has held at kSafetyClipFs so far.
+    std::uint64_t clipped() const { return clipped_; }
     std::optional<double> noise_power_fs2() const { return agc_ ? agc_->noise_power_fs2() : std::nullopt; }
 
     // The CW filter's taps at kBasebandRate, and its noise bandwidth, Hz (kBasebandRate x the sum of the taps squared).
@@ -218,6 +220,7 @@ private:
     std::size_t out_since_normalized_ = 0;
     double level_ = 0.0;  // the output's amplitude factor now, ramped toward level_target()
     double ramp_step_ = 0.0;
+    std::uint64_t clipped_ = 0;
     std::vector<Sample> mixed_, baseband_, filtered_, upsampled_;
 };
 

@@ -309,7 +309,9 @@ void LiveListener::push(std::span<const Sample> iq, std::vector<float>& out) {
         else if (level_ > target) level_ = std::max(target, level_ - ramp_step_);
         const double y = static_cast<double>(z.real()) * out_phasor_.real() - static_cast<double>(z.imag()) * out_phasor_.imag();
         // The safety clip: whatever the AGC does, no sample passes kSafetyClipFs.
-        out.push_back(static_cast<float>(std::clamp(level_ * y, -kSafetyClipFs, kSafetyClipFs)));
+        const double v = level_ * y;
+        if (std::abs(v) > kSafetyClipFs) ++clipped_;
+        out.push_back(static_cast<float>(std::clamp(v, -kSafetyClipFs, kSafetyClipFs)));
         out_phasor_ *= out_step_;
         if (++out_since_normalized_ == kNormalizeEvery) {
             normalize(out_phasor_);

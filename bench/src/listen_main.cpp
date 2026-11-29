@@ -76,7 +76,7 @@ int run_live(RecordingReader& reader, const std::string& out, const ListenConfig
     std::vector<Sample> iq(block);
     std::vector<float> audio;
     double cpu_s = 0.0, peak = 0.0;
-    std::uint64_t taken = 0, clipped = 0;
+    std::uint64_t taken = 0;
     while (remaining > 0) {
         const std::size_t n = reader.read(std::span<Sample>(iq).first(static_cast<std::size_t>(std::min<std::uint64_t>(block, remaining))));
         if (n == 0) break;
@@ -85,7 +85,7 @@ int run_live(RecordingReader& reader, const std::string& out, const ListenConfig
         listener.push(std::span<const Sample>(iq).first(n), audio);
         cpu_s += thread_cpu_precise_seconds() - from;
         for (const float v : audio) peak = std::max(peak, static_cast<double>(std::abs(v)));
-        clipped += wav.write(audio);
+        wav.write(audio);  // nothing reaches its 1 FS: the chain clips at kSafetyClipFs
         taken += n;
         remaining -= n;
     }
@@ -100,8 +100,9 @@ int run_live(RecordingReader& reader, const std::string& out, const ListenConfig
                       listener.noise_power_fs2() ? db(*listener.noise_power_fs2()) : -INFINITY);
     std::fprintf(stderr, "  chain delay %.2f ms; CPU %.4f s on one thread: %.3f ms per s of stream\n", 1000.0 * listener.delay_s(), cpu_s,
                  stream_s > 0.0 ? 1000.0 * cpu_s / stream_s : 0.0);
-    std::fprintf(stderr, "  %s: %llu samples, peak %.2f dBFS (re 1 FS^2), %llu clipped\n", out.c_str(),
-                 static_cast<unsigned long long>(wav.samples()), db(peak * peak), static_cast<unsigned long long>(clipped));
+    std::fprintf(stderr, "  %s: %llu samples, peak %.2f dBFS (re 1 FS^2), %llu held at the %.1f FS safety clip\n", out.c_str(),
+                 static_cast<unsigned long long>(wav.samples()), db(peak * peak), static_cast<unsigned long long>(listener.clipped()),
+                 LiveListener::kSafetyClipFs);
     return 0;
 }
 

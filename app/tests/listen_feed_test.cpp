@@ -235,3 +235,41 @@ TEST(WritePcm, ConvertsToEachFormat) {
     EXPECT_EQ(s32[3], 2147483647);
     EXPECT_EQ(pcm_bytes(PcmFormat::Int16), 2u);
 }
+
+// A margin raised by underruns comes back down after a quiet period: kMarginQuietS + kMarginDecayEveryS with no underrun takes off
+// one step, then each kMarginDecayEveryS another, to kMarginS; the fill follows it down by the trim.
+TEST(ListenFeed, LowersARaisedMarginAfterAQuietPeriod) {
+    Rig r;
+    for (int k = 0; k < 3; ++k) {  // three underruns: 90 ms
+        for (int i = 0; i < 12; ++i) r.block();
+        while (r.pull() == kPull) {
+        }
+    }
+    EXPECT_NEAR(r.feed.stats().margin_s, ListenFeed::kMarginS + 3 * ListenFeed::kMarginStepS, 1e-12);
+    for (int i = 0; i < 12; ++i) r.block();
+    const auto steady = [&](double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 50); ++i) {
+            r.block();
+            r.pull();
+            r.pull();
+        }
+    };
+    steady(ListenFeed::kMarginQuietS + ListenFeed::kMarginDecayEveryS - 1.0);
+    EXPECT_NEAR(r.feed.stats().margin_s, ListenFeed::kMarginS + 3 * ListenFeed::kMarginStepS, 1e-12);  // not yet
+    steady(2.0);
+    EXPECT_NEAR(r.feed.stats().margin_s, ListenFeed::kMarginS + 2 * ListenFeed::kMarginStepS, 1e-12);  // one step down
+    steady(2 * ListenFeed::kMarginDecayEveryS + 1.0);
+    EXPECT_NEAR(r.feed.stats().margin_s, ListenFeed::kMarginS, 1e-12);  // back at the start's
+    steady(ListenFeed::kMarginDecayEveryS);
+    EXPECT_NEAR(r.feed.stats().margin_s, ListenFeed::kMarginS, 1e-12);  // and no lower
+    EXPECT_EQ(r.feed.stats().underruns, 3u);
+    // The fill has come down with it: the trim cut it to the margin (the refills held 240 ms).
+    EXPECT_GE(r.feed.stats().trims, 1u);
+    for (int i = 0; i < 2 * static_cast<int>(ListenFeed::kTrimWindowS * 50); ++i) {
+        r.block();
+        r.pull();
+        r.pull();
+    }
+    const ListenStats s = r.feed.stats();
+    EXPECT_EQ(s.underruns, 3u);
+}
