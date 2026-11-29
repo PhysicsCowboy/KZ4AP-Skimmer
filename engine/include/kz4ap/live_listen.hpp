@@ -69,6 +69,8 @@ public:
     // The peak and hang start over (a new station); the noise estimate is kept, its blocks scaled to the band's new noise
     // bandwidth, Hz (the noise power in a band of white noise goes with its width).
     void restart(double noise_bandwidth_hz);
+    // The next `samples` are left out of the noise estimate (the filters' start, which reads low).
+    void skip_noise(std::size_t samples) { skip_ = samples; }
 
     // The gain last applied, re unity.
     double gain() const { return gain_; }
@@ -93,6 +95,7 @@ private:
     // The noise estimate: block powers, FS^2, the newest at ring_at_ - 1.
     std::size_t block_samples_ = 1;
     std::size_t in_block_ = 0;
+    std::size_t skip_ = 0;
     double block_sum_ = 0.0;
     std::vector<double> blocks_;
     std::size_t blocks_kept_ = 0, ring_at_ = 0;
@@ -109,7 +112,8 @@ struct LiveListenConfig {
     double pitch_hz = 600.0;
     // The CW filter's width at -6 dB re the passband, Hz, [kMinBandwidthHz, kMaxBandwidthHz]: listen_filter_taps at the baseband
     // rate, so its passband is |f| <= 0.3 x bandwidth_hz and its stopband |f| >= 0.7 x bandwidth_hz (at least 80 dB re the passband).
-    double bandwidth_hz = 500.0;
+    // Default 200 Hz: the coordinator's ruling on the owner's "much narrower" (2026-11-28); rise time about 1 / B = 5 ms.
+    double bandwidth_hz = 200.0;
     // The output's level, dB re the AGC's target, [kMinVolumeDb, 0].
     double volume_db = -10.0;
     CwAgcConfig agc;

@@ -106,7 +106,13 @@ void SettingsStore::write_choices(const UserChoices& c) const {
     s.setValue(QStringLiteral("files/recording_folder"), QString::fromStdString(c.recording_folder));
     s.setValue(QStringLiteral("listen/on"), c.listen_on ? QStringLiteral("true") : QStringLiteral("false"));
     s.setValue(QStringLiteral("listen/pitch_hz"), QString::number(c.listen_pitch_hz, 'f', 0));
-    s.setValue(QStringLiteral("listen/width_hz"), QString::number(c.listen_width_hz, 'f', 0));
+    // The width is written only once it differs from the program's default: a user who never set it follows the default, as it
+    // changes (500 Hz to 200 Hz on 2026-11-28), and a width the user chose stays.
+    if (c.listen_width_hz != UserChoices{}.listen_width_hz) {
+        s.setValue(QStringLiteral("listen/width_hz"), QString::number(c.listen_width_hz, 'f', 0));
+    } else {
+        s.remove(QStringLiteral("listen/width_hz"));
+    }
     s.setValue(QStringLiteral("listen/volume_db"), QString::number(c.listen_volume_db, 'f', 0));
 }
 

@@ -91,8 +91,12 @@ void CwAgc::process(std::span<Sample> x) {
     const double target = config_.target_fs;
     for (Sample& v : x) {
         const double power = std::norm(std::complex<double>(v));
-        block_sum_ += power;
-        if (++in_block_ == block_samples_) end_block();
+        if (skip_ > 0) {
+            --skip_;
+        } else {
+            block_sum_ += power;
+            if (++in_block_ == block_samples_) end_block();
+        }
         const double e = std::sqrt(power);
         if (e > peak_) {
             peak_ += attack_ * (e - peak_);
@@ -167,6 +171,9 @@ void LiveListener::build() {
     const double bn = noise_bandwidth_hz(taps_);
     if (agc_) agc_->restart(bn);
     else agc_ = std::make_unique<CwAgc>(config_.agc, kBasebandRate, bn);
+    // The filters start from zeros: their first outputs (the CW filter's length, and the decimator's at the baseband rate) hold
+    // less than the band's power and would bias the noise estimate low, its cap high (a burst of noise at the start).
+    agc_->skip_noise(taps_.size() - 1 + static_cast<std::size_t>(decimator_->taps_per_phase() * kBasebandRate / config_.input_rate) + 1);
     phasor_ = {1.0, 0.0};
     since_normalized_ = 0;
     out_phasor_ = {1.0, 0.0};

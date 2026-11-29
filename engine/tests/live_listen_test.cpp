@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdio>
 #include <numbers>
 #include <span>
 #include <stdexcept>
@@ -148,7 +149,7 @@ TEST(LiveListener, ShiftsAWideFilterAboveZeroHz) {
 
 // delay_s() is the chain's delay: a key-down edge's half-amplitude point comes out that much after it went in (within 0.2 ms).
 TEST(LiveListener, StatesItsDelay) {
-    for (const double b : {100.0, 500.0}) {
+    for (const double b : {100.0, 200.0, 500.0}) {
         const LiveListenConfig c = fixed_gain(600.0, b);
         LiveListener l(c);
         l.tune(5000.0, true);
@@ -180,6 +181,8 @@ TEST(LiveListener, StatesItsDelay) {
             if (e >= 0.25 && last < 0.25) crossing = (static_cast<double>(i) - 1.0 + (0.25 - last) / (e - last) - 159.5) / kOut;
             last = e;
         }
+        std::printf("B = %.0f Hz: edge measured %.3f ms after it went in, delay_s() %.3f ms\n", b, 1000.0 * (crossing - 0.3),
+                    1000.0 * l.delay_s());
         EXPECT_NEAR(crossing - 0.3, l.delay_s(), 0.00005) << b;
     }
 }
@@ -320,8 +323,11 @@ TEST(LiveListenerAgc, TakesAGaplessCarrierForNoise) {
     test::add_portable_noise(x, 1e-6, 7);
     const std::vector<float> y = run(l, x);
     const double out_db = db20(amplitude_of(y, 4 * kOut, y.size()) / c.agc.target_fs);
-    // -20 dB and the correction for about 18 degrees of freedom, 10 log10(0.72): -21.4 dB.
-    EXPECT_NEAR(out_db, -c.agc.noise_below_target_db + 10.0 * std::log10(0.72), 1.0);
+    // -20 dB and the quantile's correction for k = 2 B_n x 20 ms degrees of freedom (k about 7.7 at the default 200 Hz: -2.5 dB).
+    const double bn = LiveListener::noise_bandwidth_hz(LiveListener::cw_filter_taps(c.bandwidth_hz));
+    const double expected = -c.agc.noise_below_target_db + 10.0 * std::log10(CwAgc::noise_quantile_ratio(2.0 * bn * CwAgc::kNoiseBlockS));
+    std::printf("gapless carrier at %.0f Hz: %.2f dB re the target (expected %.2f)\n", c.bandwidth_hz, out_db, expected);
+    EXPECT_NEAR(out_db, expected, 1.0);
 }
 
 // A key-down edge 60 dB above the noise: with the look-ahead the gain has fallen before the edge reaches the output, so no cycle
@@ -339,7 +345,12 @@ TEST(LiveListenerAgc, AnEdgeDoesNotOvershoot) {
     float most = 0.0f;
     for (const float v : y) most = std::max(most, std::abs(v));
     EXPECT_LT(db20(most / c.agc.target_fs), 1.0);
-    EXPECT_NEAR(db20(amplitude_of(y, static_cast<std::size_t>(1.2 * kOut), y.size()) / c.agc.target_fs), 0.0, 0.1);
+    // The CW filter's own step response overshoots by 7.9% (0.108 FS for a 0.1 FS carrier, measured with the AGC off at 200 and
+    // 500 Hz), and at 200 Hz the hump lasts long enough for the peak to follow it; the hang then holds that gain, so the steady
+    // key-down after an edge sits up to 0.67 dB (20 log10 1.079) under the target until the hang ends.
+    const double steady_db = db20(amplitude_of(y, static_cast<std::size_t>(1.2 * kOut), y.size()) / c.agc.target_fs);
+    EXPECT_LE(steady_db, 0.05);
+    EXPECT_GE(steady_db, -0.7);
 }
 
 // After the carrier stops, the gain holds for hang_s (within 0.1 dB), then rises at 20 log10(e) / decay_s dB/s, 17.37 dB/s, until

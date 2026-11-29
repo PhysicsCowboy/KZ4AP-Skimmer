@@ -66,10 +66,13 @@ values are in [signal-processing.md](signal-processing.md), section 11.
 Tick **Listen** to hear the signal the text pane follows through the
 computer's default sound output, as a CW receiver would play it: the signal's
 carrier at the **Pitch** (default 600 Hz, 200 to 1500 Hz), through a CW
-**Filter** (default 500 Hz wide, 6 dB below its passband at 250 Hz either side
-of the pitch; 100 to 1000 Hz, and at most 2.5 times the pitch), with automatic
-gain control, at the **Volume** (dB below the level the gain control holds
-signals at; default −10 dB). Click another signal on the waterfall, in the
+**Filter** (default 200 Hz wide, measured between the points 6 dB below its
+passband; 100 to 1000 Hz, and at most 2.5 times the pitch). The filter is
+centered on the pitch unless it is wider than 1.43 times the pitch: then it
+moves up so that it does not reach below 0 Hz of audio, and the signal sits
+below its center, still in its flat part. Automatic gain control holds
+signals at one level, and the **Volume** sets the sound below it (dB re that
+level; default −10 dB). Click another signal on the waterfall, in the
 track list or in the call list, and the sound switches to it; when a station
 drifts, the sound follows it as the text pane does. The sound device is opened
 only while Listen is ticked.

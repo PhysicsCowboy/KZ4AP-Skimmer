@@ -25,7 +25,7 @@ namespace kz4ap::app {
 struct ListenSettings {
     bool on = false;
     double pitch_hz = 600.0;    // Hz
-    double width_hz = 500.0;    // Hz, the CW filter's width at -6 dB re the passband
+    double width_hz = 200.0;    // Hz, the CW filter's width at -6 dB re the passband
     double volume_db = -10.0;   // dB re the AGC's level
 
     bool operator==(const ListenSettings&) const = default;

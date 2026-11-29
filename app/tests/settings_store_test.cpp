@@ -59,6 +59,26 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("calls/known_file")));
 }
 
+// The listening filter's width is kept only once the user chose one: left at the default it writes no key, so a run reads the
+// program's default (200 Hz) whatever an older default was; a file without the key reads 200 Hz, one with 500 keeps 500.
+TEST(SettingsStore, AListeningWidthLeftAtTheDefaultFollowsTheDefault) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const SettingsStore store(dir.filePath(QStringLiteral("settings.ini")));
+    UserChoices c;
+    EXPECT_DOUBLE_EQ(c.listen_width_hz, 200.0);
+    c.listen_on = true;
+    store.write_choices(c);
+    EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("listen/width_hz")));
+    EXPECT_DOUBLE_EQ(store.read_choices().listen_width_hz, 200.0);
+    c.listen_width_hz = 500.0;  // chosen
+    store.write_choices(c);
+    EXPECT_DOUBLE_EQ(store.read_choices().listen_width_hz, 500.0);
+    c.listen_width_hz = 200.0;  // back to the default: the key goes
+    store.write_choices(c);
+    EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("listen/width_hz")));
+}
+
 TEST(SettingsStore, NoPathReadsTheDefaultsAndWritesNothing) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());

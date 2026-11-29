@@ -18,8 +18,8 @@ an I/Q recording or a live SDRplay radio (receive only).
 - **Decoder-only mode:** the waterfall and the decoded text of the signal you
   click, with no call search.
 - **Listening:** the signal you click plays through the sound card, as a CW
-  receiver's audio: at a pitch you set, through a CW filter, with automatic
-  gain control (tick **Listen**).
+  receiver's audio: at a pitch you set, through a CW filter (200 Hz wide by
+  default), with automatic gain control (tick **Listen**).
 - Playback of I/Q recordings in WAV files.
 
 ## Building

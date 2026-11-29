@@ -218,7 +218,7 @@ int main(int argc, char* argv[]) {
                                           QStringLiteral("Hz"));
     const QCommandLineOption listen_width_option(
         QStringLiteral("listen-width"),
-        QStringLiteral("The listening filter's width, 100 to 1000 Hz and at most 2.5 times the pitch (default: the saved one, else 500)."),
+        QStringLiteral("The listening filter's width, 100 to 1000 Hz and at most 2.5 times the pitch (default: the saved one, else 200)."),
         QStringLiteral("Hz"));
     const QCommandLineOption volume_option(
         QStringLiteral("volume"), QStringLiteral("The listening volume, -60 to 0 dB re the AGC's level (default: the saved one, else -10)."),

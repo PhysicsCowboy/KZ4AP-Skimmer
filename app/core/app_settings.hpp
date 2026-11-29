@@ -43,7 +43,7 @@ struct UserChoices {
     // passband, the volume re the AGC's level.
     bool listen_on = false;
     double listen_pitch_hz = 600.0;   // Hz, 200 to 1500
-    double listen_width_hz = 500.0;   // Hz, 100 to 1000, at most 2.5 x the pitch
+    double listen_width_hz = 200.0;   // Hz, 100 to 1000, at most 2.5 x the pitch
     double listen_volume_db = -10.0;  // dB, -60 to 0
 
     bool operator==(const UserChoices&) const = default;

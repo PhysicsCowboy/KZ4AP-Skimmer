@@ -413,7 +413,7 @@ void MainWindow::build_listen_controls() {
     width_box_->setSingleStep(50);
     width_box_->setSuffix(tr(" Hz"));
     width_box_->setKeyboardTracking(false);
-    width_box_->setValue(500);
+    width_box_->setValue(200);
     width_box_->setToolTip(tr("The CW filter's width, 6 dB below its passband: narrower keeps neighbors out. At most 2.5 times the pitch, "
                               "so that the band stays above 0 Hz of audio with the signal in its flat part."));
     bar->addWidget(width_box_);

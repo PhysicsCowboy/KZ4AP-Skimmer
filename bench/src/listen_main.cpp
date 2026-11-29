@@ -50,18 +50,18 @@ constexpr const char* kUsage =
     "  --track-filter the engine's own channel filter instead (+/-150 Hz at -6 dB re the passband): what a track's decoder reads\n"
     "  --gain-db      a fixed gain, dB re unity (1 FS in, 1 FS out), instead of setting the clip's peak to -1 dBFS\n"
     "  --live         the app's listening chain instead: AGC, the device's rate (--rate, default 48000), --tone-hz the pitch,\n"
-    "                 --bandwidth-hz the CW filter; its CPU per second of stream reported. --gain-db then turns the AGC off at\n"
-    "                 that gain; --volume-db DB re the AGC's level (default -10)\n";
+    "                 --bandwidth-hz the CW filter (default 200); its CPU per second of stream reported. --gain-db then\n"
+    "                 turns the AGC off at that gain; --volume-db DB re the AGC's level (default -10)\n";
 
 // --live: the app's chain (LiveListener) over the clip in blocks of 20 ms, as a recording at 1x reaches the pipeline, the audio
 // written as it comes (MonoWavWriter), the chain's CPU timed around each block on this thread.
-int run_live(RecordingReader& reader, const std::string& out, const ListenConfig& config, bool rate_given, std::optional<double> gain_db,
-             std::optional<double> volume_db, double start_s, double duration_s) {
+int run_live(RecordingReader& reader, const std::string& out, const ListenConfig& config, bool rate_given, bool bandwidth_given,
+             std::optional<double> gain_db, std::optional<double> volume_db, double start_s, double duration_s) {
     LiveListenConfig lc;
     lc.input_rate = reader.sample_rate();
     lc.output_rate = rate_given ? config.audio_rate : 48000;
     lc.pitch_hz = config.tone_hz;
-    lc.bandwidth_hz = config.bandwidth_hz;
+    if (bandwidth_given) lc.bandwidth_hz = config.bandwidth_hz;  // else the app's default
     lc.volume_db = gain_db ? 0.0 : volume_db.value_or(-10.0);
     if (gain_db) {
         lc.agc.enabled = false;
@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
         if (live) {
             if (config.track_filter || config.filter_center_hz)
                 throw std::runtime_error("--live has its own CW filter: no --track-filter or --filter-center-hz");
-            return run_live(reader, out, config, rate_given, gain_db, volume_db, *start_s, duration);
+            return run_live(reader, out, config, rate_given, bandwidth_given, gain_db, volume_db, *start_s, duration);
         }
         if (volume_db) throw std::runtime_error("--volume-db goes with --live");
         const ListenClip clip = listen_clip(reader, config, *start_s, duration);
