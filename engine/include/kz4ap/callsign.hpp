@@ -780,17 +780,20 @@ struct CallSearchConfig {
     // K3XYZ, K3XYZ K3XY), that copy a call that starts with it and adds a tail (adds_tail, or a tiny word with extension_tiny_tail),
     // is also read as the longer call at its own times, a stripped reading (stripped_points) that counts as a word for the tiny tail's
     // rule (Occurrence::word): one call sent twice, one copy short (CallReading::paired). The extension rule then weighs the two, the
-    // shorter's copy one transmission with this reading (A.12).
-    double pair_copies = 0.0;
+    // shorter's copy one transmission with this reading (A.12). On by measurement over the 25 D1a recordings: our CQ-flagged false
+    // calls 6 to 5, confirmed calls unchanged, D1b unchanged (A.12).
+    double pair_copies = 1.0;
     // When not 0, the extension rule also weighs a call's one-letter tails together: when no single longer call holds F, the calls F
     // plus one letter (adds_tail, or a tiny word with extension_tiny_tail; not K or R) hold F at a place when their whole and glued
     // points on its carrier (truncation_hz, window_s) reach covers_own_points and extension_tiny_ratio times F's points over the band
     // outside the transmissions they read: a last letter whose elements vary from over to over (K3XYN, K3XYM, K3XYT against K3XY).
-    double tail_pool = 0.0;
+    // On by measurement over the 25 D1a recordings: our CQ-flagged false calls 6 to 5, no other row changed, D1b unchanged (A.12).
+    double tail_pool = 1.0;
     // When above 0, a reported call R holds an unlisted call S with R's last digit and the letters after it (S's characters from its
     // last digit on are R's) and another head (K1A at KD1A's place), S no longer than R, on S's carrier, when R's points there (truncation_hz, window_s)
     // reach covers_own_points and head_ratio times S's points over the band outside the transmissions R's readings also read, as the
-    // extension rule weighs a tail: the head of a call garbled where the station is on the air. Then S does not hold R.
+    // extension rule weighs a tail: the head of a call garbled where the station is on the air. Then S does not hold R. Off, a
+    // variant (measured at 2, far_variant_ratio's value): the RBN part's corrected share unchanged (A.12).
     double head_ratio = 0.0;
     // Points: when above 0, a reading with the CQ flag flags its call (CallRow::cq) only once the call's occurrences within
     // same_place_hz of that reading and window_s reach this many points: the station calling CQ repeats his call where he calls (CW
@@ -799,7 +802,8 @@ struct CallSearchConfig {
     double cq_place_points = 0.0;
     // A count: when above 0, likewise, once the call has this many occurrences (one per transmission) within same_place_hz of the
     // reading and window_s, whatever their points (a letter-spaced call's joins at 0.75 each count as any): with 2, a CQ reading at a
-    // place where the call was read once flags nothing. Both bars apply when both are set.
+    // place where the call was read once flags nothing. Both bars apply when both are set. Both off, variants (each measured at 2):
+    // they unflag set A's AA2IA, real and not answering by the owner's ear, on set A's logs (A.12).
     double cq_place_repeats = 0.0;
 };
 

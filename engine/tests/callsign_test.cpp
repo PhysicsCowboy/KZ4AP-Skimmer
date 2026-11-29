@@ -5325,9 +5325,11 @@ TEST(CqFalse2, ACqFlagNeedsTheCallsRepeatsAtItsPlace) {
 }
 
 TEST(CqFalse2, TheDefaults) {
+    // The pair and the tails on, the head rule and the CQ place bars off, variants (decision log, cq-false-2); read_calls's own
+    // default off.
     const CallSearchConfig c;
-    EXPECT_EQ(c.pair_copies, 0.0);
-    EXPECT_EQ(c.tail_pool, 0.0);
+    EXPECT_EQ(c.pair_copies, 1.0);
+    EXPECT_EQ(c.tail_pool, 1.0);
     EXPECT_EQ(c.head_ratio, 0.0);
     EXPECT_EQ(c.cq_place_points, 0.0);
     EXPECT_EQ(c.cq_place_repeats, 0.0);
