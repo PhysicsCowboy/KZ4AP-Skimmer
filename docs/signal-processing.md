@@ -4394,7 +4394,7 @@ truth; `symbol_prior_on_air` off.
      90% dashes restarts nothing, but its leakage fills the 300 Hz filter and N₀ at its bin reads high in the 40 ms key-ups
      (the third review's figures: up to +33 dB, over 6 dB high for 13 s per 60 s of key-up time). Capping a
      keyed bin's level at +6 dB re its key-up noise bounded it (under 8 dB from 3 s on, seeds 61–70) but cost the silence group
-     0.104 → 0.121 and RX3 0.113 → 0.133 (0.123 and 0.123 with the cap on N₀ alone; measured), so it is not used. Values:
+     0.104 → 0.121 and RX3 0.111 → 0.135 (0.123 and 0.123 with the cap on N₀ alone; the results note), so it is not used. Values:
      heuristics.
   3. S̃(k): the median of S over k ± 2 bins clipped to the band (an odd count's middle, an even count's upper middle).
   4. R(k): the band's bins within ±⌊500 Hz/Δf⌋ = ±21 bins of k whose S(j) lies in [S̃(k)/10, 10 S̃(k)] (k itself always,
