@@ -580,9 +580,11 @@ void PlainWindow::write_report(const StreamStatus& status) {
             << QString::number(p.follow.wpm(), 'f', 1) << " WPM: " << QString::fromStdString(p.follow.text()) << "\n";
     }
     for (const TrackRow& row : table_.retired())
-        out << "row " << row.id << " (ended) " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio: " << QString::fromStdString(row.text()) << "\n";
+        out << "row " << row.id << " (ended) " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio, "
+            << QString::number(row.wpm, 'f', 1) << " WPM: " << QString::fromStdString(row.text()) << "\n";
     for (const TrackRow& row : table_.rows())
-        out << "row " << row.id << " " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio: " << QString::fromStdString(row.text()) << "\n";
+        out << "row " << row.id << " " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio, "
+            << QString::number(row.wpm, 'f', 1) << " WPM: " << QString::fromStdString(row.text()) << "\n";
 }
 
 }  // namespace kz4ap::app

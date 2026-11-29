@@ -74,12 +74,12 @@ def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str
                   f"{r['pane_wpm']:.1f} WPM shown")
 
 
-FIELDS = ["name", "filter", "cw_width_hz", "agc", "agc_decay_s", "s500_db", "s500_cell", "caller_wpm", "answer_wpm",
+FIELDS = ["build", "name", "filter", "cw_width_hz", "agc", "agc_decay_s", "s500_db", "s500_cell", "caller_wpm", "answer_wpm",
           "caller_keying", "answer_keying", "answer_offset_hz", "answer_relative_db", "last_sender_wpm", "pane_wpm",
           "symbols", "edits", "cer", "chars", "char_edits", "cpu_ms_per_channel_s", "channel_seconds"]
 
 
-def table(suite: Path, out: Path, csv_path: Path) -> None:
+def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool = False) -> None:
     """One row per recording: its conditions (from the labels' design), the pane's edits and symbols, the CER, the speed
     shown at the end and the last over's sender's speed. Rounded: speeds 0.01 WPM, S500 0.01 dB, Hz 0.1, s 0.001, CER
     0.0001, CPU 0.01 ms per channel-second; counts integers. The CER is computed from the rounded counts."""
@@ -97,7 +97,7 @@ def table(suite: Path, out: Path, csv_path: Path) -> None:
         senders = {t["sender_index"]: t for t in sig["transmissions"]}
         cpu = r["cpu_ms_per_channel_s"]
         rows.append({
-            "name": rec["name"], "filter": rx["filter_kind"],
+            "build": build, "name": rec["name"], "filter": rx["filter_kind"],
             "cw_width_hz": round(rx["bandwidth_hz"], 1) if rx["filter_kind"] == "cw" else "",
             "agc": rx["agc"], "agc_decay_s": round(rx["decay_s"], 3) if rx["agc"] != "off" else "",
             "s500_db": round(sig["snr_db"], 2), "s500_cell": design["s500_db"]["cell"],
@@ -111,9 +111,11 @@ def table(suite: Path, out: Path, csv_path: Path) -> None:
             "cpu_ms_per_channel_s": round(float(cpu), 2) if cpu not in (None, "none") else "",
             "channel_seconds": round(float(r["channel_seconds"]), 1) if r["channel_seconds"] else ""})
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+    adding = append and csv_path.exists()
+    with open(csv_path, "a" if adding else "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")
-        w.writeheader()
+        if not adding:
+            w.writeheader()
         w.writerows(rows)
     print(f"{csv_path}: {len(rows)} rows")
 
@@ -139,19 +141,24 @@ def speed_ok(rows, factor: float = 1.25) -> tuple[int, int]:
 
 def summary(paths: list[Path]) -> None:
     for path in paths:
-        rows = read_table(path)
-        print(f"{path.name}:")
-        for key in (("filter", "agc"), ("s500_cell",)):
-            groups: dict = {}
-            for r in rows:
-                groups.setdefault(tuple(r[k] for k in key), []).append(r)
-            for g in sorted(groups, key=lambda t: tuple(int(x) if x.isdigit() else x for x in t)):
-                e, s, cer = pooled(groups[g])
-                ok, n = speed_ok(groups[g])
-                print(f"  {'/'.join(key)} {'/'.join(g)}: CER {cer:.4f} ({e} of {s} symbols, {n} QSOs); speed within 1.25x {ok}/{n}")
-        e, s, cer = pooled(rows)
-        ok, n = speed_ok(rows)
-        print(f"  all: CER {cer:.4f} ({e} of {s}); speed within 1.25x {ok}/{n}")
+        every = read_table(path)
+        for build in sorted({r.get("build", "") for r in every}):
+            _summary_of([r for r in every if r.get("build", "") == build], f"{path.name} {build}".strip())
+
+
+def _summary_of(rows, title: str) -> None:
+    print(f"{title}:")
+    for key in (("filter", "agc"), ("s500_cell",)):
+        groups: dict = {}
+        for r in rows:
+            groups.setdefault(tuple(r[k] for k in key), []).append(r)
+        for g in sorted(groups, key=lambda t: tuple(int(x) if x.isdigit() else x for x in t)):
+            e, s, cer = pooled(groups[g])
+            ok, n = speed_ok(groups[g])
+            print(f"  {'/'.join(key)} {'/'.join(g)}: CER {cer:.4f} ({e} of {s} symbols, {n} QSOs); speed within 1.25x {ok}/{n}")
+    e, s, cer = pooled(rows)
+    ok, n = speed_ok(rows)
+    print(f"  all: CER {cer:.4f} ({e} of {s}); speed within 1.25x {ok}/{n}")
 
 
 def main(argv=None) -> None:
@@ -168,13 +175,15 @@ def main(argv=None) -> None:
     t.add_argument("--suite", type=Path, required=True)
     t.add_argument("--out", type=Path, required=True)
     t.add_argument("--csv", type=Path, required=True)
+    t.add_argument("--build", default="", help="the build's name, written in the table's first column")
+    t.add_argument("--append", action="store_true", help="add the rows to an existing table")
     s = sub.add_parser("summary")
     s.add_argument("--csv", type=Path, action="append", required=True)
     args = parser.parse_args(argv)
     if args.command == "run":
         run(args.suite, args.app, args.bench, args.out, args.jobs, args.only)
     elif args.command == "table":
-        table(args.suite, args.out, args.csv)
+        table(args.suite, args.out, args.csv, args.build, args.append)
     else:
         summary(args.csv)
 
