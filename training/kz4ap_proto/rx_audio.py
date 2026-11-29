@@ -76,7 +76,8 @@ def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str
 
 FIELDS = ["build", "name", "filter", "cw_width_hz", "agc", "agc_decay_s", "s500_db", "s500_cell", "caller_wpm", "answer_wpm",
           "caller_keying", "answer_keying", "answer_offset_hz", "answer_relative_db", "last_sender_wpm", "pane_wpm",
-          "symbols", "edits", "cer", "chars", "char_edits", "cpu_ms_per_channel_s", "channel_seconds"]
+          "symbols", "edits", "cer", "chars", "char_edits", "first_over_symbols", "first_over_edits", "cpu_ms_per_channel_s",
+          "channel_seconds"]
 
 
 def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool = False) -> None:
@@ -90,6 +91,8 @@ def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool 
         if not result_path.exists():
             continue
         r = json.loads(result_path.read_text(encoding="utf-8"))
+        # The first over's own score (the bench's per-transmission edits): before any turnover, so the pane's rules do not enter.
+        first = json.loads((out / f"{rec['name']}.scored.json").read_text(encoding="utf-8"))["score"]["signals"][0]["transmissions"][0]
         lab = json.loads((suite / rec["labels"]).read_text(encoding="utf-8"))
         sig = lab["signals"][0]
         design = sig["design"]
@@ -108,6 +111,7 @@ def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool 
             "symbols": int(r["symbols"]), "edits": int(r["edits"]),
             "cer": round(int(r["edits"]) / max(1, int(r["symbols"])), 4),
             "chars": int(r["chars"]), "char_edits": int(r["char_edits"]),
+            "first_over_symbols": int(first["symbols"]), "first_over_edits": int(first["edits"]),
             "cpu_ms_per_channel_s": round(float(cpu), 2) if cpu not in (None, "none") else "",
             "channel_seconds": round(float(r["channel_seconds"]), 1) if r["channel_seconds"] else ""})
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +165,45 @@ def _summary_of(rows, title: str) -> None:
     print(f"  all: CER {cer:.4f} ({e} of {s}); speed within 1.25x {ok}/{n}")
 
 
+STATION_FIELDS = ["build", "name", "station", "filter", "agc", "s500_db", "s500_cell", "wpm", "keying", "symbols", "edits", "cer",
+                  "chars", "char_edits"]
+
+
+def stations(suite: Path, bench: Path, out: Path, csv_path: Path, build: str, append: bool = False, jobs: int = 1) -> None:
+    """The decoder's own text, apart from the pane: kz4ap-bench (segmental, the detector's tracks) on each recording, each station
+    scored against the track within 50 Hz that decoded the most text (its labels per station). One row per station, rounded."""
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))
+
+    def one(rec):
+        result = out / f"{rec['name']}.stations.result.json"
+        done = subprocess.run([str(bench), str(suite / rec["wav"]), "--audio", "--decoder", "segmental", "--no-timing", "--labels",
+                               str(suite / rec["station_labels"]), "--json", str(result)], capture_output=True, text=True)
+        if done.returncode != 0 and not result.exists():
+            raise RuntimeError(f"{rec['name']}: kz4ap-bench failed:\n{done.stderr[-2000:]}")
+        return rec, json.loads(result.read_text(encoding="utf-8"))["score"]["signals"]
+
+    rows = []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for rec, signals in pool.map(one, manifest["recordings"]):
+            lab = json.loads((suite / rec["labels"]).read_text(encoding="utf-8"))
+            design, rx = lab["signals"][0]["design"], lab["receiver"]
+            stations_lab = json.loads((suite / rec["station_labels"]).read_text(encoding="utf-8"))["signals"]
+            for st, sig in zip(stations_lab, signals):
+                rows.append({"build": build, "name": rec["name"], "station": st["sender"], "filter": rx["filter_kind"], "agc": rx["agc"],
+                             "s500_db": round(st["snr_db"], 2), "s500_cell": design["s500_db"]["cell"], "wpm": round(st["wpm"], 2),
+                             "keying": st["keying"], "symbols": int(sig["symbols"]), "edits": int(sig["edits"]),
+                             "cer": round(int(sig["edits"]) / max(1, int(sig["symbols"])), 4), "chars": int(sig["chars"]),
+                             "char_edits": int(sig["char_edits"])})
+    adding = append and csv_path.exists()
+    with open(csv_path, "a" if adding else "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=STATION_FIELDS, lineterminator="\n")
+        if not adding:
+            w.writeheader()
+        w.writerows(rows)
+    print(f"{csv_path}: {len(rows)} rows")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -178,6 +221,14 @@ def main(argv=None) -> None:
     t.add_argument("--csv", type=Path, required=True)
     t.add_argument("--build", default="", help="the build's name, written in the table's first column")
     t.add_argument("--append", action="store_true", help="add the rows to an existing table")
+    st = sub.add_parser("stations")
+    st.add_argument("--suite", type=Path, required=True)
+    st.add_argument("--bench", type=Path, required=True)
+    st.add_argument("--out", type=Path, required=True)
+    st.add_argument("--csv", type=Path, required=True)
+    st.add_argument("--build", default="")
+    st.add_argument("--append", action="store_true")
+    st.add_argument("--jobs", type=int, default=1)
     s = sub.add_parser("summary")
     s.add_argument("--csv", type=Path, action="append", required=True)
     args = parser.parse_args(argv)
@@ -185,6 +236,8 @@ def main(argv=None) -> None:
         run(args.suite, args.app, args.bench, args.out, args.jobs, args.only, tuple(args.app_arg))
     elif args.command == "table":
         table(args.suite, args.out, args.csv, args.build, args.append)
+    elif args.command == "stations":
+        stations(args.suite, args.bench, args.out, args.csv, args.build, args.append, args.jobs)
     else:
         summary(args.csv)
 
