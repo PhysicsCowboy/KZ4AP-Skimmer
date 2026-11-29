@@ -48,7 +48,6 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     c.listen_volume_db = -33.0;
     c.spots_on = true;
     c.spot_port = 7373;
-    c.spot_all_interfaces = true;
     c.spot_call = "N0CALL/P";
     c.spot_cq_only = true;
     c.rx_device = "Line In (USB Audio CODEC) é";
@@ -113,6 +112,27 @@ TEST(SettingsStore, AFileEditedBadlyGivesTheDefaults) {
                      "[waterfall]\nauto_floor=maybe\nrange_db=500\n[spots]\non=yes\nport=99999\ncall=-#\n");
     const UserChoices c = SettingsStore(path).read_choices();
     EXPECT_EQ(c, UserChoices{});
+}
+
+// A file from before 2026-11-29 holds spots/all_interfaces (the choice the server no longer has: it listens on every interface): it
+// reads as if the key were not there, either value, and the next write drops it.
+TEST(SettingsStore, TheOldAllInterfacesKeyIsIgnoredAndDropped) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("settings.ini"));
+    UserChoices expected;
+    expected.spots_on = true;
+    expected.spot_port = 7373;
+    expected.spot_call = "N0CALL";
+    for (const char* value : {"false", "true"}) {
+        write_file(path, QByteArray("[spots]\non=true\nport=7373\nall_interfaces=") + value + "\ncall=N0CALL\n");
+        const SettingsStore store(path);
+        EXPECT_EQ(store.read_choices(), expected) << value;
+    }
+    const SettingsStore store(path);
+    store.write_choices(store.read_choices());
+    EXPECT_FALSE(QSettings(path, QSettings::IniFormat).contains(QStringLiteral("spots/all_interfaces")));
+    EXPECT_EQ(store.read_choices(), expected);
 }
 
 TEST(SettingsStore, ASavedListThatIsGoneGivesNoListAndSaysSo) {

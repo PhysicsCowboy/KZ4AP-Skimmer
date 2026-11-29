@@ -170,7 +170,6 @@ PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation 
 PlainWindow::~PlainWindow() {
     runner_.reset();
     if (input_) input_->stop();
-    live_inputs().release(LiveInput::ReceiverAudio, this);
 }
 
 void PlainWindow::closeEvent(QCloseEvent* event) {
@@ -236,10 +235,6 @@ bool PlainWindow::open_file(const QString& path) {
 }
 
 bool PlainWindow::start_sound_card() {
-    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio, this)) {
-        report_problem(tr("Receiver audio did not start: %1").arg(QString::fromStdString(*why)));
-        return false;
-    }
     const ReceiverTuning tuning = bar_->tuning();
     try {
         check_receiver_tuning(tuning);
@@ -267,7 +262,6 @@ bool PlainWindow::start_sound_card() {
     device_ = tr("%1, %2 channel, %3 kHz").arg(QString::fromStdString(o.device), QString::fromStdString(channel_name(bar_->channel())).toLower())
                   .arg(o.format.rate / 1000.0);
     live_ = true;
-    live_inputs().claim(LiveInput::ReceiverAudio, this);
     bar_->set_running(true);
     start_stream(std::make_unique<ReceiverAudioSource>(o.capture, tuning, o.device), tuning, true);
     bar_->set_status(tr("From %1").arg(device_));
@@ -286,7 +280,6 @@ void PlainWindow::stop_all(const QString& why) {
     runner_.reset();
     feed_.reset();
     if (input_) input_->stop();
-    if (live_) live_inputs().release(LiveInput::ReceiverAudio, this);
     live_ = false;
     bar_->set_running(false);
     if (!why.isEmpty()) bar_->set_status(why, true);
@@ -370,7 +363,6 @@ void PlainWindow::on_tick() {
         if (status.state == StreamStatus::State::Failed) {
             const QString why = QString::fromStdString(status.error);
             if (input_) input_->stop();
-            if (live_) live_inputs().release(LiveInput::ReceiverAudio, this);
             live_ = false;
             bar_->set_running(false);
             problem_ = why;

@@ -45,14 +45,13 @@ struct UserChoices {
     double listen_pitch_hz = 600.0;   // Hz, 200 to 1500
     double listen_width_hz = 200.0;   // Hz, 100 to 1000, at most 2.5 x the pitch
     double listen_volume_db = -10.0;  // dB, -60 to 0
-    // Spot server (app/src/spot_server.hpp; the README's and user guide's "Spot server"): on or off, its TCP port, listening on every
-    // network interface rather than this computer's only, the skimmer's call its spots carry (spots::normalized_call; empty until the
-    // user sets it, and the server does not start without it), and only the calls read calling CQ.
+    // Spot server (app/src/spot_server.hpp; the README's and user guide's "Spot server"): on or off, its TCP port, the skimmer's call
+    // its spots carry (spots::normalized_call; empty until the user sets it, and the server does not start without it), and only the
+    // calls read calling CQ. It always listens on every network interface: no choice.
     bool spots_on = false;
     // 1 to 65535. 7300 a heuristic: DXSpider cluster nodes' and manta's default, which local skimmers' servers use too (the RBN's own
     // feed is on 7000, as recalled; docs/decision-log.md).
     int spot_port = 7300;
-    bool spot_all_interfaces = false;
     std::string spot_call;
     bool spot_cq_only = false;
     // Receiver audio (core/receiver_audio.hpp; kz4ap/audio_input.hpp's ReceiverTuning): the sound device's name exactly as the

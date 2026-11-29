@@ -1874,7 +1874,8 @@ same ring buffer).
   passband, CW pitch, sideband, dial typed in; calls at RF = dial ± (audio −
   pitch); the waterfall the passband only), one-channel WAV files opened as
   receiver audio; receiver audio refused while the SDR runs in the program and
-  the reverse (owner, 2026-11-28: one antenna); the plain decoder's window
+  the reverse (owner, 2026-11-28; removed 2026-11-29, `owner-rulings-1`: his
+  station's one antenna is not the program's rule); the plain decoder's window
   (`--plain`, or Plain decoder...: a passband waterfall and one to three text
   panes, the first following the signal nearest the pitch). Tested with a WAV
   file standing in for the sound card (`--fake-audio-input`). User guide,
@@ -1951,8 +1952,9 @@ their own terms (its `SOURCES.md`) before reusing them.
 **Done (telnet-1, 2026-11-28).** Spots in DX-cluster format for local logging
 and contest programs (spec §3, feature D). Not an RBN feed. The engine's
 `SpotSource` and `ClusterSession` (`spots.hpp`, `cluster_session.hpp`), the
-app's `SpotServer` (Qt Network, port 7300 on this computer's loopback by
-default), a local skimmer program's 75-column `DX de` line as measured on
+app's `SpotServer` (Qt Network, port 7300; on this computer's loopback by
+default until 2026-11-29, every interface since), a local skimmer program's
+75-column `DX de` line as measured on
 its output, a 10 min respot; signal-processing A.16, the user guide's "Spot
 server". Left for later:
 

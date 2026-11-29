@@ -116,33 +116,6 @@ TEST(ChooseCaptureFormat, TheDevicesOwnFormatFirstThenStandardOnes) {
     EXPECT_FALSE(choose_capture_format(device("F", 96000, 2), 0, [](const CaptureFormat&) { return false; }));
 }
 
-// The owner (2026-11-28): "We can't do receiver audio while you use the SDR, I only have the one antenna." And one receiver-audio input
-// a program (coordinator's ruling, 2026-11-29).
-TEST(LiveInputs, ReceiverAudioAndTheSdrNeverRunAtOnceAndOneReceiverAudio) {
-    LiveInputs inputs;
-    int window_a = 0, window_b = 0;
-    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio, &window_a));
-    inputs.claim(LiveInput::Sdr, &window_a);
-    const std::optional<std::string> why = inputs.refusal(LiveInput::ReceiverAudio, &window_b);
-    ASSERT_TRUE(why);
-    EXPECT_NE(why->find("one antenna"), std::string::npos);
-    EXPECT_TRUE(inputs.refusal(LiveInput::ReceiverAudio, &window_a));  // in the same window too
-    EXPECT_FALSE(inputs.refusal(LiveInput::Sdr, &window_a));            // the SDR's own restart
-    inputs.release(LiveInput::Sdr, &window_b);                          // another window's release frees nothing
-    EXPECT_TRUE(inputs.refusal(LiveInput::ReceiverAudio, &window_b));
-    inputs.release(LiveInput::Sdr, &window_a);
-    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio, &window_b));
-    inputs.claim(LiveInput::ReceiverAudio, &window_b);
-    EXPECT_FALSE(inputs.refusal(LiveInput::ReceiverAudio, &window_b));  // its own restart with new settings
-    const std::optional<std::string> second = inputs.refusal(LiveInput::ReceiverAudio, &window_a);
-    ASSERT_TRUE(second);
-    EXPECT_NE(second->find("another window"), std::string::npos);
-    EXPECT_TRUE(inputs.refusal(LiveInput::Sdr, &window_a));
-    EXPECT_TRUE(inputs.refusal(LiveInput::Sdr, &window_b));
-    inputs.release(LiveInput::ReceiverAudio, &window_b);
-    EXPECT_FALSE(inputs.refusal(LiveInput::Sdr, &window_a));
-    EXPECT_FALSE(inputs.running(LiveInput::ReceiverAudio));
-}
 namespace {
 
 TrackEvent born(std::uint32_t id, double freq_hz) {

@@ -115,38 +115,6 @@ std::optional<CaptureFormat> choose_capture_format(const AudioInputDevice& devic
     return std::nullopt;
 }
 
-std::optional<std::string> LiveInputs::refusal(LiveInput wanted, const void* owner) const {
-    if (wanted == LiveInput::ReceiverAudio && running(LiveInput::Sdr))
-        return "the SDR is running: receiver audio and the SDR share the one antenna, so they never run at once. Stop the radio first.";
-    if (wanted == LiveInput::Sdr && running(LiveInput::ReceiverAudio))
-        return "receiver audio is running: the SDR and receiver audio share the one antenna, so they never run at once. Stop the "
-               "receiver audio first.";
-    if (wanted == LiveInput::ReceiverAudio && running_elsewhere(LiveInput::ReceiverAudio, owner))
-        return "receiver audio is running in another window: the program runs one receiver-audio input at a time. Stop it there first.";
-    return std::nullopt;
-}
-
-void LiveInputs::claim(LiveInput input, const void* owner) {
-    const std::pair<LiveInput, const void*> entry{input, owner};
-    if (std::find(held_.begin(), held_.end(), entry) == held_.end()) held_.push_back(entry);
-}
-
-void LiveInputs::release(LiveInput input, const void* owner) {
-    std::erase(held_, std::pair<LiveInput, const void*>{input, owner});
-}
-
-bool LiveInputs::running(LiveInput input) const {
-    return std::any_of(held_.begin(), held_.end(), [input](const auto& e) { return e.first == input; });
-}
-
-bool LiveInputs::running_elsewhere(LiveInput input, const void* owner) const {
-    return std::any_of(held_.begin(), held_.end(), [input, owner](const auto& e) { return e.first == input && e.second != owner; });
-}
-
-LiveInputs& live_inputs() {
-    static LiveInputs inputs;
-    return inputs;
-}
 void DeliveryClock::update(std::uint64_t received, int rate, double now_s, double buffer_s) {
     if (!started_) {
         if (received == 0) return;

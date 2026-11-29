@@ -62,7 +62,8 @@ public:
     // A WAV file of receiver audio (its channel as the Channel box says; Both reads the left one, and a file of one channel that one,
     // the status line saying so). False, having said why, if it cannot.
     bool open_file(const QString& path);
-    // The sound device the controls name. False, having said why, if it cannot (the SDR running in this program, among others).
+    // The sound device the controls name. False, having said why, if it cannot (no device of that name, none of its formats taken, a
+    // tuning refused).
     bool start_sound_card();
     bool sound_card_running() const { return live_; }
     // The status line as shown now (refreshed about once a second).

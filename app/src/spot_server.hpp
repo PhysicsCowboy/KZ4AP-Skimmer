@@ -2,7 +2,8 @@
 // list's spots as DX lines. A TCP server on the GUI's thread (Qt Network): each client's protocol is kz4ap/cluster_session.hpp, its
 // sending queue the socket's own buffer, bounded (max_queued_bytes): a client that falls that far behind is disconnected, a client's
 // input is answered a line at a time only while its queue has room, and no client ever waits for another or holds up the engine,
-// which runs on its own thread. docs/user-guide.md, "Spot server".
+// which runs on its own thread. It listens on every network interface, IPv4 and IPv6 (owner, 2026-11-29: "it is the job of the
+// firewall to block external access, not this program"). docs/user-guide.md, "Spot server".
 #pragma once
 
 #include "kz4ap/cluster_session.hpp"
@@ -29,9 +30,11 @@ class SpotServer : public QObject {
 
 public:
     struct Options {
-        quint16 port = 7300;          // 0: any free port (tests)
-        bool all_interfaces = false;  // false: this computer only (127.0.0.1 and ::1)
-        std::string node_call;        // the skimmer's call (spots::normalized_call); start() refuses one spots::call_problem refuses
+        quint16 port = 7300;  // 0: any free port (tests)
+        // Tests only: 127.0.0.1 and ::1 instead of every interface. No control, setting or command-line option sets it. It exists
+        // because a test that listened on every interface would make Windows' firewall ask the user about the test program.
+        bool loopback_only_for_tests = false;
+        std::string node_call;  // the skimmer's call (spots::normalized_call); start() refuses one spots::call_problem refuses
         // bytes: a client whose unsent lines would pass this is disconnected (heuristic: about 3 400 lines of 77 bytes, far more than
         // a busy band's spots in the few seconds a live client may lag, beyond what the system's own socket buffers have taken).
         std::size_t max_queued_bytes = 256 * 1024;
@@ -56,10 +59,13 @@ public:
     // The port listened on (the one the system chose for port 0); 0 when not listening.
     quint16 port() const;
     std::vector<QHostAddress> listen_addresses() const;
+    // What start() listens on with these options: QHostAddress::Any, one listener for IPv4 and IPv6 at once (IPv4's any address
+    // instead where the system has no IPv6), or, for tests, 127.0.0.1 and then ::1 (where it has IPv6).
+    static std::vector<QHostAddress> addresses_for(const Options& options);
+    // Where it listens now, for the status line; empty when not listening.
+    QString listening_on() const;
     const Options& options() const { return options_; }
     QString error() const { return error_; }
-    // Listening, but not as asked: ::1's port taken, so IPv4's loopback only. Empty otherwise.
-    QString note() const { return note_; }
 
     // To every client logged in, and kept for sh/dx.
     void publish(const std::vector<spots::Spot>& spots);
@@ -94,11 +100,10 @@ private:
     void close_all(bool tell);
 
     Options options_;
-    std::vector<std::unique_ptr<QTcpServer>> servers_;  // one per address: IPv4 and IPv6 loopback, or any
+    std::vector<std::unique_ptr<QTcpServer>> servers_;  // one per address: any, or (tests) IPv4's and IPv6's loopback
     std::vector<Client> clients_;
     std::deque<spots::Spot> recent_;
     QString error_;
-    QString note_;
     std::uint64_t published_ = 0;
     std::uint64_t dropped_slow_ = 0;
     std::uint64_t refused_ = 0;

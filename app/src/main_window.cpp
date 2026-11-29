@@ -206,7 +206,6 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     volume_slider_->setValue(static_cast<int>(std::lround(start.listen_volume_db)));
     build_spot_controls();
     spot_port_ = start.spot_port;
-    spot_all_interfaces_ = start.spot_all_interfaces;
     spot_call_ = start.spot_call;
     spot_cq_only_ = start.spot_cq_only;
     build_status_bar();
@@ -241,8 +240,6 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
 }
 
 MainWindow::~MainWindow() {
-    live_inputs().release(LiveInput::Sdr, this);
-    live_inputs().release(LiveInput::ReceiverAudio, this);
     // The server is a child, deleted after the window's members: closed now, its signal no longer heard, while they still exist.
     if (spot_server_) {
         QObject::disconnect(spot_server_, nullptr, this, nullptr);
@@ -592,11 +589,11 @@ void MainWindow::build_spot_controls() {
     bar->setMovable(false);
     spots_box_ = new QCheckBox(tr("Spot server"));
     spots_box_->setToolTip(tr("Send the call list's spots by telnet, as a DX cluster does, to logging and contest programs on this "
-                              "computer (or on your network, if Settings allows it): one DX line a spot, with the frequency, the call, "
-                              "the SNR, the speed and CQ."));
+                              "computer or any other that can reach it: one DX line a spot, with the frequency, the call, the SNR, the "
+                              "speed and CQ."));
     bar->addWidget(spots_box_);
     QAction* settings = bar->addAction(tr("Settings..."));
-    settings->setToolTip(tr("Your call for the spots, the port, who may connect, and which calls are spotted"));
+    settings->setToolTip(tr("Your call for the spots, the port, and which calls are spotted"));
     connect(settings, &QAction::triggered, this, [this] { edit_spot_settings(); });
     bar->addSeparator();
     // Last on the row, as the other status lines.
@@ -614,13 +611,11 @@ void MainWindow::set_spot_server(bool on, bool ask) {
         // The server refuses a missing or bad call itself, and then listens on nothing: whatever listened before stops.
         SpotServer::Options options;
         options.port = static_cast<quint16>(spot_port_);
-        options.all_interfaces = spot_all_interfaces_;
+        options.loopback_only_for_tests = startup_.spot_loopback_only_for_tests;
         options.node_call = spot_call_;
         if (spot_server_->start(options)) {
             spot_problem_.clear();
-            transport_log_ << QStringLiteral("spots: listening on port %1, %2")
-                                  .arg(spot_server_->port())
-                                  .arg(spot_all_interfaces_ ? QStringLiteral("all interfaces") : QStringLiteral("localhost"));
+            transport_log_ << QStringLiteral("spots: listening on port %1, %2").arg(spot_server_->port()).arg(spot_server_->listening_on());
         } else {
             spot_problem_ = spot_server_->error();
             on = false;
@@ -648,16 +643,11 @@ void MainWindow::edit_spot_settings() {
     port->setRange(1, 65535);
     port->setValue(spot_port_);
     port->setToolTip(tr("The TCP port logging programs connect to; 7300 by default"));
-    auto* everywhere = new QCheckBox(tr("Accept connections from other computers"));
-    everywhere->setChecked(spot_all_interfaces_);
-    everywhere->setToolTip(tr("Off: only programs on this computer can connect (localhost). On: any computer that can reach this one's "
-                              "network interfaces, which may need a firewall rule"));
     auto* cq_only = new QCheckBox(tr("Spot only calls read calling CQ"));
     cq_only->setChecked(spot_cq_only_);
     cq_only->setToolTip(tr("Off: every call the list reports, as the list shows them. On: only those read after CQ or TEST (the list's CQ)"));
     form->addRow(tr("Your call:"), call);
     form->addRow(tr("Port:"), port);
-    form->addRow(everywhere);
     form->addRow(cq_only);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     // A call the spots cannot carry is refused with its reason, never cut or changed; an empty one is no call (the server stops).
@@ -675,10 +665,9 @@ void MainWindow::edit_spot_settings() {
     layout->addWidget(buttons);
     if (dialog.exec() != QDialog::Accepted) return;
     const std::string new_call = spots::normalized_call(call->text().toStdString());
-    const bool restart = new_call != spot_call_ || port->value() != spot_port_ || everywhere->isChecked() != spot_all_interfaces_;
+    const bool restart = new_call != spot_call_ || port->value() != spot_port_;
     spot_call_ = new_call;
     spot_port_ = port->value();
-    spot_all_interfaces_ = everywhere->isChecked();
     spot_cq_only_ = cq_only->isChecked();
     if (spot_source_) spot_source_->set_cq_only(spot_cq_only_);
     // Listening on another port or call: the clients connect again (a logging program does so by itself). No call: the server stops.
@@ -709,12 +698,11 @@ void MainWindow::update_spot_status() {
     const int in = spot_server_->logged_in();
     QString line = tr("Port %1, %2: %3 connected (%4 logged in), %5 spots sent")
                        .arg(spot_server_->port())
-                       .arg(spot_all_interfaces_ ? tr("all network interfaces") : tr("this computer only"))
+                       .arg(spot_server_->listening_on())
                        .arg(spot_server_->clients())
                        .arg(in)
                        .arg(spot_server_->spots_published());
     if (spot_server_->dropped_slow() > 0) line += tr(", %1 dropped for falling behind").arg(spot_server_->dropped_slow());
-    if (!spot_server_->note().isEmpty()) line += tr("; <b>%1</b>").arg(spot_server_->note().toHtmlEscaped());
     if (!calls_->search()) {
         line += tr("; <b>no spots in decoder-only mode</b>");
     } else if (runner_ && !stream_center_hz_) {
@@ -839,7 +827,6 @@ UserChoices MainWindow::choices_now() const {
     c.listen_volume_db = volume_slider_->value();
     c.spots_on = spots_box_->isChecked();
     c.spot_port = spot_port_;
-    c.spot_all_interfaces = spot_all_interfaces_;
     c.spot_call = spot_call_;
     c.spot_cq_only = spot_cq_only_;
     rx_bar_->write_choices(c);
@@ -909,12 +896,15 @@ void MainWindow::download_known_calls() {
 }
 
 bool MainWindow::start_radio() {
-    // Not while receiver audio runs, in this window or another (owner, 2026-11-28: one antenna): what runs goes on.
-    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::Sdr, this)) {
-        report_failure(tr("The radio did not start: %1").arg(QString::fromStdString(*why)));
-        return false;
-    }
+    // The window runs one stream: the radio replaces whatever runs in it, receiver audio too (as a recording does). Other windows'
+    // inputs go on.
     stop_stream();
+    if (sound_input_) sound_input_->stop();
+    if (rx_on_) {
+        rx_on_ = false;
+        transport_log_ << QStringLiteral("receiver audio: stopped for the radio");
+        update_rx_status();
+    }
     radio_on_ = false;
     try {
         SdrplaySettings settings;
@@ -949,25 +939,10 @@ void MainWindow::update_radio_controls() {
     record_action_->setEnabled(radio_on_ && runner_ && runner_->source().recorder() != nullptr);
     record_action_->setText(recording ? tr("Stop recording") : tr("Record"));
     rx_bar_->set_running(rx_on_);
-    sync_live_inputs();
-}
-
-void MainWindow::sync_live_inputs() {
-    if (radio_on_) live_inputs().claim(LiveInput::Sdr, this);
-    else live_inputs().release(LiveInput::Sdr, this);
-    if (rx_on_) live_inputs().claim(LiveInput::ReceiverAudio, this);
-    else live_inputs().release(LiveInput::ReceiverAudio, this);
 }
 
 bool MainWindow::start_receiver_audio() {
-    // Not while the SDR runs, in this window or another (owner, 2026-11-28: "We can't do receiver audio while you use the SDR, I only
-    // have the one antenna."): what runs goes on.
-    if (const std::optional<std::string> why = live_inputs().refusal(LiveInput::ReceiverAudio, this)) {
-        rx_problem_ = QString::fromStdString(*why);
-        update_rx_status();
-        report_failure(tr("Receiver audio did not start: %1").arg(rx_problem_));
-        return false;
-    }
+    // The window runs one stream: receiver audio replaces whatever runs in it, the radio too (below, once the tuning is checked).
     const ReceiverTuning tuning = rx_bar_->tuning();
     try {
         check_receiver_tuning(tuning);
