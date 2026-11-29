@@ -788,7 +788,7 @@ struct CallSearchConfig {
     // outside the transmissions they read: a last letter whose elements vary from over to over (K3XYN, K3XYM, K3XYT against K3XY).
     double tail_pool = 0.0;
     // When above 0, a reported call R holds an unlisted call S with R's last digit and the letters after it (S's characters from its
-    // last digit on are R's) and another head (K1A at KD1A's place), on S's carrier, when R's points there (truncation_hz, window_s)
+    // last digit on are R's) and another head (K1A at KD1A's place), S no longer than R and R no tail of S, on S's carrier, when R's points there (truncation_hz, window_s)
     // reach covers_own_points and head_ratio times S's points over the band outside the transmissions R's readings also read, as the
     // extension rule weighs a tail: the head of a call garbled where the station is on the air. Then S does not hold R.
     double head_ratio = 0.0;

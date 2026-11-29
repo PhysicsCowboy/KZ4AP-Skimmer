@@ -2471,6 +2471,9 @@ bool CallSearch::head_holds(const Candidate& reported, const Candidate& other, d
     const std::string_view a = digit_suffix(reported.base), b = digit_suffix(other.base);
     if (a.empty() || a != b || a.size() < 2) return false;  // the digit and at least one letter after it
     if (reported.base.substr(0, reported.base.size() - a.size()) == other.base.substr(0, other.base.size() - b.size())) return false;
+    // A garble of the head, not the longer call itself: never longer than the reported call, and the reported call no tail of it (a
+    // head lost: F0UVL is KF0UVL's truncation, which truncation_all weighs, and holds nothing here).
+    if (other.base.size() > reported.base.size() || other.base.ends_with(reported.base)) return false;
     const auto [reported_points, other_own] = carrier_points(reported, other, freq_hz, now_s, false);
     if (reported_points < config_.covers_own_points) return false;
     return reported_points >= config_.head_ratio * other_own;
