@@ -37,7 +37,9 @@ TRANSMISSION_GAP_S of the previous one's.
 1. `rbn`: the RBN spotted C in the recording's window and span (rbn_judge's `rbn_window`): real. The RBN spots only stations calling CQ,
    so the lack of a spot is no evidence (no ruling).
 2. `others`: another station sent C: a reading of C with the role `named` (sent by whoever holds that track, so by C's correspondent)
-   within OTHERS_HZ of the place, or a reading of C on another track (between SAME_HZ and OTHERS_HZ from the place): real.
+   within OTHERS_HZ of the place, or a reading of C on another track (between SAME_HZ and OTHERS_HZ from the place) that shows another
+   station's frame (its role `sender` or `named`; OTHERS_MODE `framed`, since a bare reading there may be the station's own ghost
+   track): real.
 3. `repeats`: C read at its place (within SAME_HZ) in at least REPEATS_MIN separate transmissions: real. Calibrated and reported,
    but not used by `combine` (REAL_JUDGES): a bust a station's fist or a decoder's habit makes is repeated too.
 4. `fcc`: a call of the US form never issued (rbn_judge.us_license `never`): false. `active` is weak alone (a one-edit garble of a
@@ -95,7 +97,8 @@ NEIGHBOR_FCC_GUARD = True       # [False] no neighbor ruling against an active U
 OTHERS_MODE = "framed"          # ["any"] which readings on another track count as another station sending the call: any, framed,
                                 # not_own (none on our own tracks for our own calls), named (only readings with the role named)
 DCW_ONLY_CELL = True            # [False] calls real by DeepCW alone get their own correction cell
-WEIGHTING = "census"            # ["pooled"] labeled calls at their known truth, set B's rate for the rest of each cell
+WEIGHTING = "census"            # ["pooled"] labeled calls at their known truth; the rest of a cell at the rate of its stratum's set
+                                # (set A's CQ labels for CQ calls, set B's for the rest); "census_b": set B's for every stratum
 _BOOL = lambda v: v.strip().lower() in ("1", "true", "yes")
 SWITCHES = dict(NEIGHBOR_REPORTED_ONLY=_BOOL, NEIGHBOR_SUPPORT_NAMED=_BOOL, NEIGHBOR_FCC_GUARD=_BOOL, OTHERS_MODE=str, DCW_ONLY_CELL=_BOOL, WEIGHTING=str)
 REAL, FALSE = "real", "false"
@@ -339,6 +342,7 @@ class RecordingIndex:
         """Transmissions of `base` within SAME_HZ of place_hz, its `named` readings left out (as for the call it is weighed against)."""
         rs = [r for r in self.by_base.get(base, ()) if abs(r.freq_hz - place_hz) <= SAME_HZ and (NEIGHBOR_SUPPORT_NAMED or r.role != "named")]
         return transmissions([r.start_s for r in rs])
+
     def near(self, place_hz: float, times: list[float]) -> set[str]:
         """Base calls read within NEIGHBOR_HZ of place_hz and within NEIGHBOR_S of any of `times`."""
         if not times:
@@ -750,6 +754,7 @@ def judged_row(subject: dict, ev: Evidence, pop_place: float | None = None) -> d
                 deepcw_clips=ev.deepcw_clips, deepcw_word=ev.deepcw_word, **{"j_" + j: rulings[j] for j in JUDGES},
                 combined=combine(rulings), combined_noop=combine(dict(rulings, other_program="")))
 
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m kz4ap_proto.false_calls", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -994,9 +999,18 @@ def stratum(r: dict) -> tuple[str, str]:
 
 
 def rate_labels(rows: list[dict]) -> list[dict]:
-    """The labels a cell's error rate is estimated from: ear verdicts on calls the program lists; with WEIGHTING `census`, set B's
-    only, its random sample (set A was a census of the old unconfirmed CQ calls and enters as known truths instead)."""
-    return [r for r in rows if r["label_source"] == "ear" and (r.get("listed") or r.get("in_population")) == "1" and (WEIGHTING != "census" or r["label_set"] == "B")]
+    """The labels a cell's error rate is estimated from: ear verdicts on calls the program lists. With WEIGHTING `census` (the
+    coordinator's ruling, 2026-11-28), each stratum's from the set drawn from it: set A's labels on CQ-flagged calls for the CQ
+    stratum (set A was a census of the old unconfirmed CQ calls: the right stratum, though no sample), set B's (a random sample of
+    the unconfirmed non-CQ calls) for the rest; with `census_b`, set B's alone for every stratum (the review's first form, kept as a
+    sensitivity); with `pooled`, every label. Under either census form a labeled call also counts at its own truth (known_truths)."""
+    def keep(r):
+        if WEIGHTING == "census":
+            return (r["label_set"] == "A") == (r["cq"] == "1")
+        if WEIGHTING == "census_b":
+            return r["label_set"] == "B"
+        return True
+    return [r for r in rows if r["label_source"] == "ear" and (r.get("listed") or r.get("in_population")) == "1" and keep(r)]
 
 
 def label_counts(rows: list[dict], col: str = "combined") -> dict:
@@ -1013,7 +1027,7 @@ def known_truths(rows: list[dict]) -> dict[tuple[str, str, str], str]:
     """With WEIGHTING `census`, each reported call's truth where an ear label carries to it (`carries`: a real verdict always, a false
     one only at the reported place); real wins when its labels disagree (the callsign is a station there)."""
     out: dict[tuple[str, str, str], str] = {}
-    if WEIGHTING != "census":
+    if WEIGHTING not in ("census", "census_b"):
         return out
     for r in rows:
         if r["label_source"] != "ear" or (r.get("listed") or r.get("in_population")) != "1":
@@ -1052,8 +1066,8 @@ def shares(judged: list[dict], k: dict, p_coincide: float, draws: int = 20000, s
 
     The correction: a call whose truth an ear label gives (`known`) counts at that truth. Every other call's chance of being false,
     given its cell (`cell`) and stratum, is drawn from the Jeffreys posterior Beta(f + 1/2, n - f + 1/2) of that cell's labels (f false
-    of n; rate_labels, `rate_counts`' fallbacks when a cell has none), one draw per set of labels in a replicate, shared by both
-    programs. A call the RBN confirmed is false only by coincidence (a misreading equal to another station spotted in the window): its
+    of n; rate_labels, which takes each stratum's rate from the set drawn from it, and `rate_counts`' fallbacks when a cell has
+    none), one draw per set of labels in a replicate, shared by both programs. A call the RBN confirmed is false only by coincidence (a misreading equal to another station spotted in the window): its
     expected number is p_coincide / (1 - p_coincide) times the false calls among the unconfirmed. Corrected false = expected false among
     the judged calls; the shares are corrected false / judged (unjudged left out) and (corrected false + unjudged) / calls (counted as
     false)."""

@@ -288,6 +288,15 @@ def test_dcw_only_cell(monkeypatch):
     assert F.cell(r, "combined_noop") == F.REAL
 
 
+def test_rate_labels_by_stratum(monkeypatch):
+    rows = [dict(label_source="ear", listed="1", label_set=s, cq=cq, n=f"{s}{cq}") for s in "AB" for cq in "01"]
+    assert sorted(r["n"] for r in F.rate_labels(rows)) == ["A1", "B0"]          # CQ calls by set A's labels, the rest by set B's
+    monkeypatch.setattr(F, "WEIGHTING", "census_b")
+    assert sorted(r["n"] for r in F.rate_labels(rows)) == ["B0", "B1"]
+    monkeypatch.setattr(F, "WEIGHTING", "pooled")
+    assert len(F.rate_labels(rows + [dict(label_source="text", listed="1", label_set="B", cq="0", n="t")])) == 4
+
+
 def test_rate_counts_fallbacks():
     k = {("ours", "cq", F.REAL): [1, 4], ("cwskimmer", "cq", F.REAL): [0, 6], ("ours", "not_cq", F.FALSE): [3, 3]}
     assert F.rate_counts(k, ("ours", "cq", F.REAL)) == (1, 4, "own")
