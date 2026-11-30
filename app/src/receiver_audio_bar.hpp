@@ -1,8 +1,8 @@
 // The receiver-audio controls, shared by the skimmer's window and the plain decoder's: two toolbar rows on a window. The first picks
 // the sound device (by its name exactly; the list is read from the system only when List devices is pressed, and no device is ever
-// opened by default) and its channel, and starts or stops receiver audio; the second sets the receiver as it is set: its audio
-// passband, its CW pitch, its sideband and its dial frequency (typed in: radio control comes later). docs/user-guide.md, "Receiver
-// audio".
+// opened by default) and its channel, and starts or stops receiver audio; the second sets the receiver as it is set: its CW pitch,
+// its sideband and its dial frequency (typed in: radio control comes later). The receiver's filter is not asked for: the engine
+// learns it from the audio (EngineConfig::receiver_audio). docs/user-guide.md, "Receiver audio".
 #pragma once
 
 #include "app_settings.hpp"
@@ -52,8 +52,8 @@ public:
 signals:
     // Start receiver audio pressed (or Stop, while running).
     void startStopPressed();
-    // The passband or the sideband changed: a running stream starts afresh with them. The pitch and the dial only relabel.
-    void passbandChanged();
+    // The sideband changed: a running stream starts afresh with it. The pitch and the dial only relabel.
+    void sidebandChanged();
     void labelsChanged();
     // Plain decoder pressed (the skimmer's window only).
     void plainPressed();
@@ -62,8 +62,7 @@ private:
     std::function<std::vector<AudioInputDevice>()> list_;
     QComboBox* device_ = nullptr;
     QComboBox* channel_ = nullptr;
-    QSpinBox* lo_ = nullptr;
-    QSpinBox* hi_ = nullptr;
+
     QSpinBox* pitch_ = nullptr;
     QComboBox* sideband_ = nullptr;
     QDoubleSpinBox* dial_ = nullptr;

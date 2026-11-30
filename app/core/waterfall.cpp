@@ -75,9 +75,19 @@ float median_dbfs(std::span<const float> row) {
     return *middle;
 }
 
+float quantile_dbfs(std::span<const float> row, double q) {
+    if (row.empty()) return 0.0f;
+    std::vector<float> copy(row.begin(), row.end());
+    const auto n = static_cast<std::ptrdiff_t>(copy.size());
+    const std::ptrdiff_t rank = std::clamp<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(std::ceil(q * static_cast<double>(n) - 1e-9)), 1, n);
+    const auto at = copy.begin() + (rank - 1);
+    std::nth_element(copy.begin(), at, copy.end());
+    return *at;
+}
+
 void NoiseFloorTracker::update(std::span<const float> row) {
     if (row.empty()) return;
-    const double m = kz4ap::app::median_dbfs(row);
+    const double m = receiver_audio_ ? kz4ap::app::quantile_dbfs(row, kReceiverAudioQuantile) : kz4ap::app::median_dbfs(row);
     median_ = median_ ? *median_ + kAlphaPerRow * (m - *median_) : m;
 }
 

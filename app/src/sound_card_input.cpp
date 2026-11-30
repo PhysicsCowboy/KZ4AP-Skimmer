@@ -318,6 +318,7 @@ std::variant<SoundCardInput::Opened, std::string> SoundCardInput::start(const st
             mono_.clear();
             decoder_->push(bytes, mono_);
             capture_->push(mono_);
+            if (tap_) tap_(mono_);
         },
         [this](const std::string& message) {
             if (capture_) capture_->fail(message);

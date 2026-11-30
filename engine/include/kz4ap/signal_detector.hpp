@@ -75,6 +75,12 @@ struct DetectorConfig {
     // Attribution::Distance: each frame a track moves to the strongest qualifying peak within this of its frequency, Hz; 0 for
     // attribution_distance_hz (an answering station within the channel distance takes the track).
     double follow_radius_hz = 0.0;
+    // A turnover (receiver audio; the engine sets it with EngineConfig::receiver_audio, 0 = off otherwise): when the strongest peak
+    // that qualifies within attribution_distance_hz of a track (as follow_radius_hz's peaks qualify) stands this much above the track's
+    // own level (the highest bin within level_radius_hz of its bin), dB re that level, the track moves to it although it lies beyond
+    // follow_radius_hz: the other station of a QSO, answering 12 to 30 Hz away on the same track, is then decoded at the channel's
+    // center. 0 for none.
+    float turnover_jump_db = 0.0f;
     // The engine's (Engine): the detector reads its own spectrum, of fft_factor times the band's FFT (bins fft_factor
     // times narrower) and a hop of half that FFT; 1 reads the band's frames. A power of two. The detector itself takes
     // fft_size and hop as given.
@@ -109,6 +115,12 @@ public:
 
     std::vector<Track> tracks() const;
 
+    // Receiver audio: the noise floor per bin, FS^2 on this detector's bins (fft_size values; the engine's from the hiss
+    // estimator's receiver profile, HissEstimator::levels_fs2), in place of the median for every test against the floor (the
+    // threshold, a track's level, the peaks it follows) from the next frame on. Empty: the median again. A bin whose floor is
+    // not positive takes no candidate. Throws std::invalid_argument for a size other than 0 or fft_size.
+    void set_floor_fs2(const std::vector<double>& floor_fs2);
+
     // The most tracks from now on, at most config.max_tracks; a smaller one closes none, but a new track must then replace a weaker.
     void set_track_limit(std::size_t limit) { track_limit_ = std::min(limit, config_.max_tracks); }
 
@@ -142,6 +154,12 @@ private:
     };
 
     float db_at(int bin) const;  // the average's level at a bin, dB re 1 FS^2 (dBFS)
+    // The floor at a bin, dB re 1 FS^2: the per-bin floor (set_floor_fs2) where one is set, else `median_db`.
+    float floor_at(int bin, float median_db) const {
+        return bin_floor_db_.empty() ? median_db : bin_floor_db_[static_cast<std::size_t>(bin)];
+    }
+    std::vector<float> bin_floor_db_;  // set_floor_fs2's, dB re 1 FS^2 per bin; empty for the median
+    std::vector<double> bin_floor_fs2_;
     double refined_freq(int bin) const;
     bool is_peak(int i) const;
     void follow_peaks(float floor_db);

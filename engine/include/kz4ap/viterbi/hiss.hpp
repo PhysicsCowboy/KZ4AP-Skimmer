@@ -129,6 +129,63 @@
 
 namespace kz4ap::viterbi {
 
+// Receiver audio's noise floor (HissEstimator::set_receiver_profile; docs/signal-processing.md, section 6 and A.8d). A
+// receiver's audio holds its noise only within its own filter, shaped by it, and its AGC moves that noise's level with the
+// stations': the percentile across +/-2 kHz above then reads the near-silence outside a CW filter, tens of dB low. So, per
+// bin k of the band (in order, each frame that is not all exact zeros):
+//   1. The profile S(k), FS^2: a recursive estimate of the q-quantile over time of the bin's frame power p (stochastic
+//      approximation, as in quantile-based noise estimation: Stahl, Fischer and Bippus, ICASSP 2000), on ln S:
+//      ln S += eta (q - [p < S]), eta = hop_s / (time_s xi e^-xi), xi = -ln(1 - q) (derived: about the exponential's
+//      q-quantile the update relaxes by eta xi e^-xi a frame, so time_s is its time constant). For the first
+//      ceil(1 / alpha) = 48 frames (1.02 s) it is xi x the bin's running mean (derived: an exponential's q-quantile is xi x its
+//      mean), and at the 48th the empirical q-quantile of those frames (the ceil(q n)-th smallest, the 5th of 48), so that a
+//      steady tone present from the start is its own power at once; from then on frame n's step is eta x max(1, (time_s / hop_s) / n), falling as 1 / n to eta (the decreasing
+//      gain of Robbins and Monro's stochastic approximation, 1951), so that the profile settles in seconds and then remembers
+//      time_s. It falls fast (eta (1 - q) nepers a frame while the power stays below it) and rises slowly (eta q), so a
+//      station's bin keeps the noise of its key-ups.
+//      1b. Silence (the receiver muted, transmitting, off): a frame whose band power is silence_db under the profile's noise and
+//      in which no bin stands silence_contrast_db over the card's floor (the band's lowest noise) holds everything, as do the
+//      frames within bridge_s after one (a sidetone keyed into muted audio), up to hold_s.
+//      1c. S_n(k): the same quantile over the bin's key-up frames only (a frame over kKeyDownRatio x S_n is a key-down), which
+//      stages 2-4 read in place of S, so that a keyed station's own bins keep their noise's quantile; h(k), the share of such
+//      frames, leaves keyed bins out of R(k).
+//      1d. A shape change (a new filter, a radio come on): when mismatch_bins bins, in runs of 4 or more adjacent bins, have had
+//      their share of frames under S (over mismatch_s) under 0.02, or over 0.8, for mismatch_s on end, the profile starts afresh
+//      (the 48-frame start, the 1/n steps). A station's bins (tonal ones, their power's moments M2 / M1^2 under 1.4, and those
+//      their Hann leakage lifts by a twentieth of the noise or more) never count, and are no neighbor's noise in R(k) when
+//      lifted by a quarter or more; a pumped frame (the passband's noise as a whole under -6 dB re its profile: an AGC's
+//      pumping, QSK's muting) within bridge_s of one that was not is learned into neither S, S_n nor the shares.
+//      docs/signal-processing.md, A.8d, has the derivations and measurements.
+//   2. Its value at a channel, S~(k): the median of S_n over k +/- smooth_bins (clipped to the band), which a carrier's own
+//      bin or two do not move.
+//   3. The neighbors that share k's place in the receiver's filter, R(k): the band's bins within region_hz of k whose S(j)
+//      lies within region_db of S~(k) either way (k itself always).
+//   4. The level now: the median over R(k) of a(j) / S(j), a(j) the bin's average power (stage 2 below: one-pole of
+//      hiss_average_s), divided by its bias on noise beta_50 (stage 4's beta at p = 0.5, the Gamma median; derived), times
+//      S~(k): L(k), FS^2 per bin, the noise in the filter around k now, carried to k through the profile's shape. A
+//      station and its keying's sidebands lift only their own few bins; the AGC, common to the whole filter, moves all of
+//      R(k) at once, and L(k) with it. The detector reads L(k) with the 1 s average; N0 = L_f(k) / ENBW (stage 5) reads it
+//      with an average of level_s (64 ms, 3 hops), so that within a key-down, where an AGC lowers the noise with the
+//      signal, the decoder's noise is lowered as the signal is, and rises again with the noise in the gaps.
+// Values: q, time_s, smooth_bins, region_hz, region_db, level_s, silence_db, hold_s and own_factor heuristics; the forms
+// derived or standard as stated.
+struct ReceiverProfileConfig {
+    double quantile = 0.10;     // q
+    double time_s = 10.0;       // s
+    int smooth_bins = 2;        // bins either side (23.4 Hz each at the engine's 48 kHz)
+    double region_hz = 500.0;   // Hz
+    double region_db = 10.0;    // dB re S~(k)
+    double level_s = 0.064;     // s: the time constant of the average a(j) that N0's level (stage 4) reads
+    double level_rank = 0.50;   // the rank of a(j) / S(j) over R(k) that the level reads, as a fraction of R(k)'s bins (stage 4)
+    double silence_db = 10.0;   // dB re the profile's noise over the band: silence below it (stage 1b)
+    double silence_contrast_db = 10.0;  // dB re the band's lowest noise: in silence no bin's average stands over it (stage 1b)
+    double hold_s = 120.0;      // s: the longest silence the profile holds through (stage 1b)
+    double bridge_s = 0.5;      // s: frames this soon after a silent or unpumped one are held too (stages 1b, 1d)
+    double mismatch_s = 1.0;    // s: the time constant of each bin's share under S and moments, and the mismatch's hold (stage 1d)
+    int mismatch_bins = 4;      // bins: mismatched bins that make the profile start afresh (stage 1d)
+    double own_factor = 0.5;    // c: the detector's own floor c S(k) (own_floor_fs2)
+};
+
 class HissEstimator {
 public:
     // sample_rate, Hz, and fft_size, bins, are those of the spectrum frames (SpectrumAnalyzer(sample_rate, fft_size,
@@ -161,6 +218,35 @@ public:
     // `frames`. Throws std::invalid_argument for frames below 1.
     double bias(int frames) const;
 
+    // Receiver audio (ReceiverProfileConfig above): from now on N0 comes from the profile and the neighbors in the receiver's
+    // filter, within the band set_band gave (the whole span if none). Throws std::invalid_argument for a quantile outside
+    // (0, 1), a time_s or region_hz not positive and finite, a negative smooth_bins or a region_db not positive.
+    void set_receiver_profile(const ReceiverProfileConfig& config);
+    bool receiver_profile() const { return profile_on_; }
+    // The noise power per bin at frame bin `index` (0 ... fft_size - 1) now, FS^2: with a receiver profile its L(k) (0 for
+    // a bin outside the band), else the percentile's (stages 3 to 4) power. 0 before any frame.
+    double level_fs2(int index) const;
+    // The level that N0 reads (with a receiver profile): stage 4's with a(j) the one-pole average of time constant level_s instead
+    // of hiss_average_s, and its own bias beta_50, so that N0 follows an AGC within its own time constant. 0 without a profile.
+    double fast_level_fs2(int index) const;
+    // Every bin's level_fs2 at once (cheaper than one call a bin), into `out` (fft_size values).
+    void levels_fs2(std::vector<double>& out) const;
+    // With a receiver profile: the bin's own floor c S(k), FS^2 (c = own_factor, 0.5). A steady tone (a sound card's or a
+    // receiver's own) has S at its own power, so it stands 1 / c = 3 dB over this floor, under the detector's 7 dB, and opens
+    // no track: at once if present from the start (stage 1's start quantile); one that starts later once S has risen from the
+    // noise's q-quantile to 0.40 of the tone (1/(c 10^0.7)), ln(0.40 p / S) / (eta q) frames, about 56 s for a tone 20 dB over the
+    // noise (derived). A bin keyed by a station keeps its key-ups' noise in S, xi' = -ln(1 - q / f) times the noise's mean for a
+    // key-up share f, so c S stays under the noise level L while f >= 0.12 (0.5 xi' < 1; derived): the detector's floor, the
+    // larger of L and c S, is then L, and keyed stations lose nothing. 0 without a profile or outside the band.
+    double own_floor_fs2(int index) const;
+    // The same, given the bin's level_fs2 (computed once for both by the engine).
+    double own_floor_fs2(int index, double level) const;
+    // Shape changes the profile has started afresh for (stage 1d).
+    std::int64_t profile_restarts() const { return restarts_; }
+    // The band's first and last frame bin (set_band).
+    int band_first() const { return band_first_; }
+    int band_last() const { return band_last_; }
+
 private:
     // The sums of stage 4 after some frames: A (the sum of the weights' squares), C (the sum of products of successive
     // weights) and the latest step.
@@ -186,6 +272,53 @@ private:
     Weights weights_;                     // after frames_ frames, or after settled_frames_ once past it
     double beta_ = 1.0;                   // beta for weights_
     std::vector<double> average_;         // FS^2: the average of each bin's power
+    // The receiver profile (set_receiver_profile).
+    bool profile_on_ = false;
+    ReceiverProfileConfig profile_config_;
+    double profile_xi_ = 0.0;                // -ln(1 - q)
+    double profile_eta_ = 0.0;               // nepers per frame, from time_s / hop_s frames on
+    double profile_steady_frames_ = 1.0;     // time_s / hop_s
+    std::int64_t profile_start_frames_ = 0;  // frames of the running-mean start
+    std::vector<double> start_frames_;       // their powers, the band's bins frame after frame
+    std::int64_t profile_frames_ = 0;        // frames since the profile's (re)start
+    std::int64_t restarts_ = 0;              // shape changes so far (stage 1d)
+    double profile_hit_alpha_ = 0.0;         // the key-down share's step, hop / time_s
+    double profile_below_alpha_ = 0.0;       // the share under S's step, 1 - e^(-hop / mismatch_s)
+    double silence_contrast_ = 10.0;         // 10^(silence_contrast_db / 10)
+    std::int64_t silence_bridge_frames_ = 0; // bridge_s in frames
+    std::int64_t since_silent_ = 0;          // frames since the last silent one
+    std::vector<double> profile_noise_;      // S_n(k), FS^2: the profile as the noise's (stage 1c)
+    std::vector<double> restart_mean_;       // each bin's mean since the (re)start, FS^2
+    std::vector<double> keyed_;              // each bin's key-down share h (stage 1c)
+    std::vector<double> below_;              // each bin's share of frames under S (stage 1d)
+    std::vector<double> moment1_, moment2_;  // each bin's power's first and second moments over mismatch_s (stage 1d), FS^2, FS^4
+    std::vector<unsigned char> tonal_;       // a tonal bin (stage 1d)
+    std::vector<unsigned char> station_;     // a station's bin: tonal, or in its main lobe or skirt (stage 1d)
+    std::vector<int> tonal_bins_;            // scratch: the tonal bins' indices (stage 1d)
+    std::vector<double> lift_;               // each bin's most lift by a tonal bin's leakage, a share of its noise (stage 1d)
+    template <class Power>
+    double lift_of(int k, const std::vector<int>& sources, const Power& power) const;
+    std::vector<double> gains_;              // scratch: the passband's p / S_n (stage 1d)
+    int since_unpumped_ = 0;                 // frames since one not pumped (stage 1d)
+    int mismatched_frames_ = 0;              // frames the shape test has failed on end (stage 1d)
+    int profile_mismatch_frames_ = 0;        // mismatch_s in frames
+    double silence_ratio_ = 0.1;             // 10^(-silence_db / 10)
+    std::int64_t silence_hold_frames_ = 0;   // hold_s in frames
+    std::int64_t silent_frames_ = 0;         // frames of silence so far
+    std::vector<double> rank_bias_;          // stage 4's bias of R(k)'s rank, by R(k)'s count, for weights_
+    int profile_region_bins_ = 0;
+    std::vector<double> profile_;            // S(k), FS^2
+    std::vector<double> profile_smooth_;     // S~(k), FS^2, refreshed by each push
+    double percentile_level(int index) const;
+    double profile_level(int index, std::vector<double>& scratch, bool fast) const;
+    std::size_t rank_of(std::size_t count) const;
+    void rank_biases(const Weights& weights, std::vector<double>& out) const;
+    // The fast average for N0 (ReceiverProfileConfig::level_s).
+    double fast_alpha_ = 0.0;
+    std::int64_t fast_settled_frames_ = 0;
+    std::vector<double> average_fast_;
+    Weights weights_fast_;
+    std::vector<double> rank_bias_fast_;     // the same for the fast average
 };
 
 }  // namespace kz4ap::viterbi

@@ -121,15 +121,18 @@ the owner runs them.
 21. Receiver audio (*his say*: it opens a sound device; on his station, where
     the SDR and the receiver share one antenna, stop the SDR first). The
     receiver's line out into the sound card's line in; `kz4ap-skimmer --plain`; **List
-    devices**, pick the receiver's input by its exact name; set **Channel**
-    (a K3: main receiver left), **CW pitch** to the radio's, **Sideband**,
-    **Dial** in kHz, and the passband to a narrow CW filter's edges if one is
-    in; **Start receiver audio**. The line names the device, channel and rate
-    and reports no lost audio; the first pane's text matches the ear for the
-    station tuned to the pitch. In the skimmer's window the same rows decode
-    the passband and list calls at their RF; **Start radio** there replaces
-    the receiver audio. Unplug the device while running: the line says it
-    stopped and why.
+    devices**, pick the sound input the receiver feeds by its exact name; set
+    **Channel** (on a K3's line out, for example, the main receiver is left),
+    **CW pitch** to the receiver's, **Sideband** and **Dial** in kHz; any CW
+    or SSB filter and the AGC as the receiver has them; **Start receiver
+    audio**. The line names the device, channel and rate and reports no lost
+    audio; the first pane's text matches the ear for the station tuned to the
+    pitch, both sides of a QSO in turn. **Record receiver audio** writes a WAV
+    file, its path and length on the status line; it refuses while nothing
+    runs from the sound card. In the skimmer's window the same rows decode the
+    audio and list calls at their RF; **Start radio** there replaces the
+    receiver audio. Unplug the device while running: the line says it stopped
+    and why.
 22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
     settings and the downloaded list; nothing else is left.
 

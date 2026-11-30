@@ -56,12 +56,11 @@ struct UserChoices {
     bool spot_cq_only = false;
     // Receiver audio (core/receiver_audio.hpp; kz4ap/audio_input.hpp's ReceiverTuning): the sound device's name exactly as the
     // system lists it (empty: none chosen, and none is opened), its channel (0 left, 1 right, kAllChannels the mean), the receiver's
-    // audio passband, Hz, its CW pitch, Hz, the lower sideband, and its dial frequency, kHz (0: not known; frequencies are then audio
-    // tones).
+    // CW pitch, Hz, the lower sideband, and its dial frequency, kHz (0: not known; frequencies are then audio tones). The receiver's
+    // passband is no longer a choice (rx-audio-2, 2026-11-29: the engine learns the filter from the audio); a store's old
+    // receiver_audio/passband_* keys are not read, and are removed when the store is next written.
     std::string rx_device;
     int rx_channel = 0;
-    double rx_passband_lo_hz = 300.0;
-    double rx_passband_hi_hz = 3000.0;
     double rx_pitch_hz = 600.0;
     bool rx_lower_sideband = false;
     double rx_dial_khz = 0.0;
@@ -89,8 +88,7 @@ struct GivenChoices {
     std::optional<std::string> spot_call;
     std::optional<std::string> rx_device;
     std::optional<int> rx_channel;
-    std::optional<double> rx_passband_lo_hz;
-    std::optional<double> rx_passband_hi_hz;
+
     std::optional<double> rx_pitch_hz;
     std::optional<bool> rx_lower_sideband;
     std::optional<double> rx_dial_khz;

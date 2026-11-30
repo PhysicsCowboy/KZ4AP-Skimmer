@@ -52,8 +52,6 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     c.spot_cq_only = true;
     c.rx_device = "Line In (USB Audio CODEC) é";
     c.rx_channel = -1;
-    c.rx_passband_lo_hz = 200.0;
-    c.rx_passband_hi_hz = 800.0;
     c.rx_pitch_hz = 500.0;
     c.rx_lower_sideband = true;
     c.rx_dial_khz = 7030.125;
@@ -68,6 +66,30 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     store.write_choices(c);
     EXPECT_EQ(again.read_choices().known, c.known);
     EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("calls/known_file")));
+}
+
+// A store an older version wrote, with the receiver's passband (a choice until 2026-11-29), still loads: the passband keys are not
+// read, the other choices are, and the next write removes the old keys.
+TEST(SettingsStore, AnOlderStoreWithAPassbandStillLoads) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("settings.ini"));
+    {
+        QSettings old(path, QSettings::IniFormat);
+        old.setValue(QStringLiteral("receiver_audio/passband_lo_hz"), QStringLiteral("300"));
+        old.setValue(QStringLiteral("receiver_audio/passband_hi_hz"), QStringLiteral("3000"));
+        old.setValue(QStringLiteral("receiver_audio/pitch_hz"), QStringLiteral("650"));
+        old.setValue(QStringLiteral("receiver_audio/device"), QStringLiteral("Line In"));
+    }
+    const SettingsStore store(path);
+    const UserChoices c = store.read_choices();
+    EXPECT_DOUBLE_EQ(c.rx_pitch_hz, 650.0);
+    EXPECT_EQ(c.rx_device, "Line In");
+    store.write_choices(c);
+    const QSettings after(path, QSettings::IniFormat);
+    EXPECT_FALSE(after.contains(QStringLiteral("receiver_audio/passband_lo_hz")));
+    EXPECT_FALSE(after.contains(QStringLiteral("receiver_audio/passband_hi_hz")));
+    EXPECT_EQ(after.value(QStringLiteral("receiver_audio/pitch_hz")).toString(), QStringLiteral("650"));
 }
 
 // The listening filter's width is kept only once the user chose one: left at the default it writes no key, so a run reads the

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "kz4ap/bank/bank_config.hpp"
 #include "kz4ap/channel_follower.hpp"
@@ -12,6 +12,7 @@
 #include "kz4ap/spectrum.hpp"
 #include "kz4ap/track_evidence.hpp"
 #include "kz4ap/viterbi/config.hpp"
+#include "kz4ap/viterbi/hiss.hpp"
 
 #include <complex>
 #include <cstdint>
@@ -119,14 +120,19 @@ struct EngineConfig {
     // of the samples, of time constant dc_block_s, s, whose notch at 0 Hz has its -3 dB points re the passband at
     // +/-1 / (2 pi dc_block_s) Hz: 0.032 Hz wide at 10 s. 0 for none.
     double dc_block_s = 0.0;
-    // Receiver audio (RecordingReader's audio input, audio_input.hpp; docs/signal-processing.md, section 1): the receiver's
-    // passband, Hz from the span's center, which for receiver audio are the audio frequencies themselves. When passband_hi_hz >
-    // passband_lo_hz, the detector's floor, local floor and peaks (DetectorConfig::band_lo_hz) and the hiss estimator's
-    // neighborhood (HissEstimator::set_band) read only the bins whose centers lie within it, so that the near-silence outside the
-    // receiver's filter does not pull the floor down and no station is found outside it. Both 0 (the default): the whole span,
-    // as for I/Q.
+    // Receiver audio (RecordingReader's audio input, audio_input.hpp; docs/signal-processing.md, section 1): the audio range
+    // searched, Hz from the span's center, which for receiver audio are the audio frequencies themselves (the receiver's passband
+    // before 2026-11-29; its filter is now learned, receiver_audio below). When passband_hi_hz > passband_lo_hz, the detector's
+    // floor, local floor and peaks (DetectorConfig::band_lo_hz) and the hiss estimator's bins (HissEstimator::set_band) are the
+    // bins whose centers lie within it, so that no station is found outside it. Both 0 (the default): the whole span, as for I/Q.
     double passband_lo_hz = 0.0;
     double passband_hi_hz = 0.0;
+    // Receiver audio's own noise floor (viterbi::ReceiverProfileConfig; docs/signal-processing.md, section 6): true, with the
+    // viterbi or segmental decoder, makes the hiss estimator learn the receiver's filter (HissEstimator::set_receiver_profile)
+    // and gives the detector its floor per bin (SignalDetector::set_floor_fs2) in place of the band's median. false (the
+    // default, and I/Q's): as before, bit for bit. The receiver-audio tools set it (audio_input.hpp, apply_receiver_audio).
+    bool receiver_audio = false;
+    viterbi::ReceiverProfileConfig receiver_profile;
     // Which retirements by the judge leave their place open the first time there (SignalDetector::retire's first_open): 0 none,
     // 1 a quiet one (TrackEnd::Quiet: it heard nothing, as when its station listens), 2 any.
     int first_retirement_open = 0;
@@ -202,6 +208,13 @@ struct EngineConfig {
 // (docs/signal-processing.md, section 10). The engine applies it unless config.as_given; a benchmark's variant applies it,
 // changes what it tries and sets as_given.
 void apply_path_defaults(EngineConfig& config);
+
+// Receiver audio: the detector's floor per detector bin, FS^2, from a floor per band bin (band_floor_fs2, N values; the hiss
+// estimator's level, at least the bin's own floor: Engine). Detector bin i of N_d = factor x N lies at (i - N_d / 2) x fs / N_d
+// Hz, in band bin N / 2 + round((i - N_d / 2) / factor), clamped to [band_first, band_last] (a bin beside a band's edge reads the
+// edge's floor), and a bin factor times narrower holds 1 / factor of the noise (P[k] = |X[k]|^2 / (sum w)^2, derived;
+// docs/signal-processing.md, section 4). Throws std::invalid_argument for a band outside the frame or a factor below 1.
+std::vector<double> receiver_detector_floor(const std::vector<double>& band_floor_fs2, int band_first, int band_last, int factor);
 
 // The milestone-1 pipeline (kept selectable; owner, 2026-09-29): the Envelope decoder and the
 // milestone-1 detector rules (frequency fixed at birth, bin attribution). CI (bench/smoke.sh) bounds its
@@ -384,6 +397,9 @@ private:
     // FrontEnd::Viterbi only: the hiss estimator, fed every spectrum frame, whose N0 at each channel's center bin the
     // channel's decoder gets before every block; and the parts its decoders share.
     std::unique_ptr<viterbi::HissEstimator> hiss_;
+    std::vector<double> band_floor_fs2_;    // receiver_audio: the hiss estimator's levels per band bin, FS^2
+    std::vector<double> detector_floor_fs2_;  // and per detector bin
+    void give_detector_floor();
     std::vector<float> band_power_fs2_;  // FrontEnd::Segmental only: the latest spectrum frame's power, FS^2 per bin (Decoder::set_band_spectrum)
     std::shared_ptr<const ViterbiShared> viterbi_shared_;
     std::shared_ptr<const SegmentalShared> segmental_shared_;  // FrontEnd::Segmental only

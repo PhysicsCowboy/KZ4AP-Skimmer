@@ -113,6 +113,9 @@ public:
     std::variant<Opened, std::string> start(const std::string& name, int channel);
     // Closes the device; the capture gets no more audio.
     void stop();
+    // Hears every delivery's mono audio (FS, at the card's rate) as it goes into the capture, on the GUI's thread: the plain decoder's
+    // recording (core/wav_recorder.hpp). Empty: none. Kept across starts.
+    void set_tap(std::function<void(std::span<const float>)> tap) { tap_ = std::move(tap); }
     bool running() const { return running_; }
 
 signals:
@@ -124,6 +127,7 @@ private:
     std::optional<PcmToMono> decoder_;
     std::shared_ptr<AudioCapture> capture_;
     std::vector<float> mono_;
+    std::function<void(std::span<const float>)> tap_;
     bool running_ = false;
 };
 

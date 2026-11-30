@@ -9,10 +9,13 @@
 #include "plain_window.hpp"
 
 #include "kz4ap/listen.hpp"
+#include "kz4ap/wav_reader.hpp"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QEventLoop>
 #include <QHostAddress>
 #include <QTcpSocket>
@@ -326,4 +329,32 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
+}
+
+// Record receiver audio (PlainWindow::start_recording): refused while no receiver audio runs from the sound card, it writes what the
+// card delivers, at its rate, to a 16-bit mono WAV file whose path and length the window shows, and stops with the input.
+TEST(WindowInputs, ThePlainDecoderRecordsReceiverAudioOnlyWhileTheSoundCardRuns) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 40.0), {}};
+    auto plain = plain_window(ins.factory());
+    const QString path = dir.filePath(QStringLiteral("recorded.wav"));
+    EXPECT_FALSE(plain->start_recording(path));  // nothing runs
+    EXPECT_FALSE(plain->recording());
+    EXPECT_TRUE(plain->recording_text().contains(QStringLiteral("Not recording")));
+    EXPECT_FALSE(QFileInfo::exists(path));
+    ASSERT_TRUE(plain->start_sound_card());
+    ASSERT_TRUE(plain->start_recording(path));
+    EXPECT_TRUE(plain->recording());
+    run_for(2000);
+    EXPECT_TRUE(plain->recording_text().contains(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath())))
+        << plain->recording_text().toStdString();
+    plain->close();  // the input stops, and the recording with it
+    EXPECT_FALSE(plain->recording());
+    EXPECT_TRUE(plain->recording_text().startsWith(QStringLiteral("Recorded "))) << plain->recording_text().toStdString();
+    WavAudioReader reader(std::filesystem::path(path.toStdWString()));
+    EXPECT_EQ(reader.sample_rate(), kWavRate);
+    EXPECT_EQ(reader.channels(), 1);
+    EXPECT_GT(reader.total_samples(), static_cast<std::uint64_t>(kWavRate));  // over a second of the card's audio
+    EXPECT_LE(reader.total_samples(), ins.made.front()->played());
 }

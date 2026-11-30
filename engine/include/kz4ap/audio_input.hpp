@@ -27,14 +27,18 @@ inline constexpr double kAnalyticTransitionHz = 200.0;
 // Kaiser's design value, dB re the passband: 82, as the resampler's and the listening filter's, so that at least 80 dB is met.
 inline constexpr double kAnalyticAttenuationDb = 82.0;
 
-// The receiver's passband the tools assume for receiver audio unless told (EngineConfig::passband_lo_hz, passband_hi_hz), Hz:
-// a typical SSB receiver's 2.7 kHz audio passband (heuristic; a narrower CW filter needs its own edges).
-inline constexpr double kAudioPassbandLoHz = 300.0;
+// The audio range searched for stations (EngineConfig::passband_lo_hz, passband_hi_hz), Hz, unless a tool is told otherwise (the
+// bench's --passband-hz). Not the receiver's filter, which the engine learns from the audio (EngineConfig::receiver_audio): only
+// where stations are looked for, and the band whose bins the noise floor is learned in. Heuristic: within any receiver's CW or SSB
+// audio, from above the analytic filter's 100 Hz edge and mains hum's lowest harmonics to 3 kHz (the top of the 300-3000 Hz this
+// default was before 2026-11-29).
+inline constexpr double kAudioPassbandLoHz = 100.0;
 inline constexpr double kAudioPassbandHiHz = 3000.0;
 // The CW pitch the tools assume unless told, Hz: the audio tone of a station on the dial frequency (heuristic, a common setting).
 inline constexpr double kAudioPitchHz = 600.0;
 
-// How the receiver the audio comes from is set: its audio passband, Hz (lo < hi, both of the audio, 0 Hz up), its dial frequency,
+// How the receiver the audio comes from is set: the audio range searched, Hz (lo < hi, both of the audio, 0 Hz up; named passband
+// before 2026-11-29, when it was the receiver's filter's), its dial frequency,
 // Hz (none when not known: frequencies are then audio tones), its CW pitch, Hz, and its sideband. docs/signal-processing.md,
 // section 1 and A.1, "Receiver audio".
 struct ReceiverTuning {

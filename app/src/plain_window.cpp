@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -74,6 +75,26 @@ PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation 
                                                           tr("Receiver audio (*.wav);;All files (*)"));
         if (!path.isEmpty()) open_file(path);
     });
+    record_ = files->addAction(tr("Record receiver audio"));
+    record_->setToolTip(tr("Write the receiver's audio, as the sound card delivers it, to a WAV file (16-bit mono, at the card's rate) "
+                           "until pressed again or receiver audio stops: a recording to send and decode again. Only while receiver "
+                           "audio runs from the sound card."));
+    connect(record_, &QAction::triggered, this, [this] {
+        if (recording()) {
+            stop_recording();
+            return;
+        }
+        if (!live_) {
+            start_recording(QString());  // refused, and says why
+            return;
+        }
+        const QString folder = startup_.start.recording_folder.empty() ? QDir::homePath()
+                                                                       : QString::fromStdString(startup_.start.recording_folder);
+        const QString name = QStringLiteral("receiver-audio_%1.wav").arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd_HHmmss'Z'")));
+        const QString path = QFileDialog::getSaveFileName(this, tr("Record receiver audio"), QDir(folder).filePath(name),
+                                                          tr("WAV audio (*.wav)"));
+        if (!path.isEmpty()) start_recording(path);
+    });
     files->addSeparator();
     files->addWidget(new QLabel(tr(" Signals: ")));
     count_box_ = new QComboBox;
@@ -91,9 +112,9 @@ PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation 
             start_sound_card();
         }
     });
-    // The passband and the sideband are the engine's: a new stream. The pitch and the dial only move the automatic pane's aim and the
+    // The sideband is the engine's: a new stream. The pitch and the dial only move the automatic pane's aim and the
     // labels' RF.
-    connect(bar_, &ReceiverAudioBar::passbandChanged, this, [this] { restart(); });
+    connect(bar_, &ReceiverAudioBar::sidebandChanged, this, [this] { restart(); });
     connect(bar_, &ReceiverAudioBar::labelsChanged, this, [this] { update_panes(); });
 
     waterfall_ = new WaterfallWidget;
@@ -156,6 +177,8 @@ PlainWindow::PlainWindow(std::string decoder_name, int threads, PlainAutomation 
     stream_label_ = new QLabel;
     cpu_label_ = new QLabel;
     statusBar()->addWidget(stream_label_);
+    record_label_ = new QLabel;
+    statusBar()->addWidget(record_label_);
     statusBar()->addPermanentWidget(cpu_label_);
     set_pane_count(1);
     update_panes();
@@ -276,7 +299,53 @@ void PlainWindow::restart() {
     }
 }
 
+bool PlainWindow::start_recording(const QString& path) {
+    if (recording()) stop_recording();
+    if (!live_ || !input_ || !capture_) {
+        record_label_->setText(tr("Not recording: receiver audio is not running from the sound card (press Start receiver audio first)"));
+        return false;
+    }
+    std::string error;
+    record_error_.clear();
+    if (!recorder_.open(std::filesystem::path(path.toStdWString()), capture_->audio_rate(), &error)) {
+        record_label_->setText(tr("Not recording: %1").arg(QString::fromStdString(error)));
+        return false;
+    }
+    record_path_ = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    input_->set_tap([this](std::span<const float> mono) {
+        if (!recorder_.write(mono)) {
+            // A full disk or a failed write: the recording stops, its header counting only what was written.
+            record_error_ = QString::fromStdString(recorder_.error());
+            QMetaObject::invokeMethod(this, [this] { stop_recording(); }, Qt::QueuedConnection);
+        }
+    });
+    record_->setText(tr("Stop recording"));
+    update_recording_label();
+    return true;
+}
+
+void PlainWindow::stop_recording() {
+    // Also after the recorder closed itself (a failed write): the tap goes, the button and the line say so.
+    if (record_path_.isEmpty()) return;
+    if (input_) input_->set_tap({});
+    recorder_.close();
+    record_->setText(tr("Record receiver audio"));
+    update_recording_label();
+}
+
+QString PlainWindow::recording_text() const { return record_label_->text(); }
+
+void PlainWindow::update_recording_label() {
+    if (record_path_.isEmpty()) return;
+    QString line = (recording() ? tr("Recording %1: %2 s") : tr("Recorded %1: %2 s")).arg(record_path_).arg(recorder_.seconds(), 0, 'f', 1);
+    if (recorder_.clipped() > 0) line += tr(", %1 samples clipped at full scale").arg(recorder_.clipped());
+    if (recorder_.full()) line += tr(", stopped growing at the WAV format's 4 GiB");
+    if (!record_error_.isEmpty()) line += tr(" (stopped: %1)").arg(record_error_);
+    record_label_->setText(line);
+}
+
 void PlainWindow::stop_all(const QString& why) {
+    stop_recording();
     runner_.reset();
     feed_.reset();
     if (input_) input_->stop();
@@ -299,6 +368,7 @@ void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverT
         panes_[static_cast<std::size_t>(i)].shown.clear();
         panes_[static_cast<std::size_t>(i)].text->clear();
     }
+    waterfall_->set_receiver_audio_floor(true);
     waterfall_->start(view_.columns * view_.bin_hz, view_.columns, std::nullopt, 0.0);
     waterfall_->set_absolute_axis(view_.center_audio_hz, tuning.lower_sideband ? tr("Audio frequency (kHz; lower sideband: RF falls to the right)")
                                                                               : tr("Audio frequency (kHz)"));
@@ -312,6 +382,7 @@ void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverT
     EngineConfig config = engine_config_for_decoder(decoder_name_);
     config.worker_threads = threads_;
     std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(tuning);
+    config.receiver_audio = true;  // the receiver's filter and AGC learned from the audio (EngineConfig::receiver_audio)
     (void)live;
     runner_ = std::make_unique<StreamRunner>(std::move(source), std::move(config), [feed](const Event& event) { feed->on_event(event); });
     update_panes();
@@ -343,6 +414,7 @@ void PlainWindow::track_clicked(std::uint32_t id) {
 
 void PlainWindow::on_tick() {
     ++ticks_;
+    if (recording()) update_recording_label();
     if (!runner_ || !feed_) return;
     const StreamStatus status = runner_->status();
     DisplayBatch batch = feed_->drain();
@@ -362,6 +434,11 @@ void PlainWindow::on_tick() {
         table_.end_of_stream();
         if (status.state == StreamStatus::State::Failed) {
             const QString why = QString::fromStdString(status.error);
+            if (recording()) {
+                // The device is gone: the recording ends here, its header finished, and says why.
+                stop_recording();
+                record_label_->setText(record_label_->text() + tr(" (stopped: the sound card failed: %1)").arg(why));
+            }
             if (input_) input_->stop();
             live_ = false;
             bar_->set_running(false);
@@ -381,9 +458,23 @@ void PlainWindow::on_tick() {
 
 void PlainWindow::update_panes() {
     if (panes_[0].automatic && panes_[0].automatic->isChecked()) {
-        if (const std::optional<std::uint32_t> id = auto_pick(table_, panes_[0].follow, pitch_engine_hz())) {
-            panes_[0].follow.follow(table_, *id);
-            panes_[0].shown.clear();
+        // On automatic the pane is the frequency's running text: a change of signal keeps what it showed (a QSO's turnover).
+        // A signal within kTurnoverHz of the followed one is the same QSO and goes on with its text (follow_on); one farther off is
+        // another conversation and starts the pane afresh (follow).
+        Pane& p0 = panes_[0];
+        std::optional<std::uint32_t> id = auto_pick(table_, p0.follow, pitch_engine_hz());
+        bool same_qso = false;
+        if (id && automation_.turnovers && p0.follow.active()) {
+            const auto row = table_.row_of(*id);
+            same_qso = row && std::abs(table_.rows()[*row].freq_hz - p0.follow.freq_hz()) <= kTurnoverHz;
+        }
+        if (!id && automation_.turnovers) {
+            id = turnover_pick(table_, p0.follow, pitch_engine_hz());
+            same_qso = id.has_value();
+        }
+        if (id) {
+            if (same_qso) p0.follow.follow_on(table_, *id); else p0.follow.follow(table_, *id);
+            p0.shown.clear();
         }
     }
     for (int i = 0; i < kMaxPlainPanes; ++i) {
@@ -478,7 +569,7 @@ void PlainWindow::write_report(const StreamStatus& status) {
     out << "window: plain decoder\n";
     out << "decoder: " << QString::fromStdString(decoder_name_) << "\n";
     out << "input: " << (capture_ ? QStringLiteral("receiver audio (sound card): %1").arg(device_) : QStringLiteral("receiver audio (file): %1").arg(QDir::toNativeSeparators(file_))) << "\n";
-    out << "receiver_passband_hz: " << tuning_.passband_lo_hz << "," << tuning_.passband_hi_hz << "\n";
+    out << "receiver_search_hz: " << tuning_.passband_lo_hz << "," << tuning_.passband_hi_hz << "\n";
     out << "receiver_pitch_hz: " << tuning_.pitch_hz << "\n";
     out << "receiver_sideband: " << (tuning_.lower_sideband ? "lsb" : "usb") << "\n";
     out << "receiver_dial_khz: " << (tuning_.dial_hz ? QString::number(*tuning_.dial_hz / 1000.0, 'f', 3) : QStringLiteral("none")) << "\n";
@@ -506,6 +597,7 @@ void PlainWindow::write_report(const StreamStatus& status) {
         out << "receiver_audio_clock_ppm: " << (ppm ? QString::number(*ppm, 'f', 1) : QStringLiteral("none")) << " over " << QString::number(delivery_clock_.span_s(), 'f', 1) << " s\n";
     }
     out << "problem: " << problem_ << "\n";
+    out << "recording: " << (record_path_.isEmpty() ? QStringLiteral("none") : recording_text()) << "\n";
     for (int i = 0; i < pane_count_; ++i) {
         const Pane& p = panes_[static_cast<std::size_t>(i)];
         if (!p.follow.active()) continue;
@@ -513,9 +605,11 @@ void PlainWindow::write_report(const StreamStatus& status) {
             << QString::number(p.follow.wpm(), 'f', 1) << " WPM: " << QString::fromStdString(p.follow.text()) << "\n";
     }
     for (const TrackRow& row : table_.retired())
-        out << "row " << row.id << " (ended) " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio: " << QString::fromStdString(row.text()) << "\n";
+        out << "row " << row.id << " (ended) " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio, "
+            << QString::number(row.wpm, 'f', 1) << " WPM: " << QString::fromStdString(row.text()) << "\n";
     for (const TrackRow& row : table_.rows())
-        out << "row " << row.id << " " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio: " << QString::fromStdString(row.text()) << "\n";
+        out << "row " << row.id << " " << QString::number(view_.audio_hz(row.freq_hz), 'f', 1) << " Hz audio, "
+            << QString::number(row.wpm, 'f', 1) << " WPM: " << QString::fromStdString(row.text()) << "\n";
 }
 
 }  // namespace kz4ap::app

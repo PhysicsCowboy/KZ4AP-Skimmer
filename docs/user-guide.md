@@ -29,7 +29,7 @@ the settings and the list.
 ## The window
 
 - **Waterfall.** The whole span of the recording or radio (on receiver audio,
-  the receiver's passband). A marker above it
+  100 to 3000 Hz of audio; see "Receiver audio"). A marker above it
   shows each signal the program is following. **Auto floor** holds the color
   scale's floor 5 dB below the median bin power; **Range** sets the scale's
   span in dB above the floor.
@@ -108,10 +108,11 @@ the sound device.
 
 The program also decodes a receiver's audio: what you hear from your own
 radio, taken into a sound card (its line out into the computer's line in), or a
-WAV file of it. The rows **Receiver audio (sound card)** and **Receiver's
-passband** set it up:
+WAV file of it. The row **Receiver audio (sound card)** and the row below it
+set it up:
 
-- **Device**: the sound input, by its name exactly as Windows lists it. **List
+- **Device**: the sound input your receiver's audio goes into (the line in
+  its line out feeds), by its name exactly as Windows lists it. **List
   devices** reads the system's list into the box; nothing is opened by
   listing. Two inputs of one name are listed as "NAME #1" and "NAME #2", in
   the system's order. With no name, nothing is opened: the program never takes the
@@ -120,22 +121,25 @@ passband** set it up:
 - **Channel**: *Left*, *Right* or *Both* (their mean). A K3's line out, for
   example, carries the main receiver on the left and the sub receiver on the
   right.
-- **Receiver's passband** (default 300 to 3000 Hz): the audio band the radio's
-  filter passes. The noise floor is measured inside it, so with a narrow CW
-  filter (500 Hz, say) set the passband to that filter's edges.
-- **CW pitch** (default 600 Hz): the tone a station on the dial frequency is
+- **Receiver's CW pitch** (default 600 Hz): the tone a station on the dial frequency is
   heard at. **Sideband**: *USB* (CW's usual) or *LSB* (CW reverse).
   **Dial**: the radio's dial frequency in kHz, typed in (radio control comes
   later); *unknown* leaves frequencies as audio tones.
 
-Press **Start receiver audio**. Every signal in the passband is decoded as on
-the SDR, and in skimmer mode its calls are listed at RF = dial + (audio −
-pitch) on USB, dial − (audio − pitch) on LSB. The waterfall shows the
-receiver's passband and 100 Hz beyond each edge, RF rising to the right on
-either sideband, in kHz when the dial is known (else in audio Hz, negated on
-LSB). A WAV file opened with **Open...**
-that has one channel is read as receiver audio with the same settings. A
-change of passband, pitch, sideband or dial starts the stream afresh. The line
+The receiver's filter is not a setting: the program learns it from the audio,
+as the noise level at each audio frequency, within a few seconds of the start
+(any filter, a 200 Hz CW filter or a 2.7 kHz SSB one), and follows the
+receiver's AGC as it moves that noise.
+
+Press **Start receiver audio**. Every signal from 100 to 3000 Hz of audio is
+decoded as on the SDR, and in skimmer mode its calls are listed at RF = dial +
+(audio − pitch) on USB, dial − (audio − pitch) on LSB. The waterfall shows
+those 100 to 3000 Hz and 100 Hz beyond, RF rising to the right on either
+sideband, in kHz when the dial is known (else in audio Hz, negated on LSB); its
+automatic color scale follows the noise inside the receiver's filter, so that a
+narrow filter's noise shows as texture and the rest stays dark. A WAV file
+opened with **Open...** that has one channel is read as receiver audio with the
+same settings. A change of pitch, sideband or dial starts the stream afresh. The line
 beside the button names the device, its channel and rate, and any audio lost
 because the computer fell behind (each gap 4 to 6 s).
 
@@ -156,22 +160,27 @@ ppm.
 Levels and SNRs on receiver audio are the receiver's, after its gain, filter and
 AGC: they are not comparable with the SDR's, even in the same bandwidth. dBFS is
 relative to the sound card's full scale (a full-scale sine reads 0 dBFS).
-Turn the radio's AGC off, or slow, if it can be.
+The radio's AGC may stay on (tested with a fast and a slow AGC on generated
+audio, and on a K3's fast AGC); the quieter the AGC keeps the noise behind a
+strong signal, the less a weak one beside it can be read.
 
 ## The plain decoder
 
 `kz4ap-skimmer --plain` (or **Plain decoder...** in the skimmer's window) opens
 a small window that only decodes: one to three signals of the receiver's audio
 as text, with no call list. Under the receiver-audio rows, a short waterfall
-shows the receiver's passband (100 Hz beyond each edge), audio frequency rising
+shows 100 to 3000 Hz of the audio (and 100 Hz beyond), audio frequency rising
 to the right on either sideband; under it, the text panes (**Signals**: 1, 2
 or 3).
 
 - The first pane, with **Nearest the pitch** ticked (the default), follows the
   live signal nearest the CW pitch, within 250 Hz, as a radio's own decoder
   does: tune a station to the pitch and its text appears. It moves to another
-  signal only when that one is more than 50 Hz nearer the pitch, or when its
-  own ends or leaves the 250 Hz.
+  signal when that one is more than 50 Hz nearer the pitch, when its own ends
+  or leaves the 250 Hz, or at a turnover: when another signal within the 250 Hz
+  has sent four characters since the followed one fell silent (the other
+  station of a QSO answering, a few Hz off). The text shown so far stays, so
+  the pane reads as the QSO went.
 - A click on a signal's marker on the waterfall puts that signal in the pane
   whose round button is set (and the next click in the next pane). A pane
   filled by hand stays on its signal; **Clear** empties it.
@@ -181,8 +190,17 @@ or 3).
 `kz4ap-skimmer --plain FILE.wav` decodes a WAV file of receiver audio as it
 plays in real time (its channel as the Channel box says; *Both* reads the left
 one, and a mono file its one channel whatever the box says); `--plain --sound-card --audio-device NAME` starts the sound card at once.
-A change of passband or sideband starts the stream afresh; the pitch and dial
+A change of sideband starts the stream afresh; the pitch and dial
 only move the first pane's aim and the labels.
+
+**Record receiver audio** writes the receiver's audio, as the sound card
+delivers it, to a WAV file (16-bit mono at the card's own rate) until pressed
+again (**Stop recording**) or receiver audio stops. It asks where to save it
+(by default `receiver-audio_DATE_TIMEZ.wav` in the last recording folder), and
+the status line shows the file's path and the audio's length in seconds while
+it records. It works only while receiver audio runs from the sound card; with
+none running it says so and records nothing. Such a file opens again with
+**Open WAV...**, to decode it as often as wanted, or to send.
 
 ## Spot server
 
@@ -304,7 +322,7 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--pitch HZ`, `--listen-width HZ`, `--volume DB` | Listening's pitch, filter width and volume. |
 | `--spot-server`, `--spot-port PORT`, `--spot-call CALL` | Start with the spot server on; its port and the call its spots carry. |
 | `--sound-card`, `--audio-device NAME`, `--audio-channel left\|right\|both` | Start receiver audio at once, from that sound input and channel (not with `--radio`: the skimmer's window runs one input at a time). |
-| `--passband-hz LO,HI`, `--pitch-hz HZ`, `--sideband usb\|lsb`, `--dial-khz KHZ` | The receiver's audio passband, CW pitch, sideband and dial frequency (0: unknown). |
+| `--pitch-hz HZ`, `--sideband usb\|lsb`, `--dial-khz KHZ` | The receiver's CW pitch, sideband and dial frequency (0: unknown). (`--passband-hz`, an older version's, is ignored: the filter is learned from the audio.) |
 | `--plain` | Open the plain decoder instead of the skimmer (with a WAV file of receiver audio, or `--sound-card`). |
 | `--fake-audio-input FILE.wav` | For tests: a WAV file stands in for the sound card (one device, named "WAV file (no sound device)"); no device is listed or opened. |
 | `--no-settings`, `--settings FILE` | Use no saved settings, or keep them in FILE. |
@@ -318,7 +336,7 @@ the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
 floor and range, Listen and its pitch, filter and volume, the spot server (on or
 off, its call, port and which calls), receiver audio's device,
-channel, passband, pitch, sideband and dial (the plain decoder saves these too
+channel, pitch, sideband and dial (the plain decoder saves these too
 when started as `--plain`), the window's size and
 layout, the tables' columns and sort, and the last recording folder. A saved list that is gone or refused leaves no
 list, and the Known calls line says why. The decoder and the threads are not

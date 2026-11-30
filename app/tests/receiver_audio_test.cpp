@@ -283,3 +283,65 @@ TEST(SoundCardHealth, WarnsOfSilenceZerosAndAGap) {
     ASSERT_EQ(lost.size(), 1u);
     EXPECT_NE(lost[0].find("about 1.00 s of audio lost (1.00 s in all)"), std::string::npos);
 }
+namespace {
+
+// Text for a track: one character a symbol, each 0.1 s long, the first starting at start_s.
+DecodedTextEvent sent(std::uint32_t id, double freq_hz, const std::string& text, double start_s) {
+    DecodedTextEvent e{id, freq_hz, {}, 20.0f, 1.0f};
+    double t = start_s;
+    for (const char c : text) {
+        e.chars.push_back(DecodedSymbol{std::string(1, c), 1.0f, t, t + 0.1});
+        t += 0.12;
+    }
+    return e;
+}
+
+}  // namespace
+
+// A QSO's turnover (turnover_pick, SignalFollow::follow_on): the followed station falls silent and the other, 40 Hz off, answers on its
+// own track; once that one has sent four characters after the followed one was last heard, the pane goes on with it, keeping its
+// text; when the first station comes back, only its new text is added.
+TEST(PlainDecoder, TheAutomaticPaneGoesOnWithTheOtherStationAtATurnover) {
+    TrackTable table;
+    SignalFollow follow;
+    table.apply(born(1, 610.0));
+    table.apply(born(2, 650.0));
+    table.apply(sent(1, 610.0, "CQ DE A", 2.0));
+    ASSERT_EQ(auto_pick(table, follow, 600.0), 1u);
+    ASSERT_TRUE(follow.follow(table, 1));
+    follow.update(table);
+    EXPECT_FALSE(turnover_pick(table, follow, 600.0));
+    table.apply(sent(2, 650.0, "A", 3.5));  // one character: not yet
+    follow.update(table);
+    EXPECT_FALSE(turnover_pick(table, follow, 600.0));
+    table.apply(sent(2, 650.0, "DEB", 3.62));  // four in all, after A was last heard (2.82 s)
+    follow.update(table);
+    ASSERT_EQ(turnover_pick(table, follow, 600.0), 2u);
+    ASSERT_TRUE(follow.follow_on(table, 2));
+    EXPECT_EQ(follow.text(), "CQ DE A ADEB");
+    EXPECT_EQ(follow.rows_followed(), 2u);
+    // Back to the first station: only what it sent since.
+    table.apply(sent(1, 610.0, "R", 6.0));
+    table.apply(sent(1, 610.0, "TU7", 6.12));
+    follow.update(table);
+    ASSERT_EQ(turnover_pick(table, follow, 600.0), 1u);
+    ASSERT_TRUE(follow.follow_on(table, 1));
+    EXPECT_EQ(follow.text(), "CQ DE A ADEB RTU7");
+    // Nothing followed: no turnover.
+    EXPECT_FALSE(turnover_pick(table, SignalFollow{}, 600.0));
+}
+
+// Another conversation 150 Hz from the followed one, within the pane's 250 Hz of the pitch, sends while the followed station is
+// silent: no turnover (kTurnoverHz), so its text is not spliced into the pane.
+TEST(PlainDecoder, AStationOfAnotherConversationIsNoTurnover) {
+    TrackTable table;
+    SignalFollow follow;
+    table.apply(born(1, 610.0));
+    table.apply(born(2, 760.0));
+    table.apply(sent(1, 610.0, "CQ DE A", 2.0));
+    ASSERT_TRUE(follow.follow(table, 1));
+    table.apply(sent(2, 760.0, "TEST DE ZZ ZZ", 4.0));
+    follow.update(table);
+    EXPECT_FALSE(turnover_pick(table, follow, 600.0));
+    EXPECT_EQ(follow.text(), "CQ DE A");
+}

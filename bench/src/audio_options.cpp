@@ -11,7 +11,7 @@ const char* const kAudioUsage =
     "  receiver audio (a one-channel WAV is read as receiver audio; docs/signal-processing.md, section 1):\n"
     "  --audio               read the recording as receiver audio whatever its channels\n"
     "  --audio-channel N     the channel read, 0 the first (left); implies --audio\n"
-    "  --passband-hz LO,HI   the receiver's audio passband, Hz (default 300,3000)\n"
+    "  --passband-hz LO,HI   the audio range searched, Hz (default 100,3000; the receiver's filter is learned from the audio)\n"
     "  --dial-khz KHZ        the radio's dial frequency, kHz: frequencies are then RF\n"
     "  --pitch-hz HZ         the CW pitch, the audio tone of a station on the dial frequency, Hz (default 600)\n"
     "  --sideband usb|lsb    the receiver's sideband (default usb)\n";
@@ -90,6 +90,7 @@ ReceiverTuning receiver_tuning(const AudioOptions& o) {
 
 void apply_audio_passband(EngineConfig& config, const AudioOptions& o) {
     std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(receiver_tuning(o));
+    config.receiver_audio = true;
 }
 
 std::optional<double> audio_center_hz(const AudioOptions& o) { return receiver_center_hz(receiver_tuning(o)); }
@@ -98,8 +99,8 @@ std::string describe_audio_input(const RecordingReader& reader, const AudioOptio
     char line[768];
     const std::optional<double> center = audio_center_hz(o);
     std::snprintf(line, sizeof line,
-                  "receiver audio: channel %d of %d at %d samples/s, analytic at %d complex samples/s; passband %.0f-%.0f Hz; %s; "
-                  "SNRs are receiver-audio values (dB re the detector's floor per bin within the passband; dBFS re the sound "
+                  "receiver audio: channel %d of %d at %d samples/s, analytic at %d complex samples/s; searched %.0f-%.0f Hz; %s; "
+                  "SNRs are receiver-audio values (dB re the noise floor learned per bin; dBFS re the sound "
                   "card's full scale, a full-scale sine 0 dBFS), not comparable with SDR I/Q",
                   reader.audio_channel(), reader.file_channels(), reader.file_rate(), reader.sample_rate(), o.passband_lo_hz,
                   o.passband_hi_hz,

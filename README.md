@@ -26,11 +26,13 @@ an I/Q recording or a live SDRplay radio (receive only).
   another computer, at this one's address), port 7300 (tick **Spot server**;
   see the [user guide](docs/user-guide.md#spot-server)).
 - **Receiver audio:** your own radio's audio through a sound card (or a WAV
-  file of it) decoded as well, every signal in its passband, calls at their RF
-  from the dial frequency you type in; and a small **plain decoder** window
-  (`--plain`) with the text of one to three signals, the first following the
-  signal at your CW pitch ([user guide](docs/user-guide.md#receiver-audio)).
-  Not yet tried on a real receiver.
+  file of it) decoded as well, every signal from 100 to 3000 Hz of audio, the
+  receiver's filter and AGC learned from the audio, calls at their RF from the
+  dial frequency you type in; and a small **plain decoder** window (`--plain`)
+  with the text of one to three signals, the first following the signal at
+  your CW pitch through a QSO's turnovers, and a button to record the
+  receiver's audio ([user guide](docs/user-guide.md#receiver-audio)). Tried on
+  one recording of a K3's audio.
 - Playback of I/Q recordings in WAV files.
 
 ## Building

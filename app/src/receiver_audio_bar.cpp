@@ -58,21 +58,7 @@ ReceiverAudioBar::ReceiverAudioBar(QMainWindow* window, std::function<std::vecto
     window->addToolBarBreak();
     QToolBar* radio = window->addToolBar(tr("Receiver"));
     radio->setMovable(false);
-    radio->addWidget(new QLabel(tr(" Receiver's passband: ")));
-    lo_ = new QSpinBox;
-    hi_ = new QSpinBox;
-    for (QSpinBox* box : {lo_, hi_}) {
-        box->setRange(0, 24000);
-        box->setSingleStep(50);
-        box->setSuffix(tr(" Hz"));
-        box->setKeyboardTracking(false);
-    }
-    lo_->setToolTip(tr("The audio passband's low edge, as the receiver's filter sets it: the noise floor is measured inside the passband"));
-    hi_->setToolTip(tr("The audio passband's high edge. A narrow CW filter: set the passband to it."));
-    radio->addWidget(lo_);
-    radio->addWidget(new QLabel(QStringLiteral(" - ")));
-    radio->addWidget(hi_);
-    radio->addWidget(new QLabel(tr("  CW pitch: ")));
+    radio->addWidget(new QLabel(tr(" Receiver's CW pitch: ")));
     pitch_ = new QSpinBox;
     pitch_->setRange(static_cast<int>(kMinRadioPitchHz), static_cast<int>(kMaxRadioPitchHz));
     pitch_->setSingleStep(10);
@@ -97,20 +83,16 @@ ReceiverAudioBar::ReceiverAudioBar(QMainWindow* window, std::function<std::vecto
     dial_->setToolTip(tr("The receiver's dial frequency, typed in (radio control comes later). Unknown: frequencies are the audio's."));
     radio->addWidget(dial_);
 
-    connect(lo_, &QSpinBox::valueChanged, this, &ReceiverAudioBar::passbandChanged);
-    connect(hi_, &QSpinBox::valueChanged, this, &ReceiverAudioBar::passbandChanged);
-    connect(sideband_, &QComboBox::currentIndexChanged, this, &ReceiverAudioBar::passbandChanged);
+    connect(sideband_, &QComboBox::currentIndexChanged, this, &ReceiverAudioBar::sidebandChanged);
     connect(pitch_, &QSpinBox::valueChanged, this, &ReceiverAudioBar::labelsChanged);
     connect(dial_, &QDoubleSpinBox::valueChanged, this, &ReceiverAudioBar::labelsChanged);
     set_running(false);
 }
 
 void ReceiverAudioBar::set_choices(const UserChoices& c) {
-    const QSignalBlocker b1(lo_), b2(hi_), b3(pitch_), b4(sideband_), b5(dial_);
+    const QSignalBlocker b3(pitch_), b4(sideband_), b5(dial_);
     device_->setEditText(QString::fromStdString(c.rx_device));
     channel_->setCurrentIndex(std::max(0, channel_->findData(c.rx_channel)));
-    lo_->setValue(static_cast<int>(std::lround(c.rx_passband_lo_hz)));
-    hi_->setValue(static_cast<int>(std::lround(c.rx_passband_hi_hz)));
     pitch_->setValue(static_cast<int>(std::lround(c.rx_pitch_hz)));
     sideband_->setCurrentIndex(c.rx_lower_sideband ? 1 : 0);
     dial_->setValue(c.rx_dial_khz);
@@ -119,8 +101,7 @@ void ReceiverAudioBar::set_choices(const UserChoices& c) {
 void ReceiverAudioBar::write_choices(UserChoices& c) const {
     c.rx_device = device_name();
     c.rx_channel = channel();
-    c.rx_passband_lo_hz = lo_->value();
-    c.rx_passband_hi_hz = hi_->value();
+
     c.rx_pitch_hz = pitch_->value();
     c.rx_lower_sideband = sideband_->currentIndex() == 1;
     c.rx_dial_khz = std::round(dial_->value() * 1000.0) / 1000.0;
@@ -131,9 +112,7 @@ std::string ReceiverAudioBar::device_name() const { return device_->currentText(
 int ReceiverAudioBar::channel() const { return channel_->currentData().toInt(); }
 
 ReceiverTuning ReceiverAudioBar::tuning() const {
-    ReceiverTuning t;
-    t.passband_lo_hz = lo_->value();
-    t.passband_hi_hz = hi_->value();
+    ReceiverTuning t;  // the search range its default (ReceiverTuning::passband_lo_hz)
     t.pitch_hz = pitch_->value();
     t.lower_sideband = sideband_->currentIndex() == 1;
     if (dial_->value() > 0.0) t.dial_hz = dial_->value() * 1000.0;

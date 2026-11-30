@@ -258,7 +258,7 @@ int main(int argc, char* argv[]) {
                                                   QStringLiteral("Its channel: left, right or both (their mean) (default: the saved one, else left)."),
                                                   QStringLiteral("channel"));
     const QCommandLineOption passband_option(QStringLiteral("passband-hz"),
-                                             QStringLiteral("The receiver's audio passband, Hz (default: the saved one, else 300,3000)."),
+                                             QStringLiteral("Refused: the receiver's filter is learned from its audio (an older version's option)."),
                                              QStringLiteral("LO,HI"));
     const QCommandLineOption radio_pitch_option(
         QStringLiteral("pitch-hz"),
@@ -278,8 +278,12 @@ int main(int argc, char* argv[]) {
         QStringLiteral("For tests: a WAV file stands in for the sound card, played in real time (or at --speed), its one device named "
                        "\"WAV file (no sound device)\". No sound device is listed or opened."),
         QStringLiteral("path"));
+    const QCommandLineOption no_turnover_option(
+        QStringLiteral("no-turnover"),
+        QStringLiteral("For measurements: the plain decoder's automatic pane without its QSO turnovers (a new signal starts it afresh, as "
+                       "before 2026-11-29)."));
     parser.addOptions({plain_option, sound_card_option, audio_device_option, audio_channel_option, passband_option, radio_pitch_option,
-                       sideband_option, dial_option, fake_audio_option});
+                       sideband_option, dial_option, fake_audio_option, no_turnover_option});
     parser.addOptions({decoder_option, speed_option, screenshot_option, screenshot_at_option, report_option,
                        quit_at_end_option, quit_at_option, transport_option, threads_option, decoded_option, calls_option, known_calls_option,
                        decoder_only_option, signed_only_option, radio_option,
@@ -396,16 +400,9 @@ int main(int argc, char* argv[]) {
         else if (v == QStringLiteral("both")) given.rx_channel = kz4ap::app::kAllChannels;
         else return usage_error(QStringLiteral("--audio-channel takes left, right or both, not %1").arg(v), quiet);
     }
-    if (parser.isSet(passband_option)) {
-        const QStringList parts = parser.value(passband_option).split(QLatin1Char(','));
-        bool ok_lo = false, ok_hi = false;
-        const double lo = parts.size() == 2 ? std::round(parts[0].toDouble(&ok_lo)) : 0.0;
-        const double hi = parts.size() == 2 ? std::round(parts[1].toDouble(&ok_hi)) : 0.0;
-        if (!ok_lo || !ok_hi || !(lo >= 0.0 && hi > lo && hi <= 24000.0))
-            return usage_error(QStringLiteral("--passband-hz takes LO,HI in Hz, 0 <= LO < HI <= 24000, not %1").arg(parser.value(passband_option)), quiet);
-        given.rx_passband_lo_hz = lo;
-        given.rx_passband_hi_hz = hi;
-    }
+    if (parser.isSet(passband_option))
+        return usage_error(QStringLiteral("--passband-hz is no longer taken: the receiver's filter is learned from its audio (the bench "
+                                          "and kz4ap-calls keep it to narrow the audio range searched)"), quiet);
     if (parser.isSet(radio_pitch_option)) {
         given.rx_pitch_hz = listen_number(radio_pitch_option, kz4ap::app::kMinRadioPitchHz, kz4ap::app::kMaxRadioPitchHz);
         if (!given.rx_pitch_hz) return usage_error(QStringLiteral("the receiver's pitch must be 100 to 3000 Hz, not %1").arg(parser.value(radio_pitch_option)), quiet);
@@ -492,6 +489,7 @@ int main(int argc, char* argv[]) {
         plain_automation.quit_at_end = automation.quit_at_end;
         plain_automation.quit_at_s = automation.quit_at_s;
         plain_automation.speed = startup.start.speed;
+        plain_automation.turnovers = !parser.isSet(no_turnover_option);
         kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backends);
         plain.show();
         if (!parser.positionalArguments().isEmpty()) {

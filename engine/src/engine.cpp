@@ -48,6 +48,9 @@ DetectorConfig detector_config(const EngineConfig& c) {
     d.hop = d.fft_size / 2;
     d.band_lo_hz = c.passband_lo_hz;
     d.band_hi_hz = c.passband_hi_hz;
+    // Receiver audio: a QSO's turnover on one track (DetectorConfig::turnover_jump_db). 6 dB re the track's level: heuristic, the 1 s
+    // average at the silent station's bin falls 6 dB in 1.4 s (10 log10(e) x t / 1 s, derived) while the answering one's rises.
+    if (c.receiver_audio && d.turnover_jump_db == 0.0f) d.turnover_jump_db = 6.0f;
     return d;
 }
 
@@ -203,6 +206,7 @@ Engine::Engine(const EngineConfig& config, EventBus& bus)
             throw std::invalid_argument("viterbi_genie needs oracle mode and one entry per oracle frequency");
         hiss_ = std::make_unique<viterbi::HissEstimator>(config_.sample_rate, config_.fft_size, config_.viterbi);
         hiss_->set_band(config_.passband_lo_hz, config_.passband_hi_hz);
+        if (config_.receiver_audio) hiss_->set_receiver_profile(config_.receiver_profile);
         std::vector<viterbi::ViterbiConfig> configs = {config_.viterbi};
         for (const viterbi::ViterbiGenie& genie : config_.viterbi_genie)
             configs.push_back(viterbi::with_genie(config_.viterbi, genie));
@@ -215,6 +219,7 @@ Engine::Engine(const EngineConfig& config, EventBus& bus)
         if (!config_.viterbi_genie.empty()) throw std::invalid_argument("viterbi_genie needs FrontEnd::Viterbi");
         hiss_ = std::make_unique<viterbi::HissEstimator>(config_.sample_rate, config_.fft_size, config_.segmental.model);
         hiss_->set_band(config_.passband_lo_hz, config_.passband_hi_hz);
+        if (config_.receiver_audio) hiss_->set_receiver_profile(config_.receiver_profile);
         segmental_shared_ = std::make_shared<const SegmentalShared>(
             config_.segmental, ChannelizerConfig{config_.sample_rate, config_.fft_size, config_.channel_bins,
                                                  config_.channel_cutoff_hz});
@@ -369,7 +374,10 @@ void Engine::process_hop(std::span<const Sample> hop) {
     };
     for (auto& frame : frames) {
         DetectorUpdate update;
-        if (!oracle_ && !detector_spectrum_) update = detector_.process(frame);
+        if (!oracle_ && !detector_spectrum_) {
+            if (config_.receiver_audio && hiss_) give_detector_floor();
+            update = detector_.process(frame);
+        }
         lap(stages_.detector_s);
         if (hiss_) hiss_->push(frame);  // the new decoder's hiss, before the frame moves on
         if (segmental_shared_) band_power_fs2_ = frame.power_fs2;
@@ -382,6 +390,7 @@ void Engine::process_hop(std::span<const Sample> hop) {
         apply(update);
     }
     for (const SpectrumFrame& frame : detector_frames) {
+        if (config_.receiver_audio && hiss_) give_detector_floor();
         const DetectorUpdate update = detector_.process(frame);
         lap(stages_.detector_s);
         apply(update);
@@ -407,6 +416,32 @@ void Engine::process_hop(std::span<const Sample> hop) {
     lap(stages_.publish_s);
     if (config_.judge_tracks && !oracle_) judge_channels(block.first_index);
     lap(stages_.lifecycle_s);
+}
+
+void Engine::give_detector_floor() {
+    // The hiss estimator's level per band bin (receiver profile), at least the bin's own floor c S(k) (so that a steady tone,
+    // whose own quantile reaches its power, opens no track: HissEstimator::own_floor_fs2), carried to the detector's bins.
+    hiss_->levels_fs2(band_floor_fs2_);
+    for (int k = hiss_->band_first(); k <= hiss_->band_last(); ++k)
+        band_floor_fs2_[static_cast<std::size_t>(k)] =
+            std::max(band_floor_fs2_[static_cast<std::size_t>(k)], hiss_->own_floor_fs2(k, band_floor_fs2_[static_cast<std::size_t>(k)]));
+    detector_floor_fs2_ = receiver_detector_floor(band_floor_fs2_, hiss_->band_first(), hiss_->band_last(),
+                                                  detector_spectrum_ ? config_.detector.fft_factor : 1);
+    detector_.set_floor_fs2(detector_floor_fs2_);
+}
+
+std::vector<double> receiver_detector_floor(const std::vector<double>& band_floor_fs2, int band_first, int band_last, int factor) {
+    const int n = static_cast<int>(band_floor_fs2.size());
+    if (n < 2 || factor < 1 || band_first < 0 || band_last >= n || band_last < band_first)
+        throw std::invalid_argument("receiver_detector_floor: a band of bins within the frame and a factor of at least 1");
+    const int nd = n * factor;
+    std::vector<double> out(static_cast<std::size_t>(nd));
+    for (int i = 0; i < nd; ++i) {
+        // Its band bin, clamped to the band: a detector bin beside the band's edge reads the edge's floor, never none.
+        const long k = std::clamp<long>(n / 2 + std::lround(static_cast<double>(i - nd / 2) / factor), band_first, band_last);
+        out[static_cast<std::size_t>(i)] = band_floor_fs2[static_cast<std::size_t>(k)] / factor;
+    }
+    return out;
 }
 
 void Engine::grant_replays() {
@@ -487,6 +522,7 @@ DecodeUpdate Engine::decode_block(std::uint32_t id, Channel& channel, const Chan
     if (tap_) tap_(ChannelBlock{id, first_index, block_center_hz, samples, channel.detector_freq_hz});
     // The new decoder: its N0, the hiss estimator's density at the bin this block was cut at, set before every block.
     if (hiss_) channel.decoder->set_noise_density_fs2_per_hz(hiss_->noise_density_fs2_per_hz(block_bin));
+
     // The band's pulses, the whole series held (a replay's past block reads its own time in it).
     if (blanker_) channel.decoder->set_impulse_series(blanker_->active() ? &blanker_->series() : nullptr);
     // What stands beside the channel now; a replay has no spectrum of its past.

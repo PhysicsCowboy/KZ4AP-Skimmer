@@ -58,6 +58,8 @@ public:
     void set_floor_dbfs(double floor_dbfs);
     void set_range_db(double range_db);
     void set_auto_floor(bool on);
+    // Receiver audio: the automatic floor follows the receiver's filter's noise (NoiseFloorTracker::set_receiver_audio).
+    void set_receiver_audio_floor(bool on) { floor_tracker_.set_receiver_audio(on); }
     const DbScale& scale() const { return scale_; }
 
     // A click picks the marker nearest to it across, within this, pixels (heuristic: the marker's triangle is 8 pixels wide).
