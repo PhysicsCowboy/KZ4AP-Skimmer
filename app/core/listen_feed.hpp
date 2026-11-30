@@ -3,7 +3,8 @@
 // audio to the output (the sound device's pull, or a file's timer: app/src/audio_output.hpp) at its own pace. The buffer absorbs the blocks' arrival in bursts: it starts
 // playing at kMarginS + kStartExtraS, refills after running dry (an underrun) with kMarginStepS more margin, and drops what it
 // held unused for kTrimWindowS (a source's clock faster than the device's, or a burst) down to the margin, with a cross-fade.
-// docs/signal-processing.md, section 12 and A.15.
+// The plain decoder's "Receiver audio" runs AudioPassThrough (the recording as it is) in the chain's place. docs/signal-processing.md,
+// section 12 and A.15.
 #pragma once
 
 #include "kz4ap/live_listen.hpp"
@@ -21,12 +22,19 @@
 
 namespace kz4ap::app {
 
+// What is heard: the followed signal through the CW receiver's chain (LiveListener: the skimmer's Listen, and the plain decoder's
+// "Followed signal"), or the receiver's audio itself (AudioPassThrough: the plain decoder's "Receiver audio", a WAV file of receiver
+// audio as recorded).
+enum class ListenSource { FollowedSignal, ReceiverAudio };
+
 // The listening controls (app_settings.hpp keeps them between runs).
 struct ListenSettings {
     bool on = false;
+    ListenSource source = ListenSource::FollowedSignal;
     double pitch_hz = 600.0;    // Hz
     double width_hz = 200.0;    // Hz, the CW filter's width at -6 dB re the passband
-    double volume_db = -10.0;   // dB re the AGC's level
+    double volume_db = -10.0;   // dB re the AGC's level (the followed signal)
+    double receiver_volume_db = 0.0;  // dB re the recording's own level (receiver audio), AudioPassThrough's range
 
     bool operator==(const ListenSettings&) const = default;
 };
@@ -46,6 +54,11 @@ struct ListenStats {
     double cpu_s = 0.0;              // the reader thread's CPU inside the chain, s (thread_cpu_precise_seconds)
     double stream_s = 0.0;           // stream the chain took, s
     bool out_of_band = false;
+    // The stream time the tap has read to, s: the end of the latest block (each block's first sample is IqTap's first_sample), moved
+    // back by a rewind. The audio heard is about latency_s() behind it.
+    double position_s = 0.0;
+    std::uint64_t jumps = 0;         // blocks that did not follow on from the one before (rewinds): the chain restarted at each
+    std::uint64_t clipped = 0;       // receiver audio's samples clipped at full scale (AudioPassThrough::clipped), this stream
     std::string error;               // why listening stopped, if it did
     // Latency from a block's first sample to the speaker, s: block_mean_s + dsp_delay_s + fill_mean_s + device_buffer_s.
     double latency_s() const { return block_mean_s + dsp_delay_s + fill_mean_s + device_buffer_s; }
@@ -91,12 +104,16 @@ public:
     // Fills `out` wholly: audio while the buffer plays, zeros otherwise. Returns how many samples were audio.
     std::size_t pull(std::span<float> out);
 
-    // The stream runner's reader thread (the tap).
-    void on_samples(std::span<const Sample> iq, int sample_rate) noexcept override;
+    // The stream runner's reader thread (the tap). A block that does not follow on from the one before (a rewind) empties the buffer
+    // and restarts the chain, as a new station does.
+    void on_samples(std::span<const Sample> iq, int sample_rate, std::uint64_t first_sample) noexcept override;
 
 private:
     bool expecting_locked() const { return settings_.on && realtime_ && output_rate_ > 0 && error_.empty(); }
     void trim_locked(std::size_t count);
+    // The reader thread: the followed signal's chain over one block, into out_. Throws as LiveListener does.
+    void push_followed(std::span<const Sample> iq, int sample_rate, int out_rate, const ListenSettings& s, std::optional<double> target,
+                       bool new_signal, std::uint64_t revision);
 
     mutable std::mutex mutex_;
     // Shared, under mutex_.
@@ -118,8 +135,10 @@ private:
     double pulled_ = 0.0;         // samples pulled while playing
     std::uint64_t blocks_ = 0;
     std::string error_;
+    std::optional<std::uint64_t> next_sample_;  // the stream index the next block should start at
     // The reader thread only.
     std::unique_ptr<LiveListener> listener_;
+    std::unique_ptr<AudioPassThrough> pass_;
     std::uint64_t applied_revision_ = 0;
     std::vector<float> out_;
 };

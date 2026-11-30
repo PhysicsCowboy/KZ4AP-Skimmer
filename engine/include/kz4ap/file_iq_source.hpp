@@ -94,10 +94,19 @@ public:
     void set_paused(bool paused) override;
     bool paused() const override;
     double speed() const override;
+    // Taken at the next read, which seeks the recording back (RecordingReader::seek: receiver audio's samples are those read before,
+    // to float rounding). The pace is unchanged: the samples read again take their time as the first reading did.
+    double rewind(double seconds) override;
+    double replay_behind_s() const override;
 
 private:
     RecordingReader reader_;  // read() only: the pipeline's thread
+    std::uint64_t start_ = 0;      // the stream's first sample in the recording
     std::uint64_t remaining_ = 0;  // samples from the stream's start to the recording's end
+    // Under mutex_: the stream index of the next sample read; the farthest read; samples still to move back at the next read.
+    std::uint64_t position_ = 0;
+    std::uint64_t farthest_ = 0;
+    std::uint64_t pending_back_ = 0;
     std::string description_;
     std::optional<double> center_hz_;
     CenterOrigin center_origin_ = CenterOrigin::Unknown;

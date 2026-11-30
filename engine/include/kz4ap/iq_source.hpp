@@ -26,6 +26,16 @@ public:
     virtual void set_paused(bool paused) = 0;
     virtual bool paused() const = 0;
     virtual double speed() const = 0;
+    // Moves the reading back by `seconds` of stream, clipped to the stream's start, so that those samples are read again (the plain
+    // decoder's Back 10 s). The reads then say where their samples lie (IqRead::first_sample), and the stream runner gives the engine
+    // only samples it has not had: the decoding holds until the reading is past where it was, and no text is decoded again.
+    // Returns the stream moved back, s; 0 from a source that cannot.
+    virtual double rewind(double seconds) {
+        (void)seconds;
+        return 0.0;
+    }
+    // How far the reading is behind the farthest it has read, s of stream: 0 unless rewound.
+    virtual double replay_behind_s() const { return 0.0; }
 };
 
 // Saving the raw I/Q of a live source (the project's WAV form). May be called from any thread but the source's driver's.
@@ -60,6 +70,9 @@ public:
 struct IqRead {
     std::size_t count = 0;       // samples written to the front of out
     bool end_of_stream = false;  // no sample will follow these; a live source that stays open never sets it
+    // The stream index of out[0] (0: the stream's first sample), from a source that can be rewound (PlaybackControl::rewind); none
+    // from one whose reads always follow on.
+    std::optional<std::uint64_t> first_sample = std::nullopt;
 };
 
 class IqSource {

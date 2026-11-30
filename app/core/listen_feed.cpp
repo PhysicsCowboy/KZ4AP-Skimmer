@@ -61,6 +61,7 @@ void ListenFeed::stream_started() {
     fill_weighted_ = 0.0;
     pulled_ = 0.0;
     blocks_ = 0;
+    next_sample_.reset();
 }
 
 ListenStats ListenFeed::stats() const {
@@ -171,7 +172,7 @@ std::size_t ListenFeed::pull(std::span<float> out) {
     return n;
 }
 
-void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcept {
+void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate, std::uint64_t first_sample) noexcept {
     ListenSettings s;
     std::optional<double> target;
     bool new_signal = false;
@@ -179,8 +180,19 @@ void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcep
     int out_rate = 0;
     {
         std::lock_guard lock(mutex_);
+        // Where the stream is, listening or not; a block that does not follow on (a rewind) starts the chain afresh.
+        const bool jump = next_sample_ && *next_sample_ != first_sample;
+        next_sample_ = first_sample + iq.size();
+        stats_.position_s = static_cast<double>(*next_sample_) / sample_rate;
+        if (jump) {
+            ++stats_.jumps;
+            new_signal_ = true;
+            buffer_.clear();
+            playing_ = false;
+        }
         if (!expecting_locked()) {
             listener_.reset();
+            pass_.reset();
             return;
         }
         s = settings_;
@@ -191,7 +203,57 @@ void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcep
         out_rate = output_rate_;
     }
     const double cpu_from = thread_cpu_precise_seconds();
+    double delay_s = 0.0;
+    bool out_of_band = false;
+    std::uint64_t clipped = 0;
     try {
+        if (s.source == ListenSource::ReceiverAudio) {
+            listener_.reset();
+            if (!pass_ || pass_->input_rate() != sample_rate || pass_->output_rate() != out_rate) {
+                pass_ = std::make_unique<AudioPassThrough>(sample_rate, out_rate, s.receiver_volume_db);
+                applied_revision_ = revision;
+            } else {
+                if (revision != applied_revision_) {
+                    pass_->set_gain_db(s.receiver_volume_db);
+                    applied_revision_ = revision;
+                }
+                if (new_signal) pass_->restart();
+            }
+            out_.clear();
+            pass_->push(iq, out_);
+            delay_s = pass_->delay_s();
+            clipped = pass_->clipped();
+        } else {
+            pass_.reset();
+            push_followed(iq, sample_rate, out_rate, s, target, new_signal, revision);
+            delay_s = listener_->delay_s();
+            out_of_band = listener_->out_of_band();
+        }
+    } catch (const std::exception& e) {
+        std::lock_guard lock(mutex_);
+        error_ = e.what();
+        buffer_.clear();
+        playing_ = false;
+        listener_.reset();
+        pass_.reset();
+        return;
+    }
+    const double cpu_s = thread_cpu_precise_seconds() - cpu_from;
+    std::lock_guard lock(mutex_);
+    buffer_.insert(buffer_.end(), out_.begin(), out_.end());
+    const auto most = static_cast<std::size_t>(kMaxFillS * out_rate);
+    if (buffer_.size() > most) buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(buffer_.size() - most));
+    stats_.cpu_s += cpu_s;
+    stats_.stream_s += static_cast<double>(iq.size()) / sample_rate;
+    ++blocks_;
+    stats_.dsp_delay_s = delay_s;
+    stats_.out_of_band = out_of_band;
+    stats_.clipped = clipped;
+}
+
+void ListenFeed::push_followed(std::span<const Sample> iq, int sample_rate, int out_rate, const ListenSettings& s,
+                               std::optional<double> target, bool new_signal, std::uint64_t revision) {
+    {
         if (!listener_ || listener_->config().input_rate != sample_rate || listener_->config().output_rate != out_rate) {
             LiveListenConfig c;
             c.input_rate = sample_rate;
@@ -211,24 +273,7 @@ void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcep
         listener_->tune(target, new_signal);
         out_.clear();
         listener_->push(iq, out_);
-    } catch (const std::exception& e) {
-        std::lock_guard lock(mutex_);
-        error_ = e.what();
-        buffer_.clear();
-        playing_ = false;
-        listener_.reset();
-        return;
     }
-    const double cpu_s = thread_cpu_precise_seconds() - cpu_from;
-    std::lock_guard lock(mutex_);
-    buffer_.insert(buffer_.end(), out_.begin(), out_.end());
-    const auto most = static_cast<std::size_t>(kMaxFillS * out_rate);
-    if (buffer_.size() > most) buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(buffer_.size() - most));
-    stats_.cpu_s += cpu_s;
-    stats_.stream_s += static_cast<double>(iq.size()) / sample_rate;
-    ++blocks_;
-    stats_.dsp_delay_s = listener_->delay_s();
-    stats_.out_of_band = listener_->out_of_band();
 }
 
 std::size_t pcm_bytes(PcmFormat format) {

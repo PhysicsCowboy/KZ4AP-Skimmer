@@ -320,4 +320,53 @@ void LiveListener::push(std::span<const Sample> iq, std::vector<float>& out) {
     }
 }
 
+namespace {
+
+void check_gain(double gain_db) {
+    if (!(gain_db >= AudioPassThrough::kMinGainDb && gain_db <= AudioPassThrough::kMaxGainDb))
+        throw std::invalid_argument("the volume must be -40 to +20 dB re the recording's level, not " + std::to_string(gain_db) + " dB");
+}
+
+}  // namespace
+
+AudioPassThrough::AudioPassThrough(int input_rate, int output_rate, double gain_db) : input_rate_(input_rate), output_rate_(output_rate) {
+    if (input_rate < 8000 || output_rate < 8000)
+        throw std::invalid_argument("listening needs input and output rates of at least 8000 samples/s");
+    check_gain(gain_db);
+    gain_ = db_to_amplitude(gain_db);
+    ramp_step_ = 1.0 / (LiveListener::kRampS * output_rate);
+    if (input_rate != output_rate) resampler_ = std::make_unique<RationalResampler>(input_rate, output_rate);
+}
+
+void AudioPassThrough::set_gain_db(double gain_db) {
+    check_gain(gain_db);
+    gain_ = db_to_amplitude(gain_db);
+}
+
+void AudioPassThrough::restart() {
+    level_ = 0.0;
+    if (resampler_) resampler_ = std::make_unique<RationalResampler>(input_rate_, output_rate_);
+}
+
+double AudioPassThrough::delay_s() const { return resampler_ ? resampler_->delay_s() : 0.0; }
+
+void AudioPassThrough::push(std::span<const Sample> x, std::vector<float>& out) {
+    std::span<const Sample> z = x;
+    if (resampler_) {
+        resampled_.clear();
+        resampler_->push(x, resampled_);
+        z = resampled_;
+    }
+    out.reserve(out.size() + z.size());
+    for (const Sample& s : z) {
+        // The level ramps linearly toward the gain, so that any change (a start, a restart, a new volume) takes at most kRampS.
+        const double step = ramp_step_ * std::max(gain_, level_);
+        if (level_ < gain_) level_ = std::min(gain_, level_ + step);
+        else if (level_ > gain_) level_ = std::max(gain_, level_ - step);
+        const double v = level_ * static_cast<double>(s.real());
+        if (std::abs(v) > 1.0) ++clipped_;
+        out.push_back(static_cast<float>(std::clamp(v, -1.0, 1.0)));
+    }
+}
+
 }  // namespace kz4ap

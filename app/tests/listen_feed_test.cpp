@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -49,7 +50,7 @@ struct Rig {
     }
     void block(std::size_t n = kBlock) {
         const std::vector<Sample> x = carrier(n, fed);
-        feed.on_samples(x, kIn);
+        feed.on_samples(x, kIn, fed);
         fed += n;
     }
     std::size_t pull(std::size_t n = kPull) {
@@ -158,6 +159,64 @@ TEST(ListenFeed, MakesNothingWithoutAnOutput) {
     r.block();
     EXPECT_EQ(r.feed.stats().stream_s, 0.0);
     EXPECT_FALSE(r.feed.stats().output_running);
+}
+
+// The plain decoder's "Receiver audio": the stream's real part at the volume re the recording's level, no AGC, no filter. At equal
+// rates (receiver audio's 48 kHz to a 48 kHz output) the samples played are exactly Re(x) x 10^(V/20) once the start's ramp is over.
+TEST(ListenFeed, PlaysReceiverAudioAsRecorded) {
+    ListenFeed feed;
+    ListenSettings s;
+    s.on = true;
+    s.source = ListenSource::ReceiverAudio;
+    s.receiver_volume_db = -6.0;
+    feed.set_settings(s);
+    feed.start_output(kOut, 0.01);
+    std::vector<Sample> x(kOut);  // 1 s of a real-looking signal at 48 kHz
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = Sample(static_cast<float>(0.3 * std::sin(2.0 * std::numbers::pi * 700.0 * static_cast<double>(i) / kOut)), 0.123f);
+    std::vector<float> all;
+    std::optional<std::size_t> lead;  // where the first pull with audio began: the stream's sample 0 plays there
+    for (std::size_t at = 0; at < x.size(); at += 960) {
+        feed.on_samples(std::span<const Sample>(x).subspan(at, 960), kOut, at);
+        std::vector<float> out(960);
+        if (feed.pull(out) > 0 && !lead) lead = all.size();
+        all.insert(all.end(), out.begin(), out.end());
+    }
+    // The buffer starts playing once it holds 60 ms (3 or 4 blocks of 20 ms, as the rounding falls).
+    ASSERT_TRUE(lead && *lead <= 3 * 960);
+    const double g = std::pow(10.0, -6.0 / 20.0);
+    const auto ramp = static_cast<std::size_t>(LiveListener::kRampS * kOut);
+    for (std::size_t i = ramp + 1; *lead + i < all.size(); ++i) ASSERT_NEAR(all[*lead + i], g * x[i].real(), 1e-6) << i;
+    const ListenStats stats = feed.stats();
+    EXPECT_DOUBLE_EQ(stats.dsp_delay_s, 0.0);
+    EXPECT_EQ(stats.clipped, 0u);
+    EXPECT_DOUBLE_EQ(stats.position_s, 1.0);
+}
+
+// The tap follows the stream's position, and a block that does not follow on (a rewind) is a jump: the buffer empties, the chain
+// starts afresh, the position goes back with it. Listening off, the position is still kept.
+TEST(ListenFeed, FollowsThePositionAndRestartsAtAJump) {
+    Rig r;
+    for (int i = 0; i < 10; ++i) {
+        r.block();
+        r.pull();
+    }
+    EXPECT_NEAR(r.feed.stats().position_s, 10.0 * kBlock / kIn, 1e-12);
+    EXPECT_EQ(r.feed.stats().jumps, 0u);
+    EXPECT_EQ(r.pull(), kPull);  // playing
+    r.fed -= 5 * kBlock;         // back 100 ms
+    r.block();
+    EXPECT_NEAR(r.feed.stats().position_s, 6.0 * kBlock / kIn, 1e-12);
+    EXPECT_EQ(r.feed.stats().jumps, 1u);
+    EXPECT_EQ(r.pull(), 0u);  // emptied: it waits for its margin again, which is no underrun
+    EXPECT_EQ(r.feed.stats().underruns, 0u);
+    for (int i = 0; i < 4; ++i) r.block();
+    EXPECT_EQ(r.pull(), kPull);
+    ListenSettings s = r.feed.settings();
+    s.on = false;
+    r.feed.set_settings(s);
+    r.block();
+    EXPECT_NEAR(r.feed.stats().position_s, 11.0 * kBlock / kIn, 1e-12);
 }
 
 // A width too wide for the pitch is refused by the engine: listening stops and says why, until the settings change.

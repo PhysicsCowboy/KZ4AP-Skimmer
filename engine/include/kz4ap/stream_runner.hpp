@@ -8,6 +8,7 @@
 #include "kz4ap/iq_source.hpp"
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -44,12 +45,13 @@ struct StreamStatus {
 // which calls the tap and queues the block for the engine's thread (at most 2 s of stream; past that the reader waits, and a live
 // source's ring takes the backlog as it does without a tap). The track budget counts the queue in a live source's backlog only: a
 // recording (a source with playback()) behind the engine just plays slower, as without a tap. The tap must be quick and must not
-// throw.
+// throw. After a rewind (PlaybackControl::rewind) the tap sees the samples read again, the engine does not.
 class IqTap {
 public:
     virtual ~IqTap() = default;
-    // sample_rate: the source's, samples/s.
-    virtual void on_samples(std::span<const Sample> iq, int sample_rate) noexcept = 0;
+    // sample_rate: the source's, samples/s; first_sample: the stream index of iq[0] (IqRead::first_sample, or the samples read before
+    // these from a source that does not say): a rewind shows as a first_sample below the end of the block before.
+    virtual void on_samples(std::span<const Sample> iq, int sample_rate, std::uint64_t first_sample) noexcept = 0;
 };
 
 class StreamRunner {

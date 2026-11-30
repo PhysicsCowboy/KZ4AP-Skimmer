@@ -257,6 +257,36 @@ TEST(FileIqSource, ReadsAWholeFileAsFastAsPossible) {
     std::filesystem::remove(path);
 }
 
+// Back 10 s's source side: a rewind takes effect at the next read, which reads the same samples again from the stream index it says;
+// the end comes once the reading has passed the end again; a rewind is clipped to the stream's start.
+TEST(FileIqSource, ARewindReadsTheSameSamplesAgain) {
+    const auto path = write_wav("kz4ap_file_iq_source_rewind.wav", 5000);
+    {
+        FileIqSource source(path, 1000.0 / 48000.0);  // the stream starts at the recording's sample 1000
+        source.set_speed(kAsFastAsPossible);
+        std::vector<Sample> first(4000);
+        IqRead r = source.read(std::span<Sample>(first).first(3000), 100ms);
+        ASSERT_EQ(r.count, 3000u);
+        EXPECT_EQ(r.first_sample, 0u);
+        EXPECT_DOUBLE_EQ(source.replay_behind_s(), 0.0);
+        EXPECT_DOUBLE_EQ(source.rewind(1000.0 / 48000.0), 1000.0 / 48000.0);
+        EXPECT_NEAR(source.replay_behind_s(), 1000.0 / 48000.0, 1e-12);
+        std::vector<Sample> again(4000);
+        r = source.read(again, 100ms);
+        ASSERT_EQ(r.count, 2000u);  // to the stream's end, 4000 samples
+        EXPECT_EQ(r.first_sample, 2000u);
+        EXPECT_TRUE(r.end_of_stream);
+        for (std::size_t i = 0; i < 1000; ++i) EXPECT_EQ(again[i], first[2000 + i]) << i;
+        EXPECT_DOUBLE_EQ(source.replay_behind_s(), 0.0);
+        // Back past the start: clipped to it.
+        EXPECT_DOUBLE_EQ(source.rewind(1.0), 4000.0 / 48000.0);
+        r = source.read(std::span<Sample>(again).first(10), 100ms);
+        EXPECT_EQ(r.first_sample, 0u);
+        EXPECT_FALSE(r.end_of_stream);
+    }
+    std::filesystem::remove(path);
+}
+
 TEST(FileIqSource, APausedReadTimesOutAndAnInterruptEndsTheWait) {
     const auto path = write_wav("kz4ap_file_iq_source_paused.wav", 5000);
     {
@@ -330,7 +360,7 @@ TEST(StreamRunner, ATapSeesEveryBlockAndChangesNoEvent) {
         std::vector<Sample> seen;
         std::vector<std::size_t> blocks;
         int rate = 0;
-        void on_samples(std::span<const Sample> iq, int sample_rate) noexcept override {
+        void on_samples(std::span<const Sample> iq, int sample_rate, std::uint64_t) noexcept override {
             seen.insert(seen.end(), iq.begin(), iq.end());
             blocks.push_back(iq.size());
             rate = sample_rate;
@@ -356,12 +386,91 @@ TEST(StreamRunner, ATapSeesEveryBlockAndChangesNoEvent) {
     EXPECT_EQ(tap->blocks.front(), 777u);
 }
 
+namespace {
+
+// A recording read in blocks of 4800 samples that, after `back_at` samples, goes back `back` samples once (as a rewind does) and reads
+// on to the end, each read saying where it lies.
+class RewindingSource final : public IqSource {
+public:
+    RewindingSource(std::vector<Sample> samples, std::size_t back_at, std::size_t back)
+        : samples_(std::move(samples)), back_at_(back_at), back_(back) {}
+    int sample_rate() const override { return static_cast<int>(kRate); }
+    std::string description() const override { return "rewinding"; }
+    IqRead read(std::span<Sample> out, std::chrono::milliseconds) override {
+        if (!rewound_ && next_ >= back_at_) {
+            next_ -= back_;
+            rewound_ = true;
+        }
+        const std::size_t first = next_;
+        const std::size_t n = std::min({out.size(), std::size_t{4800}, samples_.size() - next_});
+        std::copy_n(samples_.begin() + static_cast<std::ptrdiff_t>(next_), n, out.begin());
+        next_ += n;
+        return IqRead{n, next_ == samples_.size(), first};
+    }
+    void interrupt() override {}
+
+private:
+    std::vector<Sample> samples_;
+    std::size_t back_at_, back_;
+    std::size_t next_ = 0;
+    bool rewound_ = false;
+};
+
+}  // namespace
+
+// Back 10 s's runner side: samples read again after a rewind go to the tap, at their stream index, and not to the engine, whose text and
+// stream time are a direct run's; with or without a tap.
+TEST(StreamRunner, SamplesReadAgainReachTheTapButNotTheEngine) {
+    const std::vector<Sample> samples = test_band();
+    const auto expected = direct_text(samples, kDefaultDecoderName);
+    ASSERT_GT(samples.size(), 60000u);
+    struct Tap final : IqTap {
+        std::vector<std::pair<std::uint64_t, std::size_t>> blocks;  // (first sample, count)
+        std::vector<Sample> seen;
+        void on_samples(std::span<const Sample> iq, int, std::uint64_t first) noexcept override {
+            blocks.emplace_back(first, iq.size());
+            seen.insert(seen.end(), iq.begin(), iq.end());
+        }
+    };
+    for (const bool with_tap : {true, false}) {
+        auto tap = std::make_shared<Tap>();
+        std::mutex mutex;
+        std::map<std::uint32_t, std::string> text;
+        StreamRunner runner(std::make_unique<RewindingSource>(samples, 48000, 30000), engine_config_for_decoder(kDefaultDecoderName),
+                            [&](const Event& e) {
+                                if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
+                                    std::lock_guard lock(mutex);
+                                    for (const auto& c : d->chars) text[d->track_id] += c.text;
+                                }
+                            },
+                            with_tap ? std::shared_ptr<IqTap>(tap) : nullptr);
+        const StreamStatus status = wait_until_over(runner);
+        runner.stop();
+        EXPECT_EQ(status.state, StreamStatus::State::Finished);
+        EXPECT_EQ(text, expected) << with_tap;
+        EXPECT_DOUBLE_EQ(status.stream_s, static_cast<double>(samples.size()) / kRate) << with_tap;
+        if (!with_tap) continue;
+        // The tap saw the stream to 48 000, then from 18 000 again to the end, each block at its index.
+        ASSERT_EQ(tap->seen.size(), samples.size() + 30000);
+        std::uint64_t expect_first = 0;
+        std::size_t at = 0;
+        for (const auto& [first, count] : tap->blocks) {
+            if (expect_first == 48000) expect_first = 18000;
+            EXPECT_EQ(first, expect_first);
+            EXPECT_TRUE(std::equal(tap->seen.begin() + static_cast<std::ptrdiff_t>(at), tap->seen.begin() + static_cast<std::ptrdiff_t>(at + count),
+                                   samples.begin() + static_cast<std::ptrdiff_t>(first)));
+            expect_first = first + count;
+            at += count;
+        }
+    }
+}
+
 // With a tap the source is read on the reader's thread: its failure still ends the stream as Failed with its message, after the
 // blocks before it; stop() still ends a live stream; and the reader's CPU is in the status.
 TEST(StreamRunner, WithATapFailuresAndStopsAreAsWithout) {
     struct Count final : IqTap {
         std::atomic<std::size_t> samples{0};
-        void on_samples(std::span<const Sample> iq, int) noexcept override { samples += iq.size(); }
+        void on_samples(std::span<const Sample> iq, int, std::uint64_t) noexcept override { samples += iq.size(); }
     };
     auto tap = std::make_shared<Count>();
     StreamRunner failing(std::make_unique<MemorySource>(std::vector<Sample>(4096), 512, true), engine_config_for_decoder(kDefaultDecoderName),
@@ -455,7 +564,7 @@ private:
 };
 
 struct NoTap final : IqTap {
-    void on_samples(std::span<const Sample>, int) noexcept override {}
+    void on_samples(std::span<const Sample>, int, std::uint64_t) noexcept override {}
 };
 
 // slow_per_frame: the engine's thread waits that long at each spectrum frame (21.33 ms of stream at 48 kHz), so that it cannot keep
