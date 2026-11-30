@@ -33,7 +33,7 @@ def _report_value(lines, key: str):
     return None
 
 
-def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args: tuple = ()) -> dict:
+def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args: tuple = (), first_over: bool = True) -> dict:
     """The app's report on one recording, the pane's text scored; written to out/<name>.result.json. A stereo recording's channel
     (the manifest's "channel", left or right) is passed as --audio-channel."""
     if rec.get("channel") in ("left", "right"):
@@ -63,7 +63,8 @@ def run_one(rec: dict, suite: Path, app: Path, bench: Path, out: Path, app_args:
               "char_edits": signal["char_edits"],
               "cpu_ms_per_channel_s": _report_value(lines, "pipeline_cpu_ms_per_channel_s"),
               "channel_seconds": _report_value(lines, "channel_seconds"), "stream_s": _report_value(lines, "stream_s")}
-    result.update(_first_over(rec, suite, app, bench, out, app_args, env))
+    if first_over:  # word-gap-2: --no-first-over skips the second run (its fields then stay blank in the table)
+        result.update(_first_over(rec, suite, app, bench, out, app_args, env))
     (out / f"{rec['name']}.result.json").write_text(json.dumps(result) + "\n", encoding="utf-8")
     return result
 
@@ -124,13 +125,14 @@ def rescore_first(suite: Path, bench: Path, out: Path) -> None:
         path.write_text(json.dumps(result) + "\n", encoding="utf-8")
 
 
-def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str | None = None, app_args: tuple = ()) -> None:
+def run(suite: Path, app: Path, bench: Path, out: Path, jobs: int = 1, only: str | None = None, app_args: tuple = (),
+        first_over: bool = True) -> None:
     out.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((suite / "manifest.json").read_text(encoding="utf-8"))
     recs = [r for r in manifest["recordings"] if only is None or re.search(only, r["name"])]
     recs = [r for r in recs if (suite / r["wav"]).exists()]
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for r in pool.map(lambda rec: run_one(rec, suite, app, bench, out, app_args), recs):
+        for r in pool.map(lambda rec: run_one(rec, suite, app, bench, out, app_args, first_over), recs):
             print(f"{r['name']}: CER {r['edits'] / max(1, r['symbols']):.3f} ({r['edits']} of {r['symbols']}), "
                   f"{r['pane_wpm']:.1f} WPM shown")
 
@@ -178,7 +180,8 @@ def table(suite: Path, out: Path, csv_path: Path, build: str = "", append: bool 
             "symbols": int(r["symbols"]), "edits": int(r["edits"]),
             "cer": round(int(r["edits"]) / max(1, int(r["symbols"])), 4),
             "chars": int(r["chars"]), "char_edits": int(r["char_edits"]),
-            "first_over_symbols": int(r["first_over_symbols"]), "first_over_edits": int(r["first_over_edits"]),
+            "first_over_symbols": int(r["first_over_symbols"]) if "first_over_symbols" in r else "",
+            "first_over_edits": int(r["first_over_edits"]) if "first_over_edits" in r else "",
             "cpu_ms_per_channel_s": round(float(cpu), 2) if cpu not in (None, "none") else "",
             "channel_seconds": round(float(r["channel_seconds"]), 1) if r["channel_seconds"] else ""})
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -243,6 +246,7 @@ def main(argv=None) -> None:
     p.add_argument("--jobs", type=int, default=1)
     p.add_argument("--only")
     p.add_argument("--app-arg", action="append", default=[], help="an option passed to the app (repeatable), e.g. --no-turnover")
+    p.add_argument("--no-first-over", action="store_true", help="score the whole QSO only (no run stopped after the first over)")
     t = sub.add_parser("table")
     t.add_argument("--suite", type=Path, required=True)
     t.add_argument("--out", type=Path, required=True)
@@ -257,7 +261,7 @@ def main(argv=None) -> None:
     s.add_argument("--csv", type=Path, action="append", required=True)
     args = parser.parse_args(argv)
     if args.command == "run":
-        run(args.suite, args.app, args.bench, args.out, args.jobs, args.only, tuple(args.app_arg))
+        run(args.suite, args.app, args.bench, args.out, args.jobs, args.only, tuple(args.app_arg), not args.no_first_over)
     elif args.command == "rescore-first":
         rescore_first(args.suite, args.bench, args.out)
     elif args.command == "table":
