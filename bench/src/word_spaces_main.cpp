@@ -4,7 +4,8 @@
 // each track's text and symbols those the reader gives the whole list at once (the decoder reads it in pieces as it is published,
 // lookback_letters behind the newest change, so the two can differ where a boundary was settled early). Score the result with
 // kz4ap-bench --labels LABELS.json --score-decoded OUT.json.
-//   kz4ap-word-spaces IN.json OUT.json [--set NAME=VALUE ...]   (--set: a segmental setting, word_space_* as kz4ap-bench's)
+//   kz4ap-word-spaces IN.json OUT.json [--set NAME=VALUE ...] [--lm ROWS.txt]   (--set: a segmental setting, word_space_* as
+//   kz4ap-bench's; --lm: a model's rows from kz4ap-word-lm --rows in place of the compiled model)
 #include "viterbi_json.hpp"
 
 #include "kz4ap/segmental/config.hpp"
@@ -14,6 +15,8 @@
 
 #include <cstdio>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,9 +28,13 @@ int main(int argc, char** argv) {
     try {
         std::vector<std::string> files;
         SegmentalConfig config;
+        std::string lm_file;
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
-            if (a == "--set") {
+            if (a == "--lm") {
+                if (i + 1 >= argc) throw std::runtime_error("--lm needs a file");
+                lm_file = argv[++i];
+            } else if (a == "--set") {
                 if (i + 1 >= argc) throw std::runtime_error("--set needs NAME=VALUE");
                 bench::apply_segmental_setting(config, argv[++i]);
             } else if (!a.empty() && a[0] == '-') {
@@ -38,6 +45,14 @@ int main(int argc, char** argv) {
         }
         if (files.size() != 2) throw std::runtime_error("usage: kz4ap-word-spaces IN.json OUT.json [--set NAME=VALUE ...]");
         validate(config.word_space);
+        // --lm: a model's rows as plain text (kz4ap-word-lm --rows) in place of the compiled one, for comparing models.
+        std::unique_ptr<CharLm> lm;
+        if (!lm_file.empty()) {
+            std::ifstream f(lm_file, std::ios::binary);
+            if (!f) throw std::runtime_error("cannot open " + lm_file);
+            const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            lm = std::make_unique<CharLm>(CharLm::from_text(text));
+        }
         std::ifstream in(files[0]);
         if (!in) throw std::runtime_error("cannot open " + files[0]);
         nlohmann::json j = nlohmann::json::parse(in);
@@ -53,7 +68,7 @@ int main(int argc, char** argv) {
                 raw.push_back(std::move(d));
             }
             if (config.word_space.mode == 0) continue;
-            WordSpaceReader reader(config.word_space, CharLm::compiled());
+            WordSpaceReader reader(config.word_space, lm_file.empty() ? CharLm::compiled() : *lm);
             reader.update(raw, 0);
             std::string text;
             nlohmann::json symbols = nlohmann::json::array();

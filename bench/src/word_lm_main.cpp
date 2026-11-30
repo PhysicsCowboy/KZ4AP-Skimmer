@@ -42,6 +42,7 @@ struct Options {
     std::vector<int> cutoffs;  // per order from 2
     int holdout = 10;
     std::string out;
+    std::string rows;  // --rows: the rows as plain text (CharLm::from_text), for kz4ap-word-spaces --lm
     int min_letters = 40;
     double max_eit = 0.40;
     double max_single = 0.25;
@@ -281,6 +282,11 @@ int run(const Options& o) {
                 "(spaces added %ld, lost %ld)\n",
                 symbols, symbols ? nats / symbols : 0.0, symbols ? nats / symbols / std::log(2.0) : 0.0, boundaries,
                 boundaries ? static_cast<double>(right) / boundaries : 0.0, inserted, deleted);
+    if (!o.rows.empty()) {
+        std::ofstream rows_out(o.rows, std::ios::binary);
+        for (const CharLm::Row& r : rows) rows_out << r.ngram << '\t' << r.logp_millinats << '\t' << r.backoff_millinats << '\n';
+        std::printf("wrote %s\n", o.rows.c_str());
+    }
     if (o.out.empty()) return 0;
     std::ofstream out(o.out, std::ios::binary);
     if (!out) throw std::runtime_error("cannot write " + o.out);
@@ -341,6 +347,7 @@ int main(int argc, char** argv) {
                 while (std::getline(in, c, ',')) o.cutoffs.push_back(std::stoi(c));
             } else if (a == "--holdout") o.holdout = std::stoi(value());
             else if (a == "--out") o.out = value();
+            else if (a == "--rows") o.rows = value();
             else if (a == "--min-letters") o.min_letters = std::stoi(value());
             else if (a == "--max-eit") o.max_eit = std::stod(value());
             else if (a == "--max-single") o.max_single = std::stod(value());
