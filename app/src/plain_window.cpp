@@ -587,6 +587,16 @@ void PlainWindow::build_listen_controls() {
     listen_box_->setToolTip(tr("Hear the WAV file as it is decoded, through the default sound output, to compare your copy with the "
                                "text. Not for the sound card: there you hear the radio itself."));
     bar->addWidget(listen_box_);
+    // Pause and Back first, so that a narrow window keeps them in view.
+    pause_ = bar->addAction(tr("Pause"));
+    pause_->setShortcut(Qt::Key_Space);
+    pause_->setToolTip(tr("Stop the file: its audio and its decoding stop together; Resume goes on from there (Space)"));
+    connect(pause_, &QAction::triggered, this, [this] { set_paused(!paused()); });
+    back_ = bar->addAction(tr("Back 10 s"));
+    back_->setToolTip(tr("Hear the last 10 s of audio again. The decoding waits meanwhile and goes on where it was once the audio has "
+                         "caught up: the text already shown is not decoded again, and stays as it is."));
+    connect(back_, &QAction::triggered, this, [this] { back(); });
+    bar->addSeparator();
     listen_source_box_ = new QComboBox;
     listen_source_box_->addItem(tr("Receiver audio"), static_cast<int>(ListenSource::ReceiverAudio));
     listen_source_box_->addItem(tr("Followed signal"), static_cast<int>(ListenSource::FollowedSignal));
@@ -622,17 +632,12 @@ void PlainWindow::build_listen_controls() {
     width_box_->setToolTip(tr("The CW filter's width, between its points 6 dB below the passband (the skimmer's Listen filter)"));
     width_row->addWidget(width_box_);
     width_action_ = bar->addWidget(width);
-    bar->addSeparator();
-    pause_ = bar->addAction(tr("Pause"));
-    pause_->setShortcut(Qt::Key_Space);
-    pause_->setToolTip(tr("Stop the file: its audio and its decoding stop together; Resume goes on from there (Space)"));
-    connect(pause_, &QAction::triggered, this, [this] { set_paused(!paused()); });
-    back_ = bar->addAction(tr("Back 10 s"));
-    back_->setToolTip(tr("Hear the last 10 s of audio again. The decoding waits meanwhile and goes on where it was once the audio has "
-                         "caught up: the text already shown is not decoded again, and stays as it is."));
-    connect(back_, &QAction::triggered, this, [this] { back(); });
+    // What listening does now, first on the status line (its messages are too long for the row).
     listen_label_ = new QLabel;
-    bar->addWidget(listen_label_);
+    // At least about 45 characters' room, the rest of the line if there is more; hidden while it has nothing to say.
+    listen_label_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    listen_label_->setMinimumWidth(listen_label_->fontMetrics().horizontalAdvance(QString(45, QLatin1Char('n'))));
+    statusBar()->addWidget(listen_label_, 1);
 
     // The saved choices: the plain decoder's own (on, source, receiver audio's volume) and, for the followed signal, the skimmer's
     // Listen pitch, filter and volume (one chain, one set of settings).
@@ -800,19 +805,21 @@ void PlainWindow::update_listen_status() {
     if (listen_label_ == nullptr) return;
     const ListenStats s = listen_feed_->stats();
     const PlaybackControl* p = playback();
-    QString line;
+    // Short, on the status line beside the stream's; the whole story in the tooltip. Shown only while it has something to say.
+    QString line, more;
     if (!listen_box_->isChecked()) {
-        line = listen_problem_.isEmpty() ? tr("Listening off") : tr("<b>Listening stopped: %1</b>").arg(listen_problem_.toHtmlEscaped());
+        if (!listen_problem_.isEmpty()) line = tr("<b>Listening stopped: %1</b>").arg(listen_problem_.toHtmlEscaped());
     } else if (live_) {
-        line = tr("Listening is for a WAV file: on the sound card you hear the radio itself");
+        line = tr("Listening is for a WAV file");
+        more = tr("On the sound card you hear the radio itself.");
     } else if (p == nullptr) {
         line = tr("Open a WAV file to hear it");
     } else if (ended_) {
         line = tr("The file has ended");
     } else if (p->speed() != 1.0) {
-        line = tr("<b>Silent: a file is heard at 1x only, and this run plays it at %1</b> (--speed, or the skimmer's saved Speed; "
-                  "start with --speed 1)")
-                   .arg(std::isinf(p->speed()) ? tr("full speed") : tr("%1x").arg(p->speed()));
+        line = tr("<b>Silent: heard at 1x only (now %1)</b>").arg(std::isinf(p->speed()) ? tr("max") : tr("%1x").arg(p->speed()));
+        more = tr("A file is heard at 1x only. This run plays it at another speed (--speed, or else the skimmer's saved Speed): start "
+                  "with --speed 1.");
     } else if (p->paused()) {
         line = tr("Paused");
     } else if (!s.error.empty()) {
@@ -821,19 +828,26 @@ void PlainWindow::update_listen_status() {
         line = tr("Opening the sound output");
     } else {
         const double behind = replay_behind_s();
-        if (behind > 0.0) line = tr("Replaying: the audio is %1 s behind the decoding, which waits; ").arg(behind, 0, 'f', 1);
+        if (behind > 0.0) line = tr("Replaying, %1 s behind the decoding; ").arg(behind, 0, 'f', 1);
         if (listen_source() == ListenSource::ReceiverAudio) {
-            line += tr("hearing the file's audio");
-            if (s.clipped > 0) line += tr(" (%1 samples clipped at full scale: lower the volume)").arg(s.clipped);
+            line += tr("hearing the file");
+            if (s.clipped > 0) line += tr(", %1 samples clipped: lower the volume").arg(s.clipped);
         } else {
-            line += panes_[0].follow.active() ? tr("hearing the first pane's signal at %1 Hz").arg(pitch_box_->value())
+            line += panes_[0].follow.active() ? tr("hearing the first pane at %1 Hz").arg(pitch_box_->value())
                                               : tr("silent: the first pane follows no signal");
-            if (s.out_of_band) line += tr(" (outside the stream's band)");
+            if (s.out_of_band) line += tr(" (outside the band)");
         }
-        line += tr("; the sound %1 ms after the decoder reads it").arg(1000.0 * (s.dsp_delay_s + s.fill_mean_s + s.device_buffer_s), 0, 'f', 0);
+        const double way_s = s.dsp_delay_s + s.fill_mean_s + s.device_buffer_s;
+        line += tr("; sound %1 ms after decoding").arg(1000.0 * way_s, 0, 'f', 0);
+        more = tr("The sound reaches the speaker about %1 ms after the decoder reads it; a character's text comes later than its sound "
+                  "by the decoder's own delay (the user guide, \"The plain decoder\"). While replaying, the decoding waits.")
+                   .arg(1000.0 * way_s, 0, 'f', 0);
     }
-    listen_label_->setText(QStringLiteral(" ") + line);
-    listen_label_->setToolTip(listen_output_.isEmpty() ? QString() : tr("Playing to %1").arg(listen_output_));
+    listen_label_->setText(line.isEmpty() ? QString() : QStringLiteral(" ") + line);
+    listen_label_->setVisible(!line.isEmpty());
+    QString tip = more;
+    if (!listen_output_.isEmpty()) tip += (tip.isEmpty() ? QString() : QStringLiteral("\n")) + tr("Playing to %1").arg(listen_output_);
+    listen_label_->setToolTip(tip);
     const bool file_playing = p != nullptr && !ended_;
     pause_->setEnabled(file_playing);
     back_->setEnabled(file_playing && audio_ != nullptr);

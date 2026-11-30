@@ -200,7 +200,7 @@ output as it is decoded, and compare your copy with the text:
 - **Receiver audio** (the default): the file's audio as recorded, its channel
   as the Channel box says. The **Volume** is in dB relative to the file's own
   level: 0 dB plays it as recorded, −40 to +20 dB. Nothing louder than full
-  scale is played; if the volume pushes the audio past it, the line says how
+  scale is played; if the volume pushes the audio past it, the status line says how
   many samples were clipped.
 - **Followed signal**: the first pane's signal alone, through the same CW
   filter, pitch and automatic gain control as the skimmer's Listen (see
