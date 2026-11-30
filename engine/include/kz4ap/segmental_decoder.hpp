@@ -90,8 +90,10 @@ public:
     std::uint64_t impulse_blanked() const { return impulse_blanked_; }
 
     std::optional<KeyingEvidence> keying_evidence() const override;
-    // The list as it went out: the story's symbols, or with the error sign (SegmentalConfig::error_sign) the shown ones.
+    // The list as it went out: the story's symbols, with the error sign (SegmentalConfig::error_sign) the shown ones, and with the word
+    // spaces read again (SegmentalConfig::word_space) those spaced.
     std::span<const std::string> published_symbols() const override {
+        if (spaces_) return std::span<const std::string>(spaced_text_);
         return shared_->config.error_sign.min_dits > 0 ? std::span<const std::string>(shown_text_) : std::span<const std::string>(published_);
     }
     double block_envelope_fs2() const override { return block_envelope_fs2_; }
@@ -214,6 +216,12 @@ private:
     std::vector<std::string> shown_text_;          // its texts (published_symbols)
     std::vector<std::uint8_t> shown_levels_;       // its margins, as sent (confidence_level)
     std::vector<std::size_t> shown_end_;           // for each shown symbol, the raw symbol one past the last it stands for
+    // With the word spaces read again (SegmentalConfig::word_space; segmental/word_space.hpp): the reader, fed shown_'s symbols
+    // (signed_), and the consumer's list as sent, its texts and margins.
+    std::unique_ptr<segmental::WordSpaceReader> spaces_;
+    std::vector<DecodedSymbol> signed_;
+    std::vector<std::string> spaced_text_;
+    std::vector<std::uint8_t> spaced_levels_;
     double rate_;
     std::shared_ptr<const SegmentalShared> shared_;
     double n0_ = 0.0;

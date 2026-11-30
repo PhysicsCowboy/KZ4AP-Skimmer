@@ -36,6 +36,7 @@ set(KZ4AP_VITERBI_SOURCES
 # generated table (OmegaBarTable::compiled() is defined in the generated omega_bar_table.cpp itself).
 set(KZ4AP_GENERATED_SOURCES
   src/viterbi/omega_bar_table.cpp
+  src/segmental/word_lm_table.cpp
 )
 
 # Every engine source except the generated tables, as an object library; kz4ap_engine is it plus the generated tables.
@@ -77,6 +78,7 @@ add_library(kz4ap_engine_core OBJECT
   src/segmental/evidence.cpp
   src/segmental/fast_math.cpp
   src/segmental/search.cpp
+  src/segmental/word_space.cpp
   ${KZ4AP_BANK_SOURCES}
   ${KZ4AP_VITERBI_SOURCES}
 )
