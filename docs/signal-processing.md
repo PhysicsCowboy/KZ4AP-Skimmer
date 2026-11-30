@@ -7402,20 +7402,21 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
   for a live source only, the queue's: A.9b, "Budget"). The app always passes its tap, so every app run reads this way, listening
   on or off. The engine's time on a block never delays the audio while the engine keeps up, and its events are those of a direct
   run whatever the blocks (tested). An engine behind a recording at 1x plays it slower, as without a tap; the audio then has gaps
-  once the 2 s queue is full (measured below). With listening off, with no output running, or with a recording not at 1x or paused, the tap returns at once.
+  once the 2 s queue is full (measured below). With listening off, with no output running, or with a recording not at 1x or paused, the tap only notes the stream's position (below) and makes no audio.
   The plain decoder passes its tap for a WAV file only (on the sound card the operator hears his radio). Each block reaches the tap
   with its stream index (`IqTap::on_samples`'s first_sample: `IqRead::first_sample` from a file, else the samples read before), and
   `ListenFeed` keeps the position read to (`ListenStats::position_s`, s).
 - **Back 10 s** (the plain decoder; `PlaybackControl::rewind`, `FileIqSource`). The reading moves back by min(10 s, the stream read
-  so far) at the next read (`RecordingReader::seek`: receiver audio's analytic step starts over a little before, so the samples are
+  so far), taken by the read waiting or the next one (`RecordingReader::seek`: receiver audio's analytic step starts over a little before, so the samples are
   those read the first time to float rounding), at the same pace. The stream runner hands the engine only samples past those it has
   had: with D samples delivered, a block at stream index i of n samples gives it its last n − min(n, max(0, D − i)). So the decoding
   holds while the audio replays and goes on, sample-continuous, once the reading has passed D: no text is decoded twice and the
   engine's events are a direct run's (tested). `ListenFeed` takes a block whose first sample is not where the last ended for a jump:
-  the buffer is emptied (no underrun counted) and the chain starts afresh, as at a new station. 10 s is a heuristic: about a
+  the sound is cut with a fade (below, "The buffer") and the chain starts afresh, as at a new station. 10 s is a heuristic: about a
   call's exchange at 20 WPM, and the button repeats.
 - **Pause** (the plain decoder) is the file's (`PlaybackControl::set_paused`): no sample is read, so the engine and the tap stop
-  together; the feed is not realtime meanwhile, its buffer emptied, and the chain starts afresh on Resume.
+  together; the pause's start cuts the sound with a fade, the feed is not realtime meanwhile, and on Resume the chain starts afresh, its
+  output ramping in.
 - **The chain** (`LiveListener::push`), at input rate fs (192 000 samples/s by default), baseband rate f_b = 6000 samples/s
   (heuristic: holds the widest band, ±700 Hz, with room for the resamplers' transitions), output rate f_d (the device's; the file's
   48 000 samples/s), pitch p (default **600 Hz**, 200–1500 Hz; heuristic), width B (default **200 Hz**, 100–1000 Hz and B ≤ 2.5 p;
@@ -7504,7 +7505,10 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
   transient, a start under load, would otherwise keep the latency high for the session; 150 ms back to 30 ms in 80 s; tested). When the least fill
   over 2 s of audio pulled exceeds M + 40 ms, the fill is cut to M, the 2.5 ms after the cut cross-faded from the samples dropped
   into those kept (heuristics: a source's clock and the device's differ by tens of ppm, a few ms a minute; tested with a source 1%
-  fast: no underrun, 0.6 s dropped over 60 s). It holds at most 1 s.
+  fast: no underrun, 0.6 s dropped over 60 s). It holds at most 1 s. A cut (a pause's start, a rewind, a change of what is heard,
+  listening off) keeps the next 5 ms faded linearly to 0, w = (n − i − 0.5)/n over the n kept (`kFadeOutS`, heuristic: `kRampS`;
+  the trim's cross-fade into silence), drops the rest, counts no underrun and then waits for the margin again; the stream's end
+  plays the whole buffer out, its last 5 ms faded, before the plain decoder closes the output (`ListenFeed::finish`).
 - **The output** (`AudioOutput`, on a thread of its own). The device: Qt Multimedia's `QAudioSink` on the default output, its
   preferred format (else 48 kHz mono 16-bit), pull mode, a buffer of **40 ms** asked for (heuristic); every read is answered whole,
   the feed padding with zeros, the same sample in every channel; on Windows Qt's WASAPI backend (`QT_MEDIA_BACKEND=windows`). The
@@ -7563,10 +7567,11 @@ processing), `app/core/listen_feed.hpp` (the buffer), `app/src/audio_output.hpp`
 - An underrun is a hard gap, and a cut, though cross-faded, a small jump in the keying's timing; both are counted in the report.
 - The sound device has not been tried (it needs the owner's say): its own latency beyond the buffer it reports, and Qt's pull on
   WASAPI, are untested; the file output and the format conversion are tested.
-- A recording is heard at 1x only; faster playback is silent (in the plain decoder, which has no speed control, the run's
-  `--speed` or the skimmer's saved Speed: another than 1x opens no output).
-- A rewind or a pause's end empties the buffer: a gap of the refill (60 ms at the start's margin), its cut not faded. Back 10 s
-  after the file's end does nothing: the stream has finished and the file must be opened again.
+- A recording is heard at 1x only; faster playback is silent (in the plain decoder, which has no speed control, a `--speed`
+  other than 1x: it opens no output).
+- A rewind, a pause's start, a change of what is heard and listening off cut the sound: the next 5 ms play faded to 0, the rest
+  of the buffer is dropped, and the sound after it (a rewind's, a pause's end, which ramps in) waits for the buffer's margin, a
+  gap of about 60 ms. Back 10 s after the file's end does nothing: the stream has finished and the file must be opened again.
 - Receiver audio has no filter or AGC by design: what the file holds, hum and clicks included, is heard.
 - A source whose clock runs slower than the device's empties the buffer: at 50 ppm the fill falls 3 ms a minute, so the buffer
   (60 ms at the start) runs dry after about 15 to 20 min, then (each underrun adds 20 ms of margin and refills to margin + 30 ms)

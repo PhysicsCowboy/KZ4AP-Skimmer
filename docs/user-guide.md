@@ -222,10 +222,9 @@ The sound itself reaches the speaker about 0.1 s after the decoder reads it.
   Press it again to go further back.
 
 Listening is for a file only: on the sound card you hear your radio itself.
-A file is heard at 1x speed only. The plain decoder plays a file at the
-speed given with `--speed`, or else at the skimmer's saved Speed; at any
-other speed than 1x listening stays silent and says so (start with
-`--speed 1`). The sound device is opened only while Listen is ticked and a
+A file is heard at 1x speed only. The plain decoder plays a file at 1x
+unless `--speed` says otherwise; at any other speed listening stays silent
+and says so. The sound device is opened only while Listen is ticked and a
 file plays. `--listen` starts with Listen ticked; `--listen-wav FILE` writes
 what would play to a WAV file instead of the sound device.
 
@@ -374,8 +373,9 @@ floor and range, Listen and its pitch, filter and volume, the plain decoder's
 Listen (on or off, Receiver audio or Followed signal, and the receiver
 audio's volume), the spot server (on or
 off, its call, port and which calls), receiver audio's device,
-channel, pitch, sideband and dial (the plain decoder saves these too
-when started as `--plain`), the window's size and
+channel, pitch, sideband and dial (the plain decoder saves these and its
+Listen when started as `--plain`; one opened with the skimmer's **Plain
+decoder...** button saves nothing), the window's size and
 layout, the tables' columns and sort, and the last recording folder. A saved list that is gone or refused leaves no
 list, and the Known calls line says why. The decoder and the threads are not
 saved.
