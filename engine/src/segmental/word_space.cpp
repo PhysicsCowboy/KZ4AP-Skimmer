@@ -136,34 +136,25 @@ double GapFit::word_llr(double x) const {
     return (mu_word - mu_letter) * (2.0 * x - mu_letter - mu_word) / (2.0 * sigma * sigma);
 }
 
-GapFit fit_gaps(const WordSpaceRule& rule, std::span<const double> xs_in) {
+namespace {
+
+// One EM run of the mixture from (mu_l, mu_w); returns the fit and its log posterior (up to a constant).
+std::pair<GapFit, double> em(const WordSpaceRule& rule, const std::vector<double>& xs, double mu_l0, double mu_w0) {
     GapFit fit;
-    fit.sigma = fit.sigma_letter = fit.sigma_word = rule.sigma_prior;
-    fit.word_share = rule.share_prior;
-    if (xs_in.empty()) return fit;
-    std::vector<double> sorted(xs_in.begin(), xs_in.end());
-    std::sort(sorted.begin(), sorted.end());
-    const double q25 = sorted[(sorted.size() - 1) / 4];
-    fit.mu_letter = q25;
-    fit.mu_word = q25 + rule.ratio_prior;
-    // Gaps far outside both classes (a pause inside an over, two letters run together) are decided but not fitted: from ln(1/3.3)
-    // below the letter class's start to ln 3.3 above the word class's (heuristic).
-    std::vector<double> xs;
-    xs.reserve(sorted.size());
-    for (const double x : sorted)
-        if (x > q25 - 1.2 && x < q25 + rule.ratio_prior + 1.2) xs.push_back(x);
+    fit.mu_letter = mu_l0;
+    fit.mu_word = mu_w0;
     fit.gaps = static_cast<int>(xs.size());
-    if (xs.empty()) return fit;
     const double n = static_cast<double>(xs.size());
     const double s0 = rule.sigma_prior * rule.sigma_prior, nu0 = rule.sigma_prior_weight;
     const double c = 1.0 / (rule.ratio_prior_sigma * rule.ratio_prior_sigma);
+    const double v_lo = rule.sigma_min * rule.sigma_min, v_hi = rule.sigma_max * rule.sigma_max;
     double var_l = s0, var_w = s0, share = rule.share_prior;
     double n_l = n, n_w = 0.0;
+    std::vector<double> r(xs.size());
     for (int it = 0; it < rule.em_iterations; ++it) {
         double sw = 0.0, sxw = 0.0, sl = 0.0, sxl = 0.0;
-        std::vector<double> r(xs.size());
         for (std::size_t i = 0; i < xs.size(); ++i) {
-            const double dl = (xs[i] - fit.mu_letter), dw = (xs[i] - fit.mu_word);
+            const double dl = xs[i] - fit.mu_letter, dw = xs[i] - fit.mu_word;
             const double ll = std::log(1.0 - share) - 0.5 * std::log(var_l) - dl * dl / (2.0 * var_l);
             const double lw = std::log(share) - 0.5 * std::log(var_w) - dw * dw / (2.0 * var_w);
             r[i] = 1.0 / (1.0 + std::exp(ll - lw));
@@ -181,8 +172,8 @@ GapFit fit_gaps(const WordSpaceRule& rule, std::span<const double> xs_in) {
             ql += (1.0 - r[i]) * (xs[i] - m_l) * (xs[i] - m_l);
             qw += r[i] * (xs[i] - m_w) * (xs[i] - m_w);
         }
-        var_l = std::clamp((nu0 * s0 + ql) / (nu0 + sl), rule.sigma_min * rule.sigma_min, rule.sigma_max * rule.sigma_max);
-        var_w = std::clamp((nu0 * s0 + qw) / (nu0 + sw), rule.sigma_min * rule.sigma_min, rule.sigma_max * rule.sigma_max);
+        var_l = std::clamp((nu0 * s0 + ql) / (nu0 + sl), v_lo, v_hi);
+        var_w = std::clamp((nu0 * s0 + qw) / (nu0 + sw), v_lo, v_hi);
         // The means with the prior on their difference (MAP): minimize a (mu_l - m_l)^2 + b (mu_w - m_w)^2 + c (mu_w - mu_l - d0)^2.
         const double a = std::max(sl, 1e-6) / var_l, b = std::max(sw, 1e-6) / var_w, d0 = rule.ratio_prior;
         const double det = a * b + a * c + b * c;
@@ -202,7 +193,52 @@ GapFit fit_gaps(const WordSpaceRule& rule, std::span<const double> xs_in) {
     fit.sigma_word = std::sqrt(var_w);
     fit.sigma = std::clamp(std::sqrt((n_l * var_l + n_w * var_w) / std::max(n_l + n_w, 1e-9)), rule.sigma_min, rule.sigma_max);
     fit.word_share = share;
-    return fit;
+    // The log posterior: the mixture's likelihood, the prior on the ratio, on the share (Beta) and on each variance (scaled
+    // inverse chi-square, nu0 pseudo-gaps at s0).
+    double lp = 0.0;
+    for (const double x : xs) {
+        const double dl = x - fit.mu_letter, dw = x - fit.mu_word;
+        const double ll = std::log(1.0 - share) - 0.5 * std::log(var_l) - dl * dl / (2.0 * var_l);
+        const double lw = std::log(share) - 0.5 * std::log(var_w) - dw * dw / (2.0 * var_w);
+        lp += std::max(ll, lw) + std::log1p(std::exp(-std::fabs(ll - lw)));
+    }
+    const double dd = fit.mu_word - fit.mu_letter - rule.ratio_prior;
+    lp -= 0.5 * c * dd * dd;
+    lp += rule.share_prior_weight * (rule.share_prior * std::log(share) + (1.0 - rule.share_prior) * std::log(1.0 - share));
+    for (const double v : {var_l, var_w}) lp -= 0.5 * (nu0 + 2.0) * std::log(v) + 0.5 * nu0 * s0 / v;
+    return {fit, lp};
+}
+
+}  // namespace
+
+GapFit fit_gaps(const WordSpaceRule& rule, std::span<const double> xs_in) {
+    GapFit fit;
+    fit.sigma = fit.sigma_letter = fit.sigma_word = rule.sigma_prior;
+    fit.word_share = rule.share_prior;
+    if (xs_in.empty()) return fit;
+    std::vector<double> sorted(xs_in.begin(), xs_in.end());
+    std::sort(sorted.begin(), sorted.end());
+    const double q25 = sorted[(sorted.size() - 1) / 4];
+    const double q85 = sorted[(sorted.size() - 1) * 85 / 100];
+    fit.mu_letter = q25;
+    fit.mu_word = q25 + rule.ratio_prior;
+    // Gaps far outside both classes (a pause inside an over, two letters run together) are decided but not fitted: from ln(1/3.3)
+    // below the 25th percentile to ln 3.3 above the larger of the 85th and the standard word gap's place (heuristic).
+    std::vector<double> xs;
+    xs.reserve(sorted.size());
+    const double top = std::max(q25 + rule.ratio_prior, q85) + 1.2;
+    for (const double x : sorted)
+        if (x > q25 - 1.2 && x < top) xs.push_back(x);
+    fit.gaps = static_cast<int>(xs.size());
+    if (xs.empty()) return fit;
+    // Two starts, the word class at the standard ratio above the letter class's and at the 85th percentile (a sender whose word gaps
+    // stand farther out); the one with the higher posterior is kept (EM finds a local optimum).
+    auto best = em(rule, xs, q25, q25 + rule.ratio_prior);
+    if (q85 > q25 + rule.ratio_prior) {
+        const auto other = em(rule, xs, q25, q85);
+        if (other.second > best.second) best = other;
+    }
+    return best.first;
 }
 
 // --- The decision ---

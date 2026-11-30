@@ -50,6 +50,9 @@ struct PlainAutomation {
     // The automatic pane's turnovers (turnover_pick, follow_on); false (--no-turnover, for measurements) leaves the pane as before
     // rx-audio-2: a new signal starts it afresh.
     bool turnovers = true;
+    // The segmental decoder's word spaces read again (SegmentalConfig::word_space); false (--no-word-spaces, for measurements) sends
+    // the search's spaces, as before word-gap-2.
+    bool word_spaces = true;
     bool active() const { return !screenshot_path.isEmpty() || !report_path.isEmpty() || quit_at_end || quit_at_s; }
 };
 

@@ -384,6 +384,7 @@ void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverT
     std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(tuning);
     config.receiver_audio = true;  // the receiver's filter and AGC learned from the audio (EngineConfig::receiver_audio)
     (void)live;
+    if (!automation_.word_spaces) config.segmental.word_space.mode = 0;
     runner_ = std::make_unique<StreamRunner>(std::move(source), std::move(config), [feed](const Event& event) { feed->on_event(event); });
     update_panes();
 }
