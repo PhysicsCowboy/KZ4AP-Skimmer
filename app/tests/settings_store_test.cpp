@@ -139,7 +139,7 @@ TEST(SettingsStore, AFileEditedBadlyGivesTheDefaults) {
     const QString path = dir.filePath(QStringLiteral("settings.ini"));
     write_file(path, "[calls]\nmode=sideways\nknown=file\n[transport]\nspeed=3\n[radio]\nrate_hz=250000\nif_gain_reduction_db=x\n"
                      "[waterfall]\nauto_floor=maybe\nrange_db=500\n[spots]\non=yes\nport=99999\ncall=-#\n"
-                     "[plain_listen]\non=sure\nsource=both\nvolume_db=45\n");
+                     "[plain_listen]\non=sure\nsource=both\nreceiver_volume_db=45\n");
     const UserChoices c = SettingsStore(path).read_choices();
     EXPECT_EQ(c, UserChoices{});
 }

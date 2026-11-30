@@ -401,6 +401,7 @@ void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverT
     listen_new_signal_ = true;
     listen_row_.reset();
     text_lag_ = TextLagMeter{};
+    listen_tail_.invalidate();
     runner_ = std::make_unique<StreamRunner>(std::move(source), std::move(config), [feed](const Event& event) { feed->on_event(event); },
                                              live ? nullptr : listen_feed_);
     pause_->setText(tr("Pause"));
@@ -453,6 +454,12 @@ void PlainWindow::on_tick() {
     const bool ended = status.state == StreamStatus::State::Finished || status.state == StreamStatus::State::Failed;
     if (ended && !ended_) {
         ended_ = true;
+        if (audio_) {
+            // Its tail, then the device's own buffer and a tick's margin (kTickMs), before the output closes.
+            const double tail_s = listen_feed_->finish() + listen_feed_->stats().device_buffer_s;
+            listen_tail_ms_ = static_cast<qint64>(std::ceil(1000.0 * tail_s)) + kTickMs;
+            listen_tail_.start();
+        }
         table_.end_of_stream();
         if (status.state == StreamStatus::State::Failed) {
             const QString why = QString::fromStdString(status.error);
@@ -784,6 +791,8 @@ void PlainWindow::update_listen() {
         listen_new_signal_ = true;
         listen_settings_changed();
     } else if (audio_ && (!listen_box_->isChecked() || !file_playing)) {
+        // At the file's end the buffered tail plays out, faded (ListenFeed::finish), before the output closes.
+        if (listen_box_->isChecked() && ended_ && listen_tail_.isValid() && listen_tail_.elapsed() < listen_tail_ms_) return;
         close_output();
     }
     // A file is heard at 1x only, and not while paused.
@@ -818,8 +827,7 @@ void PlainWindow::update_listen_status() {
         line = tr("The file has ended");
     } else if (p->speed() != 1.0) {
         line = tr("<b>Silent: heard at 1x only (now %1)</b>").arg(std::isinf(p->speed()) ? tr("max") : tr("%1x").arg(p->speed()));
-        more = tr("A file is heard at 1x only. This run plays it at another speed (--speed, or else the skimmer's saved Speed): start "
-                  "with --speed 1.");
+        more = tr("A file is heard at 1x only. This run plays it at another speed (--speed): start without it, or with --speed 1.");
     } else if (p->paused()) {
         line = tr("Paused");
     } else if (!s.error.empty()) {
@@ -888,6 +896,7 @@ void PlainWindow::write_report(const StreamStatus& status) {
     out << "stream_s: " << status.stream_s << "\n";
     out << "wall_s: " << status.wall_s << "\n";
     out << "threads: " << threads_ << "\n";
+    out << "speed: " << automation_.speed << "\n";
     out << "channel_seconds: " << status.channel_seconds << "\n";
     out << "pipeline_thread_cpu_s: " << status.thread_cpu_s << "\n";
     out << "pipeline_cpu_ms_per_stream_s: "

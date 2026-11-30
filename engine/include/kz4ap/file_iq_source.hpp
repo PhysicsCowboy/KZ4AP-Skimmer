@@ -107,6 +107,7 @@ private:
     std::uint64_t position_ = 0;
     std::uint64_t farthest_ = 0;
     std::uint64_t pending_back_ = 0;
+    bool seek_pending_ = false;  // read() only: a rewind taken, the reader not yet moved to it
     std::string description_;
     std::optional<double> center_hz_;
     CenterOrigin center_origin_ = CenterOrigin::Unknown;

@@ -84,6 +84,10 @@ public:
     static constexpr double kTrimSlackS = 0.04;   // the least fill may exceed the margin by this much before it is dropped, s
     static constexpr double kCrossfadeS = 0.0025; // a drop's cross-fade, s
     static constexpr double kMaxFillS = 1.0;      // the buffer's capacity, s: past it the oldest audio goes
+    // A cut of what plays (a pause, a rewind, a change of what is heard, listening off) keeps the next kFadeOutS of the buffer,
+    // faded linearly to 0 (the trim's cross-fade into silence), and drops the rest, so that it makes no click; the stream's end
+    // (finish) plays the whole buffer out, its last kFadeOutS faded. Heuristic: LiveListener::kRampS, 3 cycles at 600 Hz.
+    static constexpr double kFadeOutS = 0.005;
 
     // The GUI's thread.
     void set_settings(const ListenSettings& settings);
@@ -92,6 +96,11 @@ public:
     void set_target(std::optional<double> freq_hz, bool new_signal);
     // False while a recording plays at another speed than 1x or is paused: no audio is made, and an empty buffer is no underrun.
     void set_realtime(bool realtime);
+    // The stream has ended: what the buffer holds plays out, its last kFadeOutS faded to 0. Returns how long that takes, s (the
+    // output may close after it and the device's own buffer).
+    double finish();
+    // Whether a faded tail is still playing.
+    bool fading() const;
     // A new stream: the buffer emptied and the stream's counts zeroed.
     void stream_started();
     ListenStats stats() const;
@@ -111,6 +120,9 @@ public:
 private:
     bool expecting_locked() const { return settings_.on && realtime_ && output_rate_ > 0 && error_.empty(); }
     void trim_locked(std::size_t count);
+    // The cut described at kFadeOutS (nothing to fade while the buffer is not playing: it is emptied); a tail already fading stays.
+    void fade_out_locked();
+    void clear_locked();
     // The reader thread: the followed signal's chain over one block, into out_. Throws as LiveListener does.
     void push_followed(std::span<const Sample> iq, int sample_rate, int out_rate, const ListenSettings& s, std::optional<double> target,
                        bool new_signal, std::uint64_t revision);
@@ -126,6 +138,7 @@ private:
     double device_buffer_s_ = 0.0;
     std::deque<float> buffer_;
     bool playing_ = false;
+    std::size_t tail_left_ = 0;  // samples of a faded tail still to play, at the buffer's front; then it waits for its margin again
     double margin_s_ = kMarginS;
     std::size_t window_pulled_ = 0;
     std::size_t quiet_pulled_ = 0;  // samples pulled since the last underrun (or the last step down, less kMarginQuietS)

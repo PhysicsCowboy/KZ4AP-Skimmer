@@ -106,18 +106,18 @@ IqRead FileIqSource::read(std::span<Sample> out, std::chrono::milliseconds timeo
     const std::uint64_t total = remaining_;
     std::size_t take = 0;
     std::uint64_t first = 0;
-    bool seek = false;
     {
         std::unique_lock lock(mutex_);
         pacer_.start(monotonic_s());
-        if (pending_back_ > 0) {
-            position_ -= std::min(position_, pending_back_);
-            pending_back_ = 0;
-            seek = true;
-        }
-        first = position_;
         for (;;) {
             if (interrupted_) return {};
+            // A rewind asked meanwhile, even while this read waits (paused): taken now, so that no block from before it goes out after
+            // it; the reader seeks before it next reads (seek_pending_ survives a read that times out).
+            if (pending_back_ > 0) {
+                position_ -= std::min(position_, pending_back_);
+                pending_back_ = 0;
+                seek_pending_ = true;
+            }
             const std::uint64_t remaining = total - std::min(total, position_);
             if (remaining == 0) return IqRead{0, true};
             const std::uint64_t most = std::min<std::uint64_t>(remaining, out.size());
@@ -125,6 +125,7 @@ IqRead FileIqSource::read(std::span<Sample> out, std::chrono::milliseconds timeo
             const std::uint64_t due = pacer_.available(monotonic_s());
             if (due >= wanted) {
                 take = static_cast<std::size_t>(std::min(most, due));
+                first = position_;
                 break;
             }
             const double wait_s = pacer_.seconds_until(wanted, monotonic_s());
@@ -138,7 +139,10 @@ IqRead FileIqSource::read(std::span<Sample> out, std::chrono::milliseconds timeo
     }
     // The file read is the slow part, and only this thread touches the reader (and position_); set_speed, set_paused and rewind do not
     // wait.
-    if (seek) reader_.seek(start_ + first);
+    if (seek_pending_) {
+        reader_.seek(start_ + first);
+        seek_pending_ = false;
+    }
     const std::size_t got = reader_.read(out.first(take));
     std::lock_guard lock(mutex_);
     pacer_.delivered(got);

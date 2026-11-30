@@ -208,7 +208,10 @@ TEST(ListenFeed, FollowsThePositionAndRestartsAtAJump) {
     r.block();
     EXPECT_NEAR(r.feed.stats().position_s, 6.0 * kBlock / kIn, 1e-12);
     EXPECT_EQ(r.feed.stats().jumps, 1u);
-    EXPECT_EQ(r.pull(), 0u);  // emptied: it waits for its margin again, which is no underrun
+    // Cut with a fade: the next 5 ms play, then it waits for its margin again, which is no underrun.
+    const auto fade = static_cast<std::size_t>(ListenFeed::kFadeOutS * kOut);
+    EXPECT_EQ(r.pull(), fade);
+    EXPECT_EQ(r.pull(), 0u);
     EXPECT_EQ(r.feed.stats().underruns, 0u);
     for (int i = 0; i < 4; ++i) r.block();
     EXPECT_EQ(r.pull(), kPull);
@@ -217,6 +220,47 @@ TEST(ListenFeed, FollowsThePositionAndRestartsAtAJump) {
     r.feed.set_settings(s);
     r.block();
     EXPECT_NEAR(r.feed.stats().position_s, 11.0 * kBlock / kIn, 1e-12);
+}
+
+// A cut never stops the sound mid-waveform: at a pause's start (and a rewind, a change of what is heard, listening off) the next
+// 5 ms play under a linear fade to 0 and the rest goes; at the stream's end the whole buffer plays out, its last 5 ms faded. Shown on
+// receiver audio at 48 kHz, where what plays is the stream itself: a 0.5 FS tone at 700 Hz.
+TEST(ListenFeed, CutsAndTheEndFadeOut) {
+    for (const bool at_end : {false, true}) {
+        ListenFeed feed;
+        ListenSettings s;
+        s.on = true;
+        s.source = ListenSource::ReceiverAudio;
+        feed.set_settings(s);
+        feed.start_output(kOut, 0.01);
+        std::vector<Sample> x(kOut / 2);
+        for (std::size_t i = 0; i < x.size(); ++i)
+            x[i] = Sample(static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * 700.0 * static_cast<double>(i) / kOut)), 0.0f);
+        for (std::size_t at = 0; at < 10 * 960; at += 960) {
+            feed.on_samples(std::span<const Sample>(x).subspan(at, 960), kOut, at);
+            std::vector<float> out(960);
+            feed.pull(out);
+        }
+        const auto fade = static_cast<std::size_t>(ListenFeed::kFadeOutS * kOut);
+        double tail_s = 0.0;
+        if (at_end) {
+            tail_s = feed.finish();
+            EXPECT_GT(tail_s, ListenFeed::kFadeOutS);  // the whole buffer, a margin's worth
+        } else {
+            feed.set_realtime(false);  // a pause's start
+        }
+        EXPECT_TRUE(feed.fading());
+        std::vector<float> out(kOut / 2, 1.0f);
+        const std::size_t played = feed.pull(out);
+        EXPECT_FALSE(feed.fading());
+        EXPECT_EQ(played, at_end ? static_cast<std::size_t>(std::lround(tail_s * kOut)) : fade);
+        // The last 5 ms played lie under the fade's envelope 0.5 (n - i - 0.5) / n, and end near 0; then silence.
+        for (std::size_t i = 0; i < fade; ++i)
+            EXPECT_LE(std::abs(out[played - fade + i]), 0.5f * (static_cast<float>(fade - i) - 0.5f) / static_cast<float>(fade) + 1e-6f) << i;
+        EXPECT_LT(std::abs(out[played - 1]), 0.5f / static_cast<float>(fade) + 1e-6f);
+        for (std::size_t i = played; i < out.size(); ++i) ASSERT_EQ(out[i], 0.0f) << i;
+        EXPECT_EQ(feed.stats().underruns, 0u);
+    }
 }
 
 // A width too wide for the pitch is refused by the engine: listening stops and says why, until the settings change.

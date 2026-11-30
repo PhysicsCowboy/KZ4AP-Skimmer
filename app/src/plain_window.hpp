@@ -92,7 +92,7 @@ public:
 
     // Listening to a WAV file as it is decoded (docs/user-guide.md, "The plain decoder"). Not for the sound card: the operator hears
     // his radio. The output (the default sound device, or automation's listen_wav_path) is open only while Listen is ticked and a
-    // file plays. The file is heard at 1x only: at another speed (--speed, or the skimmer's saved Speed) listening is refused, silent
+    // file plays. The file is heard at 1x only: at another speed (--speed; 1x unless it is given) listening is refused, silent
     // and saying so.
     void set_listening(bool on);
     bool listening() const;
@@ -201,6 +201,8 @@ private:
     QString listen_problem_;  // why listening last stopped by itself
     bool listen_new_signal_ = true;
     std::optional<std::uint32_t> listen_row_;  // the first pane's row last given to the feed
+    QElapsedTimer listen_tail_;  // since the file ended, while its faded tail plays (ListenFeed::finish)
+    qint64 listen_tail_ms_ = 0;  // how long the output stays open for it, ms
     double receiver_volume_db_ = 0.0;  // dB re the recording's level
     double followed_volume_db_ = -10.0;  // dB re the AGC's level
     QCheckBox* listen_box_ = nullptr;

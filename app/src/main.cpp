@@ -491,7 +491,8 @@ int main(int argc, char* argv[]) {
         plain_automation.report_path = automation.report_path;
         plain_automation.quit_at_end = automation.quit_at_end;
         plain_automation.quit_at_s = automation.quit_at_s;
-        plain_automation.speed = startup.start.speed;
+        // At 1x unless --speed is given, as the skimmer's Plain decoder... button opens it: not the skimmer's saved Speed.
+        plain_automation.speed = given.speed.value_or(1.0);
         plain_automation.turnovers = !parser.isSet(no_turnover_option);
         plain_automation.listen_wav_path = automation.listen_wav_path;
         kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backends);

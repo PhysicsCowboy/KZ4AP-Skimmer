@@ -287,6 +287,41 @@ TEST(FileIqSource, ARewindReadsTheSameSamplesAgain) {
     std::filesystem::remove(path);
 }
 
+// Two rewinds in a row, before the read that takes them, add up (clipped to the start), and so do two with a read between.
+TEST(FileIqSource, TwoRewindsInARowAddUp) {
+    const auto path = write_wav("kz4ap_file_iq_source_rewind2.wav", 5000);
+    {
+        FileIqSource source(path);
+        source.set_speed(kAsFastAsPossible);
+        std::vector<Sample> out(1000);
+        ASSERT_EQ(source.read(out, 100ms).count, 1000u);
+        ASSERT_EQ(source.read(out, 100ms).count, 1000u);  // read to 2000
+        EXPECT_DOUBLE_EQ(source.rewind(500.0 / 48000.0), 500.0 / 48000.0);
+        EXPECT_DOUBLE_EQ(source.rewind(700.0 / 48000.0), 700.0 / 48000.0);
+        EXPECT_NEAR(source.replay_behind_s(), 1200.0 / 48000.0, 1e-12);
+        EXPECT_DOUBLE_EQ(source.rewind(1.0), 800.0 / 48000.0);  // the rest, to the start
+        IqRead r = source.read(std::span<Sample>(out).first(100), 100ms);
+        EXPECT_EQ(r.first_sample, 0u);
+        EXPECT_DOUBLE_EQ(source.rewind(50.0 / 48000.0), 50.0 / 48000.0);
+        r = source.read(std::span<Sample>(out).first(100), 100ms);
+        EXPECT_EQ(r.first_sample, 50u);
+        EXPECT_NEAR(source.replay_behind_s(), 1850.0 / 48000.0, 1e-12);
+        // A rewind while paused, taken by a read that then times out: the next read still starts there, with the samples of there.
+        std::vector<Sample> before(100);
+        source.set_paused(true);
+        EXPECT_DOUBLE_EQ(source.rewind(100.0 / 48000.0), 100.0 / 48000.0);  // from 150 to 50
+        EXPECT_EQ(source.read(out, 20ms).count, 0u);
+        source.set_paused(false);
+        r = source.read(std::span<Sample>(out).first(100), 100ms);
+        EXPECT_EQ(r.first_sample, 50u);
+        FileIqSource fresh(path, 50.0 / 48000.0);
+        fresh.set_speed(kAsFastAsPossible);
+        ASSERT_EQ(fresh.read(before, 100ms).count, 100u);
+        for (std::size_t i = 0; i < 100; ++i) EXPECT_EQ(out[i], before[i]) << i;
+    }
+    std::filesystem::remove(path);
+}
+
 TEST(FileIqSource, APausedReadTimesOutAndAnInterruptEndsTheWait) {
     const auto path = write_wav("kz4ap_file_iq_source_paused.wav", 5000);
     {
