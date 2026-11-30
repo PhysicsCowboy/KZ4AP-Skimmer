@@ -72,9 +72,10 @@ private:
 struct WordSpaceRule {
     // 0: off (the search's spaces go out as they are); 1: read.
     int mode = 1;
-    // 1: the weight of the text model's ln P against the gaps' log-likelihood ratios. 1 takes both as the probabilities they are;
-    // 0 reads spaces from the gaps alone, with the class prior of the fit. Heuristic by measurement.
-    double lm_weight = 1.0;
+    // 1: the weight of the text model's ln P against the gaps' log-likelihood ratios. 1 would take both as the probabilities they
+    // are; 0 reads spaces from the gaps alone, with the class prior of the fit. 0.5: heuristic by measurement (word-gap-2: on the
+    // tuning material 0.5 read real-language QSOs best and cost random-letter text, where the model knows nothing, least).
+    double lm_weight = 0.5;
     // letters: how far back from the first letter that changed the boundaries are decided again. The text model looks back
     // order() - 1 symbols and a word rarely runs past 10 letters, so a boundary is settled once this many letters follow it.
     // Heuristic.
