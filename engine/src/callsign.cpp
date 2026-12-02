@@ -1225,6 +1225,7 @@ void CallSearch::apply(const TrackEvent& event) {
         tracks_[event.track.id] = std::move(t);
         return;
     }
+    track_ended_s_[event.track.id] = now_s_;  // its spans go keep after this (prune)
     const auto it = tracks_.find(event.track.id);
     if (it == tracks_.end()) return;
     read_track(it->second, true);
@@ -1428,8 +1429,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
                          (r.prefix_digit && config_.prefix_digit_form == 2.0) || (r.cw_word && config_.cw_word_form == 2.0);
     if (own_bar && !listed && config_.form_whole_words != 0.0 && r.reading != Reading::Whole && r.reading != Reading::Glued) return;
     if (only_tiny_pieces(r.base) && !(config_.tiny_points > 0.0)) return;
-    spans_[r.base].push_back(CallSpan{track.id, r.start_s, r.end_s, r.full});  // where it was read (reported_spans)
-    ++spans_version_;
+    spans_[r.base].spans.push_back(CallSpan{track.id, r.start_s, r.end_s, r.full});  // where it was read (take_span_changes)
+    spans_pending_.insert(r.base);
     auto [it, fresh] = candidates_.try_emplace(r.base);
     Candidate& c = it->second;
     if (fresh) {
@@ -2014,12 +2015,101 @@ void CallSearch::prune(double now_s) {
         if (!c.reported && now_s - c.last_s > keep) {
             index_remove(c.base);
             carrier_remove(c);
+            ungive_spans(c.base);
             spans_.erase(c.base);
             it = candidates_.erase(it);
         } else {
             ++it;
         }
     }
+    // The spans of a track ended as long ago go too, given or not (word-gap-2): the list's row has taken what it was given, and a
+    // reading there can no longer make a call (keep, as above). So the spans held follow the live tracks, not the session.
+    std::set<std::uint32_t> gone;
+    for (auto it = track_ended_s_.begin(); it != track_ended_s_.end();) {
+        if (now_s - it->second > keep) {
+            gone.insert(it->first);
+            it = track_ended_s_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (gone.empty()) return;
+    for (auto& [base, b] : spans_) {
+        std::size_t given = 0;
+        std::vector<CallSpan> kept;
+        kept.reserve(b.spans.size());
+        for (std::size_t i = 0; i < b.spans.size(); ++i) {
+            if (gone.count(b.spans[i].track_id) != 0) continue;
+            given += i < b.given;
+            kept.push_back(std::move(b.spans[i]));
+        }
+        b.spans = std::move(kept);
+        b.given = given;
+    }
+    for (const std::uint32_t id : gone) {
+        track_spans_.erase(id);
+        span_changed_.erase(id);
+    }
+}
+
+void CallSearch::ungive_spans(const std::string& base) {
+    if (given_bases_.erase(base) == 0) return;
+    const auto s = spans_.find(base);
+    if (s == spans_.end()) return;
+    std::set<std::uint32_t> tracks;
+    for (std::size_t i = 0; i < s->second.given && i < s->second.spans.size(); ++i) tracks.insert(s->second.spans[i].track_id);
+    for (const std::uint32_t id : tracks) {
+        const auto t = track_spans_.find(id);
+        if (t == track_spans_.end()) continue;
+        std::erase_if(t->second, [&](const std::pair<std::string, CallSpan>& p) { return p.first == base; });
+        span_changed_.insert(id);
+    }
+    s->second.given = 0;
+}
+
+std::vector<std::pair<std::uint32_t, std::vector<CallSpan>>> CallSearch::take_span_changes() {
+    const auto give = [&](const std::string& base) {
+        const auto s = spans_.find(base);
+        if (s == spans_.end()) return;
+        BaseSpans& b = s->second;
+        for (std::size_t i = b.given; i < b.spans.size(); ++i) {
+            track_spans_[b.spans[i].track_id].emplace_back(base, b.spans[i]);
+            span_changed_.insert(b.spans[i].track_id);
+        }
+        b.given = b.spans.size();
+        given_bases_.insert(base);
+    };
+    if (version_ != taken_version_) {
+        // The rows changed: a call taken back since lets its spans go from their tracks; one reported since gives all of its.
+        taken_version_ = version_;
+        std::set<std::string> now;
+        for (const CallRow& row : rows_) now.insert(row.base);
+        std::vector<std::string> withdrawn;
+        for (const std::string& base : given_bases_)
+            if (now.count(base) == 0) withdrawn.push_back(base);
+        for (const std::string& base : withdrawn) ungive_spans(base);
+        for (const std::string& base : now) give(base);
+    } else {
+        // Only new readings: those of the calls reported give their spans (work as the readings, not as the list).
+        for (const std::string& base : spans_pending_)
+            if (given_bases_.count(base) != 0) give(base);
+    }
+    spans_pending_.clear();
+    std::vector<std::pair<std::uint32_t, std::vector<CallSpan>>> out;
+    for (const std::uint32_t id : span_changed_) {
+        std::vector<CallSpan> spans;
+        if (const auto t = track_spans_.find(id); t != track_spans_.end())
+            for (const auto& p : t->second) spans.push_back(p.second);
+        out.emplace_back(id, std::move(spans));
+    }
+    span_changed_.clear();
+    return out;
+}
+
+std::size_t CallSearch::spans_held() const {
+    std::size_t n = 0;
+    for (const auto& [base, b] : spans_) n += b.spans.size();
+    return n;
 }
 
 void CallSearch::index_add(const std::string& base) {
@@ -2137,7 +2227,7 @@ namespace kz4ap::callsign {
 std::vector<CallSpan> CallSearch::reported_spans() const {
     std::vector<CallSpan> out;
     for (const CallRow& row : rows_)
-        if (const auto it = spans_.find(row.base); it != spans_.end()) out.insert(out.end(), it->second.begin(), it->second.end());
+        if (const auto it = spans_.find(row.base); it != spans_.end()) out.insert(out.end(), it->second.spans.begin(), it->second.spans.end());
     return out;
 }
 
@@ -2149,27 +2239,47 @@ CallWordEdits call_word_edits(std::span<const std::string> texts, std::span<cons
     e.space_before.assign(n, 0);
     if (spans.empty() || starts.size() < n || ends.size() < n) return e;
     constexpr double kTolS = 0.001;  // the times as a log or a store writes them, to 1 ms
+    // The symbols other than spaces, in order, with their starts: a list's letters come in time order (its untimed spaces, 0 s, are
+    // left out), so a span's are found by bisection, O(log n) a span after O(n) once. Where they are not in order, every one is looked at.
+    std::vector<std::size_t> all;
+    std::vector<double> all_starts;
+    all.reserve(n);
+    all_starts.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
+        if (texts[i] != " ") {
+            all.push_back(i);
+            all_starts.push_back(starts[i]);
+        }
+    const bool ordered = std::is_sorted(all_starts.begin(), all_starts.end());
     std::vector<std::size_t> letters;
     std::vector<char> joined(n, 0);  // a space a span keeps out: a drop wins over another span's edge
     std::vector<char> inside(n, 0);  // a letter after a call's first: no other span may put a space before it
     std::string concat;
     std::vector<std::size_t> owner;  // for each byte of concat, its letter's place in `letters`
     for (const CallSpan& span : spans) {
-        // The symbols other than spaces within the span's times (a list's untimed spaces, 0 s, are not in time order: every symbol is
-        // looked at).
         letters.clear();
-        for (std::size_t i = 0; i < n; ++i)
-            if (texts[i] != " " && starts[i] >= span.start_s - kTolS && ends[i] <= span.end_s + kTolS) letters.push_back(i);
+        const std::size_t first =
+            ordered ? static_cast<std::size_t>(std::lower_bound(all_starts.begin(), all_starts.end(), span.start_s - kTolS) - all_starts.begin()) : 0;
+        for (std::size_t q = first; q < all.size(); ++q) {
+            if (ordered && all_starts[q] > span.end_s + kTolS) break;
+            const std::size_t i = all[q];
+            if (starts[i] >= span.start_s - kTolS && ends[i] <= span.end_s + kTolS) letters.push_back(i);
+        }
         concat.clear();
         owner.clear();
         for (std::size_t q = 0; q < letters.size(); ++q) {
             concat += texts[letters[q]];
             owner.insert(owner.end(), texts[letters[q]].size(), q);
         }
-        const std::size_t at = span.call.empty() ? std::string::npos : concat.find(span.call);
-        // The call must begin and end on symbol boundaries.
-        if (at == std::string::npos || (at > 0 && owner[at - 1] == owner[at]) ||
-            (at + span.call.size() < concat.size() && owner[at + span.call.size() - 1] == owner[at + span.call.size()])) {
+        // The first occurrence of the call that begins and ends on symbol boundaries.
+        std::size_t at = std::string::npos;
+        if (!span.call.empty()) {
+            for (std::size_t from = 0; (at = concat.find(span.call, from)) != std::string::npos; from = at + 1) {
+                const std::size_t end = at + span.call.size();
+                if ((at == 0 || owner[at - 1] != owner[at]) && (end == concat.size() || owner[end - 1] != owner[end])) break;
+            }
+        }
+        if (at == std::string::npos) {
             ++e.skipped;
             continue;
         }

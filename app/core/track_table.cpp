@@ -65,7 +65,7 @@ void shown(const TrackRow& row, std::size_t first, Add add) {
         for (std::size_t i = first; i < row.symbols.size(); ++i) rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
         return;
     }
-    const callsign::CallWordEdits e = callsign::call_word_edits(row.symbols, row.starts, row.ends, row.call_spans);
+    const callsign::CallWordEdits& e = *row.call_edits();
     bool after_space = true;
     for (std::size_t i = first; i < row.symbols.size(); ++i) {
         if (e.drop[i]) continue;
@@ -142,15 +142,37 @@ std::vector<TrackRow::Timed> TrackRow::whole_shown() const {
         out.push_back(std::move(t));
     };
     Shown<decltype(add)> rule(add);
-    stored.for_each([&](std::string_view s, std::size_t j) { rule.feed(s, (stored.flags(j) & SymbolStore::kLeftOut) != 0, j); });
-    // The vectors' symbols with the row's call spans applied, as shown() applies them; the store's as they were stored.
-    const callsign::CallWordEdits e = call_spans.empty() ? callsign::CallWordEdits{} : callsign::call_word_edits(symbols, starts, ends, call_spans);
-    bool after_space = true;
+    if (call_spans.empty()) {
+        stored.for_each([&](std::string_view s, std::size_t j) { rule.feed(s, (stored.flags(j) & SymbolStore::kLeftOut) != 0, j); });
+        for (std::size_t i = 0; i < symbols.size(); ++i) rule.feed(symbols[i], i < left_out.size() && left_out[i], n + i);
+        return out;
+    }
+    // The call spans over the whole row, the store's head as well as the vectors (its times to 1 ms, as call_word_edits allows), so
+    // that a call in the head or across the boundary is whole in the file too.
+    std::vector<std::string> texts;
+    std::vector<double> st, en;
+    std::vector<char> out_left;
+    texts.reserve(n + symbols.size());
+    stored.for_each([&](std::string_view s, std::size_t j) {
+        const bool timed = (stored.flags(j) & SymbolStore::kUntimed) == 0;
+        texts.emplace_back(s);
+        st.push_back(timed ? stored.start_s(j) : 0.0);
+        en.push_back(timed ? stored.end_s(j) : 0.0);
+        out_left.push_back((stored.flags(j) & SymbolStore::kLeftOut) != 0);
+    });
     for (std::size_t i = 0; i < symbols.size(); ++i) {
-        if (e.any() && e.drop[i]) continue;
-        if (e.any() && e.space_before[i] && !after_space) rule.feed(" ", false, kAdded);
-        rule.feed(symbols[i], i < left_out.size() && left_out[i], n + i);
-        after_space = symbols[i] == " ";
+        texts.push_back(symbols[i]);
+        st.push_back(i < starts.size() ? starts[i] : 0.0);
+        en.push_back(i < ends.size() ? ends[i] : 0.0);
+        out_left.push_back(i < left_out.size() && left_out[i]);
+    }
+    const callsign::CallWordEdits e = callsign::call_word_edits(texts, st, en, call_spans);
+    bool after_space = true;
+    for (std::size_t w = 0; w < texts.size(); ++w) {
+        if (e.drop[w]) continue;
+        if (e.space_before[w] && !after_space) rule.feed(" ", false, kAdded);
+        rule.feed(texts[w], out_left[w] != 0, w);
+        after_space = texts[w] == " ";
     }
     return out;
 }
@@ -450,25 +472,37 @@ std::optional<std::size_t> TrackTable::row_of(std::uint32_t id) const {
 
 void TrackTable::restore_order() { std::sort(rows_.begin(), rows_.end(), lower); }
 
-void TrackTable::set_call_spans(const std::vector<callsign::CallSpan>& spans) {
-    // Each row takes the spans on its own tracks; a row whose spans changed is repainted (its revision moves).
-    const auto give = [&](std::vector<TrackRow>& rows) {
-        for (TrackRow& r : rows) {
-            std::vector<callsign::CallSpan> mine;
-            for (const callsign::CallSpan& s : spans)
-                if (std::find(r.track_ids.begin(), r.track_ids.end(), s.track_id) != r.track_ids.end()) mine.push_back(s);
-            const auto same = [](const callsign::CallSpan& a, const callsign::CallSpan& b) {
-                return a.track_id == b.track_id && a.start_s == b.start_s && a.end_s == b.end_s && a.call == b.call;
-            };
-            if (mine.size() == r.call_spans.size() && std::equal(mine.begin(), mine.end(), r.call_spans.begin(), same)) continue;
-            r.call_spans = std::move(mine);
-            ++r.revision;
-        }
-    };
-    give(rows_);
-    give(hidden_);
-    give(retired_);
-    give(retired_hidden_);
+const callsign::CallWordEdits* TrackRow::call_edits() const {
+    if (call_spans.empty()) return nullptr;
+    if (edits_revision != revision || edits_size != symbols.size()) {
+        edits = callsign::call_word_edits(symbols, starts, ends, call_spans);
+        edits_revision = revision;
+        edits_size = symbols.size();
+    }
+    return &edits;
+}
+
+void TrackTable::set_call_spans_of(std::uint32_t track_id, std::vector<callsign::CallSpan> spans) {
+    // The row holding the track: listed or hidden (live or lately ended), else the latest retired one (kept for --report and
+    // --decoded). Its spans of other tracks stay; its revision moves, so the list repaints it once.
+    const auto holds = [&](const TrackRow& r) { return std::find(r.track_ids.begin(), r.track_ids.end(), track_id) != r.track_ids.end(); };
+    TrackRow* row = nullptr;
+    for (std::vector<TrackRow>* rows : {&rows_, &hidden_})
+        for (TrackRow& r : *rows)
+            if (row == nullptr && holds(r)) row = &r;
+    if (row == nullptr) {
+        // The retired rows, indexed by track as they came (a later row of the same track wins); the work goes with the new rows.
+        for (; retired_indexed_ < retired_.size(); ++retired_indexed_)
+            for (const std::uint32_t id : retired_[retired_indexed_].track_ids) retired_at_[id] = {0, retired_indexed_};
+        for (; retired_hidden_indexed_ < retired_hidden_.size(); ++retired_hidden_indexed_)
+            for (const std::uint32_t id : retired_hidden_[retired_hidden_indexed_].track_ids) retired_at_[id] = {1, retired_hidden_indexed_};
+        if (const auto at = retired_at_.find(track_id); at != retired_at_.end())
+            row = at->second.first == 0 ? &retired_[at->second.second] : &retired_hidden_[at->second.second];
+    }
+    if (row == nullptr) return;
+    std::erase_if(row->call_spans, [&](const callsign::CallSpan& s) { return s.track_id == track_id; });
+    for (callsign::CallSpan& s : spans) row->call_spans.push_back(std::move(s));
+    ++row->revision;
 }
 
 }  // namespace kz4ap::app

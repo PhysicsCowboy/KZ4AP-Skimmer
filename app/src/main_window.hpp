@@ -278,7 +278,6 @@ private:
     QString known_path_;
     QString known_status_;  // what the controls say of the list: its size and origin, or why the last try failed
     double call_stage_cpu_s_ = 0.0;  // s: the GUI thread's CPU inside the call stage and its list's model, this stream
-    std::uint64_t call_spans_version_ = static_cast<std::uint64_t>(-1);  // the call stage's spans_version() last given to the track list
     KnownCallDownloader* downloader_ = nullptr;  // made on the first download, never before
     QComboBox* mode_box_ = nullptr;
     QComboBox* list_box_ = nullptr;

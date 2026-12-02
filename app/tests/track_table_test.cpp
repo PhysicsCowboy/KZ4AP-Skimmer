@@ -704,13 +704,46 @@ TEST(TrackTable, ARowShowsEachReportedCallAsOneWholeWord) {
     EXPECT_EQ(row.text(), "CQ K3XYE K");
     const std::uint64_t before = row.revision;
     // K3XY: symbols 3 to 6, from the start of K to the end of Y
-    table.set_call_spans({kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
+    table.set_call_spans_of(1, {kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
     EXPECT_EQ(row.text(), "CQ K3XY E K");
     EXPECT_NE(row.revision, before);
-    // Another track's span does not touch it; a span given again changes nothing.
+    // Another track's spans do not touch it; its own given again (the stage gives a track's spans whole) replace what it had.
     const std::uint64_t now = row.revision;
-    table.set_call_spans({kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"},
-                          kz4ap::callsign::CallSpan{2, 0.0, 9.0, "W1AW"}});
+    table.set_call_spans_of(2, {kz4ap::callsign::CallSpan{2, 0.0, 9.0, "W1AW"}});
     EXPECT_EQ(row.revision, now);
+    table.set_call_spans_of(1, {kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
+    EXPECT_EQ(row.call_spans.size(), 1u);
     EXPECT_EQ(row.text(), "CQ K3XY E K");
+    // None left (the call taken back): the text as the decoder sent it.
+    table.set_call_spans_of(1, {});
+    EXPECT_EQ(row.text(), "CQ K3XYE K");
+}
+
+TEST(TrackTable, TheDecodedFileShowsACallInARowsStoredHeadWhole) {
+    // --decoded writes a row whole (set_keep_whole): its head moved to the store as the row grew. A reported call there reads as
+    // itself too (the review of word-gap-2: the spans once reached the vectors only).
+    TrackTable table;
+    table.set_keep_whole(true);
+    table.apply(born(1, 500.0));
+    double t = 0.0;
+    std::vector<DecodedSymbol> head;
+    for (const char c : std::string("DE K1A BC K ")) {
+        head.push_back(DecodedSymbol{std::string(1, c), 1.0f, t, t + 0.1});
+        t += 0.2;
+    }
+    table.apply(DecodedTextEvent{1, 500.0, head, 20.0f, 1.0f});
+    for (int k = 0; k < 60; ++k) {  // 6 000 symbols more, 100 an event: the row trims its head into the store
+        std::vector<DecodedSymbol> more;
+        for (int i = 0; i < 100; ++i) {
+            more.push_back(DecodedSymbol{i % 2 == 0 ? "E" : " ", 1.0f, t, t + 0.1});
+            t += 0.2;
+        }
+        table.apply(DecodedTextEvent{1, 500.0, more, 20.0f, 1.0f});
+    }
+    const TrackRow& row = table.rows()[0];
+    ASSERT_GT(row.stored.size(), head.size());
+    table.set_call_spans_of(1, {kz4ap::callsign::CallSpan{1, head[3].start_s, head[8].end_s, "K1ABC"}});
+    std::string whole;
+    for (const TrackRow::Timed& s : row.whole_shown()) whole += s.text;
+    EXPECT_EQ(whole.substr(0, 13), "DE K1ABC K E ");
 }

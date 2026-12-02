@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -77,10 +78,15 @@ struct TrackRow {
     SymbolStore stored;               // the symbols just before the vectors' first, in order: the row's head (set_keep_whole)
     std::uint32_t tracks = 1;         // tracks this row's text has come from
     std::uint64_t revision = 0;       // moves whenever what the row shows may have changed: what a list repaints by
-    // Where the call stage read calls it reports, on this row's tracks (TrackTable::set_call_spans): the row shows each as that call,
-    // one whole word (callsign::call_word_edits; the owner, 2026-12-02: a reported call must be found in the text). Empty when no call
-    // stage runs.
+    // Where the call stage read calls it reports, on this row's tracks (TrackTable::set_call_spans_of): the row shows each as that
+    // call, one whole word (callsign::call_word_edits; the owner, 2026-12-02: a reported call must be found in the text). Empty when no
+    // call stage runs.
     std::vector<callsign::CallSpan> call_spans;
+    // Those edits over the vectors, or nullptr without spans: worked out once per revision and size and kept (a repaint reads them).
+    const callsign::CallWordEdits* call_edits() const;
+    mutable std::uint64_t edits_revision = static_cast<std::uint64_t>(-1);
+    mutable std::size_t edits_size = static_cast<std::size_t>(-1);
+    mutable callsign::CallWordEdits edits;
 
     bool live() const { return !ended_at_s; }
     // The text among its last max_symbols symbols, concatenated ("<SK>" is one symbol, " " a word space), but what it leaves out
@@ -132,9 +138,10 @@ public:
     void apply(const DecodedTextEvent& event);
     // Its retention runs on advance(); nothing here reads the clock in the events' order.
     void apply(const StreamClock&) {}
-    // The call stage's reported calls' spans (callsign::CallSearch::reported_spans): each row shows its own tracks' as the calls read,
-    // one whole word each, from now on, its earlier text included. Text already written elsewhere stays as written.
-    void set_call_spans(const std::vector<callsign::CallSpan>& spans);
+    // One track's reported calls' spans now (callsign::CallSearch::take_span_changes, which gives only the tracks that changed): the row
+    // holding the track shows them as the calls read, one whole word each, its earlier text included; a track no row holds is let be.
+    // Text already written elsewhere stays as written.
+    void set_call_spans_of(std::uint32_t track_id, std::vector<callsign::CallSpan> spans);
     // The stream's clock, s: removes ended tracks past their retention.
     void advance(double now_s);
     // The stream ended: every track that is still live ends now. Nothing leaves.
@@ -191,6 +198,9 @@ private:
     std::vector<TrackRow> hidden_;  // tracks whose text has not read as plausible, live or ended (plausible_only_)
     std::vector<TrackRow> retired_;
     std::vector<TrackRow> retired_hidden_;
+    // The retired rows by track (set_call_spans_of), indexed as they come: retired rows are only ever appended.
+    std::unordered_map<std::uint32_t, std::pair<int, std::size_t>> retired_at_;
+    std::size_t retired_indexed_ = 0, retired_hidden_indexed_ = 0;
     bool keep_retired_ = false;
     bool keep_whole_ = false;
     bool plausible_only_ = false;

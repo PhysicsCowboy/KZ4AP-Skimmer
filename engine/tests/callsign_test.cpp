@@ -4500,3 +4500,79 @@ TEST(CallWords, AReportedCallReadsAsItselfOneWholeWord) {
     EXPECT_EQ(both.with({both.span(3, 8, "TK9CW"), both.span(3, 8, "K9CW")}), "TU TK9CW DK");
     EXPECT_EQ(both.with({both.span(3, 8, "K9CW"), both.span(3, 8, "TK9CW")}), "TU TK9CW DK");
 }
+
+TEST(CallWords, ALaterOccurrenceOnSymbolBoundariesIsTaken) {
+    // The call's letters can first appear across a symbol of two characters (BK, the decoder's run-together BK): K1AB inside "BK 1 A B"
+    // is not the call; the next K1AB, on symbols of its own, is (the review of word-gap-2).
+    const std::vector<std::string> texts = {"W", "BK", "1", "A", "B", " ", "K", "1", "A", "B", "E"};
+    std::vector<double> starts, ends;
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        starts.push_back(0.2 * static_cast<double>(i));
+        ends.push_back(0.2 * static_cast<double>(i) + 0.1);
+    }
+    const std::vector<CallSpan> spans = {{1, starts[0], ends[10], "K1AB"}};
+    const CallWordEdits e = call_word_edits(texts, starts, ends, spans);
+    EXPECT_EQ(e.applied, 1u);
+    std::string out;
+    for (const std::string& s : with_call_words(texts, starts, ends, spans)) out += s;
+    EXPECT_EQ(out, "WBK1AB K1AB E");
+}
+
+TEST(CallSearchSpaces, ReadsTheSearchsListNotTheShownOne) {
+    // word-gap-2: the decoder sends the text as its search spaced it beside the text shown; the stage reads the first, and an event
+    // that changed only the shown spaces is no news (nor its frequency).
+    Stage s;
+    s.born(1, 500.0);
+    DecodedTextEvent e{};
+    e.track_id = 1;
+    e.freq_hz = 500.0;
+    e.has_search_text = true;
+    e.search_chars = symbols("CQ CQ DE K1ABC K1ABC K", 0.0);
+    e.chars = symbols("CQ CQ DE K1A BC K1 ABC K", 0.0);
+    s.search.apply(e);
+    DecodedTextEvent shown{};
+    shown.track_id = 1;
+    shown.freq_hz = 900.0;
+    shown.has_search_text = true;
+    shown.chars = symbols(" DE W9XYZ W9XYZ K", 3.0);
+    s.search.apply(shown);
+    s.search.finish();
+    const CallRow* k1abc = s.row("K1ABC");
+    ASSERT_NE(k1abc, nullptr);
+    EXPECT_DOUBLE_EQ(k1abc->freq_hz, 500.0);
+    EXPECT_EQ(s.row("W9XYZ"), nullptr);
+    EXPECT_EQ(s.row("K1A"), nullptr);
+}
+
+TEST(CallSearchSpaces, GivesEachTracksSpansWhenTheyChangeAndLetsThemGo) {
+    // The app's list takes only the tracks whose reported calls' spans changed, and a track ended long ago lets its spans go, so the
+    // list's work and the stage's memory follow what changes, not the session's length (the review of word-gap-2).
+    const CallSearchConfig config;
+    Stage s(config);
+    s.born(1, 500.0);
+    s.born(2, 900.0);
+    s.text(1, 500.0, "CQ CQ DE K1ABC K1ABC K", 0.0);
+    s.text(2, 900.0, "QRZ DE N2XYZ N2XYZ K", 0.0);
+    s.search.advance(120.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    ASSERT_NE(s.row("N2XYZ"), nullptr);
+    auto changes = s.search.take_span_changes();
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].first, 1u);
+    EXPECT_EQ(changes[0].second.size(), 2u);  // two readings of K1ABC
+    EXPECT_EQ(s.search.take_span_changes().size(), 0u);  // nothing new: nothing given
+    // A new reading on track 1 only.
+    s.text(1, 500.0, " DE K1ABC K", 3.0);
+    s.search.advance(240.0);
+    changes = s.search.take_span_changes();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].first, 1u);
+    EXPECT_EQ(changes[0].second.size(), 3u);
+    // Both tracks end; past window_s + variant_s their spans go.
+    s.died(1);
+    s.died(2);
+    EXPECT_GT(s.search.spans_held(), 0u);
+    s.search.advance(240.0 + config.window_s + config.variant_s + 60.0);
+    EXPECT_EQ(s.search.spans_held(), 0u);
+    EXPECT_NE(s.row("K1ABC"), nullptr);  // the calls stay listed
+}

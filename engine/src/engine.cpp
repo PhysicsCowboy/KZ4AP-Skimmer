@@ -538,8 +538,7 @@ DecodeUpdate Engine::decode_block(std::uint32_t id, Channel& channel, const Chan
     channel.decoder_s += decoded - filtered;
     (past != nullptr ? channel.replayed_samples : channel.block_samples) += s.size();
     // The judge reads published_symbols(): with a second list (DecodeUpdate::has_search_text) that list's corrections index it.
-    for (const TextCorrection& correction : update.has_search_text ? update.search_corrections : update.corrections)
-        channel.judge.text_changed_from(correction.from_index);
+    for (const TextCorrection& correction : published_corrections(update)) channel.judge.text_changed_from(correction.from_index);
     // Matched mode: the decoder re-centers on the carrier; report the station there. Bank: the anchor.
     if (update.freq_offset_hz) channel.track.freq_hz = center_hz + *update.freq_offset_hz;
     return update;
