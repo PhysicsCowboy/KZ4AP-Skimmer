@@ -22,8 +22,8 @@ to the current benchmark, which only has clean, well-separated signals of
 **Status (2026-12-02, `word-gap-2`): the spaces that go out are decided again after the search, from the sender's own two gap classes
 (EM on ln(gap / dot)) and a character model of on-air text (`docs/signal-processing.md`, A.8e "Word spaces"; results
 `docs/plans/2026-11-30-word-gap-2.md`). The search's own fist still holds the 7/3 ratio (its stretch choice, its stories' scores).
-Open from word-gap-2: the call lists churn near the reader's decisions (five D1a recordings: RBN-window confirmed 337 to 336, 20 more
-unconfirmed calls); a guard near digits, off, brings the confirmed back (298 as off, on four of them) but not the junk, at a third of G2's and H2's gain; the fit's 64-boundary memory mixes two senders on one track after a turnover;
+Open from word-gap-2: the call stage reads the search's spacing (call lists main's), and the shown text reads each reported call as one
+word from its reading spans; a call whose letters the decoder later corrects stays unfound; the fit's 64-boundary memory mixes two senders on one track after a turnover;
 a model four times larger reads real-language QSOs a little better (G2 0.0300 to 0.0281 offline).**
 
 The segmental decoder's stretch now changes within an over, one step a gap, for a stretched story where a gap argues for it
