@@ -66,6 +66,25 @@ TEST(SegmentalFastMath, TwoAtATimeIsExpNegBitForBit) {
     }
 }
 
+#if KZ4AP_FAST_SSE2
+// cpu-4: the two-at-a-time ln_i0 (SSE2) gives ln_i0's value bit for bit, below and past 32 (the asymptotic form), each lane alone
+// and with the other on the other side of 32.
+TEST(SegmentalFastMath, TwoAtATimeIsLnI0BitForBit) {
+    std::vector<double> x;
+    for (double v = 0.0; v < 40.0; v += 0.000913) x.push_back(v);
+    for (const double extra : {31.999999999, 32.0, 32.000000001, 1e3, 1e7, 1.0 / 64.0, 2047.0 / 64.0}) x.push_back(extra);
+    for (std::size_t i = 0; i + 1 < x.size(); ++i) {
+        for (const std::size_t j : {i + 1, x.size() - 1 - i}) {
+            alignas(16) double out[2];
+            _mm_store_pd(out, fast::ln_i0_2(_mm_set_pd(x[j], x[i])));
+            const double a = fast::ln_i0(x[i]), b = fast::ln_i0(x[j]);
+            ASSERT_EQ(std::memcmp(&out[0], &a, sizeof(double)), 0) << x[i];
+            ASSERT_EQ(std::memcmp(&out[1], &b, sizeof(double)), 0) << x[j];
+        }
+    }
+}
+#endif
+
 TEST(RunningSums, ScoreAnIntervalByOneSubtraction) {
     std::mt19937 rng(1);
     std::normal_distribution<double> value(0.0, 5.0);

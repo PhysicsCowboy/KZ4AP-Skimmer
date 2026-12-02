@@ -69,6 +69,39 @@ inline double term_value(const LevelTables::Term& term, double z, double z2, dou
     return w * (-term.inverse_v * z2 + term.constant + fast::ln_i0(term.i0_coeff * z));
 }
 
+#if KZ4AP_FAST_SSE2
+// term_value of two terms at once (cpu-4): its operations lane by lane in the same order (a float's negation and widening are exact),
+// so each lane is term_value's value bit for bit.
+inline __m128d term_value2(const LevelTables::Term& a, const LevelTables::Term& b, double z, double z2, double w) {
+    const __m128d inverse_v = _mm_set_pd(-static_cast<double>(b.inverse_v), -static_cast<double>(a.inverse_v));
+    const __m128d constant = _mm_set_pd(b.constant, a.constant);
+    const __m128d coeff = _mm_set_pd(b.i0_coeff, a.i0_coeff);
+    const __m128d inner = _mm_add_pd(_mm_add_pd(_mm_mul_pd(inverse_v, _mm_set1_pd(z2)), constant),
+                                     fast::ln_i0_2(_mm_mul_pd(coeff, _mm_set1_pd(z))));
+    return _mm_mul_pd(_mm_set1_pd(w), inner);
+}
+#endif
+
+// out[i] = exp_neg(values[i] - top), i < n (two at a time where SSE2 is: the same values).
+inline void exp_neg_less(const double* values, int n, double top, double* out) {
+    int i = 0;
+#if KZ4AP_FAST_SSE2
+    const __m128d t = _mm_set1_pd(top);
+    for (; i + 1 < n; i += 2) _mm_storeu_pd(out + i, fast::exp_neg2(_mm_sub_pd(_mm_loadu_pd(values + i), t)));
+#endif
+    for (; i < n; ++i) out[i] = fast::exp_neg(values[i] - top);
+}
+
+// values[i] = term_value(term(i), z, z2, w), i < n (two at a time where SSE2 is: the same values).
+template <typename TermAt>
+inline void term_values(TermAt term, int n, double z, double z2, double w, double* values) {
+    int i = 0;
+#if KZ4AP_FAST_SSE2
+    for (; i + 1 < n; i += 2) _mm_storeu_pd(values + i, term_value2(term(i), term(i + 1), z, z2, w));
+#endif
+    for (; i < n; ++i) values[i] = term_value(term(i), z, z2, w);
+}
+
 }  // namespace
 
 LevelTables::Term LevelTables::make_term(double r2, double s, double f2, double v_m) { return term_of(r2, s, f2, v_m); }
@@ -196,13 +229,13 @@ double LevelTables::short_score(bool gap, int length, std::int64_t i, const Runn
         const double z2 = z * z;
         double top = -1e300;
         double values[kEdgeLevels];
-        for (int g = 0; g < context.count; ++g) {
-            values[g] = term_value(short_term(gap, length, position, context.level[static_cast<std::size_t>(g)], context.shift), z, z2,
-                                   w_);
-            top = std::max(top, values[g]);
-        }
+        term_values([&](int g) -> const Term& { return short_term(gap, length, position, context.level[static_cast<std::size_t>(g)], context.shift); },
+                    context.count, z, z2, w_, values);
+        for (int g = 0; g < context.count; ++g) top = std::max(top, values[g]);
+        double scales[kEdgeLevels];
+        exp_neg_less(values, context.count, top, scales);
         double sum = 0.0;
-        for (int g = 0; g < context.count; ++g) sum += context.probability[static_cast<std::size_t>(g)] * fast::exp_neg(values[g] - top);
+        for (int g = 0; g < context.count; ++g) sum += context.probability[static_cast<std::size_t>(g)] * scales[g];
         score += w_ * z2 + top + fast::log(sum);
     }
     return score;
@@ -680,8 +713,10 @@ void LevelEvidence::push(double e_fs, double sigma2_fs2, double floor_fs2) {
     const double w = tables_.w();
     const double common = w * z2;  // what x_k(l) holds apart from x[level]
     double top = 0.0;
+    double values[256];
+    term_values([&](int level) -> const LevelTables::Term& { return tables_.plain(level, shift); }, levels_, z, z2, w, values);
     for (int level = 0; level < levels_; ++level) {
-        x[level] = static_cast<float>(term_value(tables_.plain(level, shift), z, z2, w));
+        x[level] = static_cast<float>(values[level]);
         top = std::max(top, common + static_cast<double>(x[level]));
     }
     top_[slot] = top;
@@ -1005,9 +1040,14 @@ void LevelEvidence::commit_frame(std::int64_t frame, const double* belief, const
         const double common = w * z2;
         // ln sum P e^x, pulling out the largest exponent
         double top = -1e300;
-        for (int i = 0; i < count; ++i) top = std::max(top, static_cast<double>(x[active[i]]));
+        double held[256], held_scale[256];
+        for (int i = 0; i < count; ++i) {
+            held[i] = static_cast<double>(x[active[i]]);
+            top = std::max(top, held[i]);
+        }
+        exp_neg_less(held, count, top, held_scale);
         double sum = 0.0;
-        for (int i = 0; i < count; ++i) sum += active_p[i] * fast::exp_neg(x[active[i]] - top);
+        for (int i = 0; i < count; ++i) sum += active_p[i] * held_scale[i];
         const double l1 = count > 0 ? common + top + fast::log(sum) : 0.0;
         if (fading_belief != nullptr) {
             // The same sum over the fading regime's belief alone (judge_fading_only), its levels at 1e-4 and above.
@@ -1052,23 +1092,32 @@ void LevelEvidence::commit_frame(std::int64_t frame, const double* belief, const
         for (int position = 0; position < kEdgeCount; ++position) {
             double up_top = -1e300, down_top = -1e300;
             double up[kEdgeLevels], down[kEdgeLevels];
-            for (int i = 0; i < edge_count; ++i) {
-                up[i] = term_value(tables_.rise(position, edge_level[i], shift), z, z2, w);
-                if (echo_absolute_) {
+            // The terms two at a time where SSE2 is (cpu-4: the same values; the tops and the sums in the same order as before).
+            term_values([&](int i) -> const LevelTables::Term& { return tables_.rise(position, edge_level[i], shift); }, edge_count, z, z2, w, up);
+            if (echo_absolute_) {
+                for (int i = 0; i < edge_count; ++i) {
                     // the table's lowest index at most (the grid's bottom re sigma^2 with level_noise_bottom)
                     const int at = std::min(shift + fall_steps[i], edge_level[i] + tables_.below());
                     down[i] = term_value(tables_.fall(position, edge_level[i], at), fall_z[i], fall_z2[i], w) - fall_cost[i];
-                } else
-                down[i] = echo_on_ ? term_value(echo_fall_[static_cast<std::size_t>(position * tables_.table_levels() + edge_level[i] - shift +
-                                                                                    tables_.below())], z, z2, w)
-                                   : term_value(tables_.fall(position, edge_level[i], shift), z, z2, w);
+                }
+            } else if (echo_on_) {
+                term_values([&](int i) -> const LevelTables::Term& {
+                    return echo_fall_[static_cast<std::size_t>(position * tables_.table_levels() + edge_level[i] - shift + tables_.below())];
+                }, edge_count, z, z2, w, down);
+            } else {
+                term_values([&](int i) -> const LevelTables::Term& { return tables_.fall(position, edge_level[i], shift); }, edge_count, z, z2, w, down);
+            }
+            for (int i = 0; i < edge_count; ++i) {
                 up_top = std::max(up_top, up[i]);
                 down_top = std::max(down_top, down[i]);
             }
+            double up_scale[kEdgeLevels], down_scale[kEdgeLevels];
+            exp_neg_less(up, edge_count, up_top, up_scale);
+            exp_neg_less(down, edge_count, down_top, down_scale);
             double up_sum = 0.0, down_sum = 0.0;
             for (int i = 0; i < edge_count; ++i) {
-                up_sum += edge_p[i] * fast::exp_neg(up[i] - up_top);
-                down_sum += edge_p[i] * fast::exp_neg(down[i] - down_top);
+                up_sum += edge_p[i] * up_scale[i];
+                down_sum += edge_p[i] * down_scale[i];
             }
             rise[static_cast<std::size_t>(position)] = edge_count > 0 ? common + up_top + fast::log(up_sum) : 0.0;
             fall[static_cast<std::size_t>(position)] = edge_count > 0 ? common + down_top + fast::log(down_sum) : 0.0;
