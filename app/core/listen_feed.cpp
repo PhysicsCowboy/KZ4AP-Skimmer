@@ -31,7 +31,10 @@ void ListenFeed::clear_locked() {
 }
 
 void ListenFeed::fade_out_locked() {
-    if (tail_left_ > 0) return;
+    if (tail_left_ > 0) {  // a second cut while a tail plays: drop what queued behind the tail; the tail stays faded
+        buffer_.resize(std::min(tail_left_, buffer_.size()));
+        return;
+    }
     if (!playing_ || buffer_.empty() || output_rate_ <= 0) {
         clear_locked();
         return;
