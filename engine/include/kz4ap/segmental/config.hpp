@@ -383,6 +383,11 @@ struct SegmentalConfig {
     // stories: the most open elements kept. A heuristic by measurement, with ceiling_stretch_bonus_nats: on a slice of seed 1, 1 500 at +4 nats reads A2 0.2765, C2 0.0627, E2
     // 0.4867, I2 0.0168 against 0.2763, 0.0625, 0.4870, 0.0210 at 3 000 with no bonus, for 11% less decoder CPU on real 40 m, 30 min of it listing the same 20 calls.
     int ceiling = 1500;
+    // stories: the widest filter's ceiling while the engine's track judge has not proven the track (TrackJudge::proven; a variant, cpu-4),
+    // the narrower filters' at most this too; 0 leaves the ceilings as they are. On the detector's path only: an oracle channel is
+    // never judged. Most of the decoder's CPU on a quiet band goes to tracks that are retired unproven (real 40 m, 600 s: 45%), at
+    // 8.8 ms per channel-second against 6.1 for the proven, their beams full of noise's stories.
+    int unproven_ceiling = 0;
     // dots of the story's speed: a new element is not opened if one opened within this time in the same state (kind, fist, node) has a base at least as high. Its future
     // differs by a length within this share of a dot, against a lower score. 0 leaves it out. A heuristic by measurement, on a slice of seed 1: 0.125 reads A2 0.2763, C2 0.0625, E2
     // 0.4870, I2 0.0210 against 0.2767, 0.0628, 0.4904, 0.0211 with none, by signal 155 better, 147 worse, for 11% less decoder CPU on real 40 m; 0.25 and 0.5 save 16% and 19% and read C2 0.0635, 0.0637.

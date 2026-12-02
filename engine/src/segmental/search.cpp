@@ -534,6 +534,7 @@ struct Search::Impl {
     std::array<std::array<double, kEdgeCount - 1>, 2> short_correction{};
 
     bool spacing_on = false;
+    bool unproven = false;  // Search::set_unproven
     bool tail_seen = false;  // the channel's tail has been on at a boundary searched (weak-fist-1)
     // Whether an element of this base may open in this state at j (SegmentalConfig::open_spacing_dots); if so, it is noted.
     static bool may_open(LastOpened& last, int spacing, double base, std::int64_t j) {
@@ -1268,7 +1269,8 @@ void Search::Impl::boundary(std::int64_t j) {
     marks.insert(marks.end(), opened_marks.begin(), opened_marks.end());
 
     // The ceiling, on what stands: the new ones count at their own partial scores.
-    const std::size_t ceiling = static_cast<std::size_t>(config.ceiling);
+    const std::size_t ceiling = static_cast<std::size_t>(unproven && config.unproven_ceiling > 0 ? std::min(config.ceiling, config.unproven_ceiling)
+                                                                                                 : config.ceiling);
     if (gaps.size() + marks.size() > ceiling) {
         gap_partial.resize(gaps.size());
         for (std::size_t i = kept_gaps; i < gaps.size(); ++i) gap_partial[i] = gaps[i].base + gap_reach_new + tail_reach_new;
@@ -1334,6 +1336,8 @@ void Search::advance() {
     const std::int64_t last = s.sums.committed() - kHorizon - 1;
     while (s.next <= last) s.boundary(s.next++);
 }
+
+void Search::set_unproven(bool unproven) { impl_->unproven = unproven; }
 
 void Search::note_sample_time(std::int64_t m, double t_s) {
     impl_->breaks.emplace_back(m, t_s);

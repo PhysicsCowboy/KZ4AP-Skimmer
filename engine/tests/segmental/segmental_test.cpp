@@ -1176,6 +1176,30 @@ TEST(SegmentalSearch, RespectsTheCeiling) {
     EXPECT_LE(search.stats().largest_live, 20);
 }
 
+TEST(SegmentalSearch, TakesTheUnprovenCeilingWhileUnproven) {
+    // unproven_ceiling (a variant): the lower ceiling while the track is unproven, the configured one before and after.
+    SegmentalConfig config = small_config();
+    config.ceiling = 40;
+    config.unproven_ceiling = 20;
+    config.beam_nats = 1000.0;
+    const ModelTables model(config);
+    RunningSums proven_sums, unproven_sums;
+    Search proven(config, model, proven_sums), unproven(config, model, unproven_sums);
+    unproven.set_unproven(true);
+    feed(keyed_text("CQ", 18, 100, 300), 1.0, proven_sums, &proven);
+    feed(keyed_text("CQ", 18, 100, 300), 1.0, unproven_sums, &unproven);
+    EXPECT_GT(proven.stats().largest_live, 20);
+    EXPECT_LE(proven.stats().largest_live, 40);
+    EXPECT_LE(unproven.stats().largest_live, 20);
+    // 0 leaves the ceiling as it is, unproven or not.
+    config.unproven_ceiling = 0;
+    RunningSums off_sums;
+    Search off(config, model, off_sums);
+    off.set_unproven(true);
+    feed(keyed_text("CQ", 18, 100, 300), 1.0, off_sums, &off);
+    EXPECT_EQ(off.stats().largest_live, proven.stats().largest_live);
+}
+
 TEST(SegmentalSearch, MergesOnSpeedNodeAndKindAtAnEdge) {
     // Many stories end elements at one sample: what opens there is at most one element per (speed, node, kind), so the
     // elements opened per boundary stay below the state count however wide the beam.

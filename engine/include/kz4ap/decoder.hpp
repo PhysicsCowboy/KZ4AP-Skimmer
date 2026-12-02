@@ -107,6 +107,9 @@ public:
     // The noise of that envelope's samples, sigma^2 at that filter's output from the band's hiss alone (no neighbor's leak), FS^2;
     // negative if none.
     virtual double block_noise_fs2() const { return -1.0; }
+    // Whether the engine's track judge holds the track proven (TrackJudge::proven): false at a judged track's start, true once proven
+    // (never false again). Not called for a track that is not judged. A decoder may search more cheaply while it is false.
+    virtual void set_track_proven(bool /*proven*/) {}
 };
 
 }  // namespace kz4ap

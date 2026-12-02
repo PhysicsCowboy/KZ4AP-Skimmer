@@ -132,6 +132,7 @@ SegmentalParts::SegmentalParts(const segmental::SegmentalConfig& c, const Channe
     (void)segmental::EchoEstimator(c, template_tables);  // and the tail's and the Doppler walk's (text-fast-1)
     (void)segmental::DopplerEstimator(c, output_noise.rho);
     segmental::validate(c.error_sign);
+    require(c.unproven_ceiling >= 0, "segmental: unproven_ceiling must not be negative (stories; 0 leaves it out)");
     require(std::isfinite(c.leak_hold_s) && c.leak_hold_s >= 0.0, "segmental: leak_hold_s must be finite and not negative (s)");
     require(std::isfinite(c.leak_floor_db), "segmental: leak_floor_db must be finite (dB re the leak)");
     require(c.leak_min_offset_hz >= 0.0 && c.leak_max_offset_hz > c.leak_min_offset_hz && std::isfinite(c.leak_max_offset_hz),
@@ -232,6 +233,7 @@ void SegmentalDecoder::start() {
     streams_.emplace_back(*shared_, 1);
     for (std::size_t i = 0; i < shared_->narrower.size(); ++i)
         streams_.emplace_back(shared_->narrower[i], shared_->config.filter_scales[i + 1]);
+    for (Stream& stream : streams_) stream.search->set_unproven(unproven_);
     leader_ = 0;
     choice_started_ = false;
     doppler_ = std::make_unique<segmental::DopplerEstimator>(shared_->config, shared_->output_noise.rho);
@@ -673,6 +675,11 @@ void SegmentalDecoder::set_band_spectrum(std::span<const float> power_fs2, int c
         stream.leak_held[stream.leak_next++ % stream.leak_held.size()] = leak;
         stream.leak_floor = std::pow(10.0, parts.config.leak_floor_db / 10.0) * *std::max_element(stream.leak_held.begin(), stream.leak_held.end());
     }
+}
+
+void SegmentalDecoder::set_track_proven(bool proven) {
+    unproven_ = !proven;
+    for (Stream& stream : streams_) stream.search->set_unproven(unproven_);
 }
 
 void SegmentalDecoder::set_noise_density_fs2_per_hz(double n0_fs2_per_hz) {
