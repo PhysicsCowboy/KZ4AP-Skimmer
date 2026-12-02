@@ -696,6 +696,48 @@ struct Search::Impl {
 
     void boundary(std::int64_t j);
 
+    // The ceiling-th largest of gap_partial and mark_partial together, a value counted as often as it occurs: the k-th smallest,
+    // k = count - ceiling + 1. Usually few stand above the ceiling (those opened at this boundary), and the k smallest are then
+    // found in one pass, kept in order in a short array; else, or with a NaN among them, by std::nth_element (cpu-3: the
+    // same value either way, for less CPU than nth_element over all of them).
+    double ceiling_score(std::size_t ceiling) {
+        constexpr std::size_t kFew = 64;
+        const std::size_t count = gap_partial.size() + mark_partial.size();
+        const std::size_t k = count - ceiling + 1;
+        if (k <= kFew) {
+            double smallest[kFew];
+            std::size_t filled = 0;
+            bool unordered = false;
+            const auto take = [&](const std::vector<double>& scores) {
+                for (const double value : scores) {
+                    if (value != value) {
+                        unordered = true;
+                        return;
+                    }
+                    if (filled == k) {
+                        if (!(value < smallest[k - 1])) continue;
+                        --filled;
+                    }
+                    std::size_t at = filled;
+                    while (at > 0 && value < smallest[at - 1]) {
+                        smallest[at] = smallest[at - 1];
+                        --at;
+                    }
+                    smallest[at] = value;
+                    ++filled;
+                }
+            };
+            take(gap_partial);
+            if (!unordered) take(mark_partial);
+            if (!unordered) return smallest[k - 1];
+        }
+        above_ceiling.assign(gap_partial.begin(), gap_partial.end());
+        above_ceiling.insert(above_ceiling.end(), mark_partial.begin(), mark_partial.end());
+        const auto last_kept = above_ceiling.begin() + static_cast<std::ptrdiff_t>(ceiling) - 1;
+        std::nth_element(above_ceiling.begin(), last_kept, above_ceiling.end(), std::greater<double>());
+        return *last_kept;
+    }
+
     // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables, offered where
     // the neighbor's end (its kind's cost included, the change's aside) stands at least min_gain above the story's own best letter or
     // word end at this length, own_best (finite). letter: the ended gap's score with the letter's end and the next one's start. Kept
@@ -1210,11 +1252,7 @@ void Search::Impl::boundary(std::int64_t j) {
                 if (marks[i].kind == kMark && model.row(marks[i].speed).stretched) mark_partial[i] += config.ceiling_stretch_bonus_nats;
         }
         // The ceiling's best stand, the earlier of a tie first, gaps before marks: the ceiling-th score over plain doubles, then one pass.
-        above_ceiling.assign(gap_partial.begin(), gap_partial.end());
-        above_ceiling.insert(above_ceiling.end(), mark_partial.begin(), mark_partial.end());
-        const auto last_kept = above_ceiling.begin() + static_cast<std::ptrdiff_t>(ceiling) - 1;
-        std::nth_element(above_ceiling.begin(), last_kept, above_ceiling.end(), std::greater<double>());
-        const double lowest = *last_kept;
+        const double lowest = ceiling_score(ceiling);
         const auto above = [lowest](double p) { return p > lowest; };
         std::size_t ties_left = ceiling - static_cast<std::size_t>(std::count_if(gap_partial.begin(), gap_partial.end(), above)) -
                                 static_cast<std::size_t>(std::count_if(mark_partial.begin(), mark_partial.end(), above));
