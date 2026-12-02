@@ -228,7 +228,11 @@ TEST(WordSpace, AnOversEndIsAlwaysASpace) {
 }
 
 TEST(WordSpace, TheReaderFedInPiecesReadsAsTheWhole) {
-    const WordSpaceRule rule;
+    // With a lookback past the list's start every update reads the whole list again, so the pieces end as the whole; at the default
+    // a boundary settled early may stay as it was.
+    for (const int lookback : {100000, 12}) {
+    WordSpaceRule rule;
+    rule.lookback_letters = lookback;
     std::mt19937 rng(3);
     std::lognormal_distribution<double> letter_gap(1.5, 0.3), word_gap(2.0, 0.2);
     const std::string text = "UR RST 579 579 NAME HR BOB BOB QTH BOSTON MA HW CPY K1ABC DE W2XYZ KN RIG HR IC7300 ES PWR 100W ANT DIPOLE "
@@ -286,7 +290,10 @@ TEST(WordSpace, TheReaderFedInPiecesReadsAsTheWhole) {
         if (a[i] == ' ') --j;
         else --i;
     }
-    EXPECT_LE(differ, 3u) << a << "\n" << b;
+    if (lookback > 1000) EXPECT_EQ(a, b);
+    // at most one boundary in 25 settled otherwise (4%; heuristic: VE3NEA's hand style, where the gaps decide least)
+    EXPECT_LE(differ, ca.size() / 25) << a << "\n" << b;
+    }
 }
 
 TEST(WordSpace, RefusesARuleThatCannotBe) {

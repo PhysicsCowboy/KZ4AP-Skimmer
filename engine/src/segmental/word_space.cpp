@@ -340,7 +340,9 @@ void read_word_spaces(const WordSpaceRule& rule, const CharLm& lm, const GapFit&
         if (spaces[i - from]) {
             DecodedSymbol space;
             space.text = " ";
-            space.probability = 1.0f;
+            // The search's own space keeps its margin; one the reader adds is no surer than the letters it parts (heuristic).
+            const Boundary& b = boundaries[i];
+            space.probability = b.search_space ? b.search_probability : std::min(letters[i - 1].probability, letters[i].probability);
             space.start_s = letters[i - 1].end_s;
             space.end_s = letters[i].start_s;
             out.push_back(std::move(space));
@@ -393,6 +395,7 @@ std::size_t WordSpaceReader::update(std::span<const DecodedSymbol> in, std::size
                 const DecodedSymbol& after = in[letter_in_[k]];
                 for (std::size_t j = letter_in_[k - 1] + 1; j < letter_in_[k]; ++j) {
                     b.search_space = true;
+                    b.search_probability = std::min(b.search_probability, in[j].probability);
                     if (!(in[j].end_s > in[j].start_s)) b.forced = true;  // a birth's or an over's end's zero-length space
                 }
                 window.clear();

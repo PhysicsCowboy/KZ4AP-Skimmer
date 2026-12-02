@@ -145,6 +145,7 @@ struct Boundary {
     double x = 0.0;       // ln(gap / dot)
     bool forced = false;  // a space whatever the evidence: an over's end or a birth (the search's zero-length space)
     bool search_space = false;  // the search put a word space here
+    float search_probability = 1.0f;  // that space's probability (margins), if it did
 };
 
 // The spaced list: letters[from ...] with the spaces the evidence prefers, appended to out. letters: the list's symbols other

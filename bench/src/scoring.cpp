@@ -153,7 +153,9 @@ Score score(const std::vector<LabeledSignal>& labels, const std::vector<DecodedT
         } else {
             for (const auto& t : tracks) {
                 if (used.count(t.id) || std::abs(t.freq_hz - label.freq_offset_hz) > match_tolerance_hz) continue;
-                const std::size_t len = normalize_text(t.text).size();
+                // The text's length without its spaces (word-gap-2): a junk track's text read with more word spaces is not more text.
+                const std::string text = normalize_text(t.text);
+                const auto len = static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return c != ' '; }));
                 if (!best || len > best_len ||
                     (len == best_len && std::abs(t.freq_hz - label.freq_offset_hz) <
                                             std::abs(best->freq_hz - label.freq_offset_hz))) {
