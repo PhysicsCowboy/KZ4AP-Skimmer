@@ -689,7 +689,7 @@ void LevelEvidence::push(double e_fs, double sigma2_fs2, double floor_fs2) {
     const double stay = 1.0 - key_switch_;
     const double up_scale = fast::exp_neg(-top);
     double down_scale[256];
-    for (int level = 0; level < levels_; ++level) down_scale[level] = fast::exp_neg(common + x[level] - top);
+    fast::exp_neg_shifted(x, levels_, common, top, down_scale);
     double total = 0.0;
     for (int r = 0; r < regimes_; ++r) {
         double* up = alpha_.data() + static_cast<std::size_t>(2 * r * levels_);
@@ -827,7 +827,16 @@ void LevelEvidence::step_kind(double* x, int kind, bool backward, int regime) co
         double* to = buffer;
         for (int pass = 0; n > 1 && pass < passes; ++pass) {
             to[0] = keep * from[0] + p * (from[0] + from[1]);
-            for (int i = 1; i < n - 1; ++i) to[i] = keep * from[i] + p * (from[i - 1] + from[i + 1]);
+            int i = 1;
+#if KZ4AP_FAST_SSE2
+            // Two at a time (cpu-3): the same operations, so the same values.
+            const __m128d keep2 = _mm_set1_pd(keep), p2 = _mm_set1_pd(p);
+            for (; i + 1 < n - 1; i += 2) {
+                const __m128d sides = _mm_add_pd(_mm_loadu_pd(from + i - 1), _mm_loadu_pd(from + i + 1));
+                _mm_storeu_pd(to + i, _mm_add_pd(_mm_mul_pd(keep2, _mm_loadu_pd(from + i)), _mm_mul_pd(p2, sides)));
+            }
+#endif
+            for (; i < n - 1; ++i) to[i] = keep * from[i] + p * (from[i - 1] + from[i + 1]);
             to[n - 1] = keep * from[n - 1] + p * (from[n - 2] + from[n - 1]);
             std::swap(from, to);
         }
@@ -922,7 +931,7 @@ void LevelEvidence::commit(bool all) {
             const double top = top_[sample_slot];
             const double up_scale = fast::exp_neg(-top);
             double down_scale[256];
-            for (std::size_t level = 0; level < levels; ++level) down_scale[level] = fast::exp_neg(common + x[level] - top);
+            fast::exp_neg_shifted(x, levels_, common, top, down_scale);
             double total = 0.0;
             for (std::size_t r = 0; r < regimes; ++r) {
                 double* up = beta_.data() + 2 * r * levels;
