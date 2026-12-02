@@ -469,7 +469,8 @@ void Engine::replay_channel(std::uint32_t id, Channel& channel, std::size_t bloc
             const double heard = channel.decoder->block_envelope_fs2();
             if (heard >= 0.0) channel.heard.push(past[i].block.first_index / block_samples_, static_cast<float>(heard));
         }
-        if (!update.chars.empty() || !update.corrections.empty()) channel.replayed.push_back(std::move(update));
+        if (!update.chars.empty() || !update.corrections.empty() || !update.search_chars.empty() || !update.search_corrections.empty())
+            channel.replayed.push_back(std::move(update));
     }
 }
 
@@ -536,7 +537,9 @@ DecodeUpdate Engine::decode_block(std::uint32_t id, Channel& channel, const Chan
     channel.filter_s += filtered - started;
     channel.decoder_s += decoded - filtered;
     (past != nullptr ? channel.replayed_samples : channel.block_samples) += s.size();
-    for (const TextCorrection& correction : update.corrections) channel.judge.text_changed_from(correction.from_index);
+    // The judge reads published_symbols(): with a second list (DecodeUpdate::has_search_text) that list's corrections index it.
+    for (const TextCorrection& correction : update.has_search_text ? update.search_corrections : update.corrections)
+        channel.judge.text_changed_from(correction.from_index);
     // Matched mode: the decoder re-centers on the carrier; report the station there. Bank: the anchor.
     if (update.freq_offset_hz) channel.track.freq_hz = center_hz + *update.freq_offset_hz;
     return update;
