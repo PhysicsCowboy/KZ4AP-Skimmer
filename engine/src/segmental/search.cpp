@@ -489,6 +489,7 @@ struct Search::Impl {
     LastOpenedTable gap_opened;   // by fist x nodes + node, read only with SegmentalConfig::open_spacing_dots
     LastOpenedTable mark_opened;
     std::vector<double> above_ceiling;  // the ceiling's scratch
+    std::vector<double> ceiling_heap;   // the ceiling's scratch: a max-heap of the k smallest (ceiling_score)
     std::vector<std::int32_t> gap_touched;
     std::vector<std::int32_t> mark_touched;
     std::vector<double> gap_partial;
@@ -698,15 +699,13 @@ struct Search::Impl {
 
     // The ceiling-th largest of gap_partial and mark_partial together, a value counted as often as it occurs: the k-th smallest,
     // k = count - ceiling + 1. Usually few stand above the ceiling (those opened at this boundary), and the k smallest are then
-    // found in one pass, kept in order in a short array; else, or with a NaN among them, by std::nth_element (cpu-3: the
-    // same value either way, for less CPU than nth_element over all of them).
+    // found in one pass through a max-heap of them; else, or with a NaN among them, by std::nth_element (cpu-3: the same value
+    // either way, for less CPU than nth_element over all of them).
     double ceiling_score(std::size_t ceiling) {
-        constexpr std::size_t kFew = 64;
         const std::size_t count = gap_partial.size() + mark_partial.size();
         const std::size_t k = count - ceiling + 1;
-        if (k <= kFew) {
-            double smallest[kFew];
-            std::size_t filled = 0;
+        if (k <= count / 8) {
+            ceiling_heap.clear();
             bool unordered = false;
             const auto take = [&](const std::vector<double>& scores) {
                 for (const double value : scores) {
@@ -714,22 +713,19 @@ struct Search::Impl {
                         unordered = true;
                         return;
                     }
-                    if (filled == k) {
-                        if (!(value < smallest[k - 1])) continue;
-                        --filled;
+                    if (ceiling_heap.size() < k) {
+                        ceiling_heap.push_back(value);
+                        std::push_heap(ceiling_heap.begin(), ceiling_heap.end());
+                    } else if (value < ceiling_heap.front()) {
+                        std::pop_heap(ceiling_heap.begin(), ceiling_heap.end());
+                        ceiling_heap.back() = value;
+                        std::push_heap(ceiling_heap.begin(), ceiling_heap.end());
                     }
-                    std::size_t at = filled;
-                    while (at > 0 && value < smallest[at - 1]) {
-                        smallest[at] = smallest[at - 1];
-                        --at;
-                    }
-                    smallest[at] = value;
-                    ++filled;
                 }
             };
             take(gap_partial);
             if (!unordered) take(mark_partial);
-            if (!unordered) return smallest[k - 1];
+            if (!unordered) return ceiling_heap.front();
         }
         above_ceiling.assign(gap_partial.begin(), gap_partial.end());
         above_ceiling.insert(above_ceiling.end(), mark_partial.begin(), mark_partial.end());
