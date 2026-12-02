@@ -111,6 +111,9 @@ struct WordSpaceRule {
     // EM iterations of the fit, from its start each time the list changes. Heuristic: the fit moves less than 0.01 in ln after 8
     // on the generated hand style.
     int em_iterations = 10;
+    // nats: added to each boundary whose decision agrees with the search's (its space or its none), so that the reader overrides the
+    // search only where its evidence outweighs this. 0 trusts the reader alone. Heuristic by measurement (word-gap-2: the call lists).
+    double search_bonus_nats = 0.0;
 };
 
 // Throws std::invalid_argument for a rule that cannot be.

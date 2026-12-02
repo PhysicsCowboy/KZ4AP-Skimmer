@@ -548,6 +548,7 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"word_space_ratio_min", &config.word_space.ratio_min},
         {"word_space_share_prior", &config.word_space.share_prior},
         {"word_space_share_prior_weight", &config.word_space.share_prior_weight},
+        {"word_space_search_bonus_nats", &config.word_space.search_bonus_nats},
     };
     for (const auto& [field, target] : fields) {
         if (name == field) {

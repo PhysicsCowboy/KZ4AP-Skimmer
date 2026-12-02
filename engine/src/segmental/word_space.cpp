@@ -128,6 +128,7 @@ void validate(const WordSpaceRule& r) {
     if (!(r.share_prior > 0.0 && r.share_prior < 1.0)) bad("share_prior must lie in (0, 1)");
     if (!(r.share_prior_weight >= 0.0) || !std::isfinite(r.share_prior_weight)) bad("share_prior_weight must be finite and not negative");
     if (r.em_iterations < 1) bad("em_iterations must be at least 1");
+    if (!(r.search_bonus_nats >= 0.0) || !std::isfinite(r.search_bonus_nats)) bad("search_bonus_nats must be finite and not negative");
 }
 
 // --- The sender's gaps ---
@@ -281,6 +282,7 @@ void read_word_spaces(const WordSpaceRule& rule, const CharLm& lm, const GapFit&
                     if (!b.forced && !timing && space != static_cast<int>(b.search_space)) continue;
                 }
                 State s{prev[p].ctx, prev[p].score, p, space == 1};
+                if (has_boundary && !b.forced && timing && space == static_cast<int>(b.search_space)) s.score += rule.search_bonus_nats;
                 if (space) {
                     if (!b.forced && timing) s.score += fit.word_llr(b.x) + (use_lm ? 0.0 : ln_word);
                     if (use_lm) s.score += rule.lm_weight * lm.log_p(s.ctx, ' ');
