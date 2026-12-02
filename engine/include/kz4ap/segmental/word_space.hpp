@@ -114,6 +114,11 @@ struct WordSpaceRule {
     // nats: added to each boundary whose decision agrees with the search's (its space or its none), so that the reader overrides the
     // search only where its evidence outweighs this. 0 trusts the reader alone. Heuristic by measurement (word-gap-2: the call lists).
     double search_bonus_nats = 0.0;
+    // letters, nats: within this many letters of a digit (a call, a number) the text model is not read, its knowledge of calls being
+    // thin, and a decision that agrees with the search's gains digit_bonus_nats. 0 letters: no guard. Heuristics by measurement
+    // (word-gap-2: the call lists).
+    int digit_guard_letters = 0;
+    double digit_bonus_nats = 0.0;
 };
 
 // Throws std::invalid_argument for a rule that cannot be.

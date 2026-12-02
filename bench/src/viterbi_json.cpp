@@ -549,6 +549,7 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"word_space_share_prior", &config.word_space.share_prior},
         {"word_space_share_prior_weight", &config.word_space.share_prior_weight},
         {"word_space_search_bonus_nats", &config.word_space.search_bonus_nats},
+        {"word_space_digit_bonus_nats", &config.word_space.digit_bonus_nats},
     };
     for (const auto& [field, target] : fields) {
         if (name == field) {
@@ -571,6 +572,7 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"word_space_gap_min", &config.word_space.gap_min},
         {"word_space_dot_letters", &config.word_space.dot_letters},
         {"word_space_em_iterations", &config.word_space.em_iterations},
+        {"word_space_digit_guard_letters", &config.word_space.digit_guard_letters},
     };
     for (const auto& [field, target] : int_fields) {
         if (name == field) {
