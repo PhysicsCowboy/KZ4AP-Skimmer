@@ -1,5 +1,6 @@
 #include "kz4ap/segmental/word_space.hpp"
 
+#include "kz4ap/callsign.hpp"
 #include "kz4ap/segmental/error_sign.hpp"
 
 #include <algorithm>
@@ -130,6 +131,7 @@ void validate(const WordSpaceRule& r) {
     if (r.em_iterations < 1) bad("em_iterations must be at least 1");
     if (!(r.search_bonus_nats >= 0.0) || !std::isfinite(r.search_bonus_nats)) bad("search_bonus_nats must be finite and not negative");
     if (r.digit_guard_letters < 0) bad("digit_guard_letters must not be negative");
+    if (r.call_guard != 0 && r.call_guard != 1) bad("call_guard must be 0 or 1");
     if (!(r.digit_bonus_nats >= 0.0) || !std::isfinite(r.digit_bonus_nats)) bad("digit_bonus_nats must be finite and not negative");
 }
 
@@ -294,6 +296,7 @@ void read_word_spaces(const WordSpaceRule& rule, const CharLm& lm, const GapFit&
                 if (has_boundary) {
                     if (b.forced && !space) continue;
                     if (!b.forced && !timing && space != static_cast<int>(b.search_space)) continue;
+                    if (b.locked && space != static_cast<int>(b.search_space)) continue;
                 }
                 State s{prev[p].ctx, prev[p].score, p, space == 1};
                 if (has_boundary && !b.forced && timing && space == static_cast<int>(b.search_space))
@@ -415,6 +418,25 @@ std::size_t WordSpaceReader::update(std::span<const DecodedSymbol> in, std::size
                 }
             }
             boundaries.push_back(b);
+        }
+        if (rule_.call_guard != 0) {
+            // The search's words (letters with no space between them in the input) that have a call's form keep the search's spacing
+            // inside them and at both their edges (WordSpaceRule::call_guard), from the word that holds letter lo on.
+            const auto spaced_before = [&](std::size_t k) { return letter_in_[k] > letter_in_[k - 1] + 1; };
+            std::size_t s = lo;
+            while (s > 0 && !spaced_before(s)) --s;
+            std::string word;
+            while (s < n) {
+                std::size_t e = s;
+                while (e + 1 < n && !spaced_before(e + 1)) ++e;
+                word.clear();
+                for (std::size_t q = s; q <= e && word.size() <= 16; ++q) word += in[letter_in_[q]].text;
+                if (word.size() <= 16 && callsign::parse_call(word)) {
+                    for (std::size_t k = s; k <= std::min(e + 1, n - 1); ++k)
+                        if (k > lo) boundaries[k - lo].locked = true;
+                }
+                s = e + 1;
+            }
         }
         // The fit: the last gap_memory boundaries.
         const std::size_t memory = static_cast<std::size_t>(rule_.gap_memory);

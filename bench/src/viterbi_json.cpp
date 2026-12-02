@@ -573,6 +573,7 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"word_space_dot_letters", &config.word_space.dot_letters},
         {"word_space_em_iterations", &config.word_space.em_iterations},
         {"word_space_digit_guard_letters", &config.word_space.digit_guard_letters},
+        {"word_space_call_guard", &config.word_space.call_guard},
     };
     for (const auto& [field, target] : int_fields) {
         if (name == field) {

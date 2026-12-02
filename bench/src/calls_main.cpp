@@ -314,6 +314,17 @@ int main(int argc, char** argv) {
                             }
                             *log << j.dump() << '\n';
                         }
+                        // The text shown, where it differs from the stage's (the word spaces read again): "sc" and "sx", as "c" and "x"
+                        // (--replay ignores them), so that the shown text can be checked against the calls (each call a word in it).
+                        if (d->has_search_text && (!d->chars.empty() || !d->corrections.empty())) {
+                            nlohmann::json j{{"k", "s"}, {"id", d->track_id}, {"f", d->freq_hz}, {"sc", symbols_json(d->chars)}};
+                            if (!d->corrections.empty()) {
+                                nlohmann::json x = nlohmann::json::array();
+                                for (const TextCorrection& k : d->corrections) x.push_back({k.from_index, symbols_json(k.chars)});
+                                j["sx"] = x;
+                            }
+                            *log << j.dump() << '\n';
+                        }
                     }
                     timed([&] { stage.apply(*d); });
                 }

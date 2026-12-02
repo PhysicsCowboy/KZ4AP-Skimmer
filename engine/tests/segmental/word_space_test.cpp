@@ -315,3 +315,46 @@ TEST(WordSpace, RefusesARuleThatCannotBe) {
     r.lm_weight = -1.0;
     EXPECT_NO_THROW(validate(r));  // off: nothing else is read
 }
+
+TEST(WordSpace, AWordWithACallsFormKeepsTheSearchsSpacing) {
+    // The owner (2026-12-02): a call reported but never found in the printed text would confuse. The call stage reads the search's
+    // spacing; a word of it with a call's form (K3XY) keeps that spacing in the text shown, though the gap after it is a letter gap
+    // (3 dots), which the reader alone would join: K3XYE.
+    const double dot = 0.05;
+    std::vector<DecodedSymbol> list;
+    double t = 0.0;
+    const auto add_word = [&](const std::string& w, double gap_before_dots, bool search_space) {
+        for (std::size_t i = 0; i < w.size(); ++i) {
+            if (!list.empty()) {
+                const double gap = (i == 0 ? gap_before_dots : 3.0) * dot;
+                if (i == 0 && search_space) {
+                    DecodedSymbol s;
+                    s.text = " ";
+                    s.probability = 1.0f;
+                    s.start_s = t;
+                    s.end_s = t + gap;
+                    list.push_back(s);
+                }
+                t += gap;
+            }
+            list.push_back(letter(std::string(1, w[i]), t, dot));
+            t = list.back().end_s;
+        }
+    };
+    for (const char* w : {"TEST", "DE", "W1AW", "W1AW", "TU", "5NN", "TEST", "DE"}) add_word(w, 7.0, true);
+    add_word("K3XY", 7.0, true);
+    add_word("E", 3.0, true);  // the search read a space here; the gap is a letter gap
+    for (const char* w : {"TU", "73", "QRZ"}) add_word(w, 7.0, true);
+    const auto has_word = [](const std::string& text, const std::string& w) {
+        return (" " + text + " ").find(" " + w + " ") != std::string::npos;
+    };
+    WordSpaceRule off;
+    off.call_guard = 0;
+    WordSpaceReader without(off, CharLm::compiled());
+    without.update(list, 0);
+    EXPECT_FALSE(has_word(text_of(without.out()), "K3XY")) << text_of(without.out());  // the guard is what keeps it
+    WordSpaceReader with(WordSpaceRule{}, CharLm::compiled());
+    with.update(list, 0);
+    EXPECT_TRUE(has_word(text_of(with.out()), "K3XY")) << text_of(with.out());
+    EXPECT_TRUE(has_word(text_of(with.out()), "W1AW")) << text_of(with.out());
+}

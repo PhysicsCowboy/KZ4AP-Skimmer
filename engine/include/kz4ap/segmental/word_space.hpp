@@ -119,6 +119,10 @@ struct WordSpaceRule {
     // (word-gap-2: the call lists).
     int digit_guard_letters = 0;
     double digit_bonus_nats = 0.0;
+    // 1: a word of the search's spacing that has a call's form (callsign::parse_call) keeps that spacing inside it and at both its edges,
+    // so that a call the call stage reads from the search's text (it reads that text; word-gap-2) stands as a word in the text shown
+    // (the owner, 2026-12-02: a reported call one can never find in the printed text would confuse). 0: no guard.
+    int call_guard = 1;
 };
 
 // Throws std::invalid_argument for a rule that cannot be.
@@ -146,6 +150,7 @@ struct Boundary {
     bool forced = false;  // a space whatever the evidence: an over's end or a birth (the search's zero-length space)
     bool search_space = false;  // the search put a word space here
     float search_probability = 1.0f;  // that space's probability (margins), if it did
+    bool locked = false;  // the search's decision stands (WordSpaceRule::call_guard: an edge of, or inside, a word with a call's form)
 };
 
 // The spaced list: letters[from ...] with the spaces the evidence prefers, appended to out. letters: the list's symbols other
