@@ -74,11 +74,12 @@ public:
             if (!error_.empty()) throw std::runtime_error(error_);
             return IqRead{0, ended_};
         }
-        out.swap(chunks_.front());
+        out.swap(chunks_.front().samples);
+        const std::uint64_t first = chunks_.front().first;
         chunks_.pop_front();
         queued_ -= out.size();
         changed_.notify_all();
-        return IqRead{out.size(), ended_ && chunks_.empty() && error_.empty()};  // a failure is thrown at the next call
+        return IqRead{out.size(), ended_ && chunks_.empty() && error_.empty(), first};  // a failure is thrown at the next call
     }
     // The source's backlog as of its last read, s of stream, and with_queue the queue's besides: for a live source only, whose
     // samples come whether the engine keeps up or not. A recording is read at a set pace, and an engine behind it only plays it
@@ -102,12 +103,15 @@ private:
                     if (stop_) break;
                 }
                 const IqRead got = source_.read(buffer, kReadTimeout);
-                if (got.count > 0) tap_.on_samples(std::span<const Sample>(buffer).first(got.count), static_cast<int>(rate_));
+                // Where the block lies in the stream: the source's word, else the samples read before it.
+                const std::uint64_t first = got.first_sample.value_or(read_);
+                if (got.count > 0) tap_.on_samples(std::span<const Sample>(buffer).first(got.count), static_cast<int>(rate_), first);
+                read_ = first + got.count;
                 const double backlog = source_.backlog_s();
                 cpu_s_ = thread_cpu_seconds() - cpu_from;
                 std::lock_guard lock(mutex_);
                 if (got.count > 0) {
-                    chunks_.emplace_back(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(got.count));
+                    chunks_.push_back({first, std::vector<Sample>(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(got.count))});
                     queued_ += got.count;
                 }
                 source_backlog_s_ = backlog;
@@ -128,9 +132,14 @@ private:
     IqTap& tap_;
     double rate_;
     std::size_t block_;
+    struct Chunk {
+        std::uint64_t first;  // the stream index of samples[0]
+        std::vector<Sample> samples;
+    };
+    std::uint64_t read_ = 0;  // the reader's thread only: the stream index after the last block read
     mutable std::mutex mutex_;
     std::condition_variable changed_;
-    std::deque<std::vector<Sample>> chunks_;
+    std::deque<Chunk> chunks_;
     std::size_t queued_ = 0;
     double source_backlog_s_ = 0.0;
     bool ended_ = false;
@@ -205,9 +214,13 @@ void StreamRunner::run(EngineConfig config, EventBus::Handler subscriber) {
         int growing_checks = 0;
         while (!stop_requested_) {
             const IqRead got = reader ? reader->next(buffer, kReadTimeout) : source_->read(buffer, kReadTimeout);
-            if (got.count > 0) {
-                engine.process(std::span<const Sample>(buffer).first(got.count));
-                delivered += got.count;
+            // After a rewind (PlaybackControl::rewind) the samples the engine has had already are read again for the tap: the engine
+            // takes only those past them, so the decoding holds and then goes on where it was.
+            std::size_t skip = 0;
+            if (got.first_sample && *got.first_sample < delivered) skip = static_cast<std::size_t>(std::min<std::uint64_t>(got.count, delivered - *got.first_sample));
+            if (got.count > skip) {
+                engine.process(std::span<const Sample>(buffer).subspan(skip, got.count - skip));
+                delivered += got.count - skip;
                 const double stream_s = static_cast<double>(delivered) / rate;
                 const double backlog_s = reader ? reader->backlog_s(live) : source_->backlog_s();
                 bool shed = false;

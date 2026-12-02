@@ -193,6 +193,41 @@ one, and a mono file its one channel whatever the box says); `--plain --sound-ca
 A change of sideband starts the stream afresh; the pitch and dial
 only move the first pane's aim and the labels.
 
+**Listening to a WAV file.** Tick **Listen** (in the row under the
+receiver-audio controls) to hear the file through the computer's default sound
+output as it is decoded, and compare your copy with the text:
+
+- **Receiver audio** (the default): the file's audio as recorded, its channel
+  as the Channel box says. The **Volume** is in dB relative to the file's own
+  level: 0 dB plays it as recorded, −40 to +20 dB. Nothing louder than full
+  scale is played; if the volume pushes the audio past it, the status line says how
+  many samples were clipped.
+- **Followed signal**: the first pane's signal alone, through the same CW
+  filter, pitch and automatic gain control as the skimmer's Listen (see
+  Listening; the **Pitch**, **Filter** and volume are the skimmer's, shared).
+
+The sound plays in step with the decoding, at real time. The text of a
+character appears on screen about **0.7 s after you hear it end at 25 WPM,
+and about 1.1 s at 9 to 13 WPM** (medians; nine characters in ten within
+1.0 s at 25 WPM and 1.5 s at the slower speeds; measured on generated QSOs). That is the decoder's own
+delay, about 7 to 14 dits: it decides a character once enough of what follows
+has come, and it corrects what it has written as later signal firms it up.
+The sound itself reaches the speaker about 0.1 s after the decoder reads it.
+
+- **Pause** (or the space bar) stops the file: its sound and its decoding stop
+  together, and **Resume** goes on from there.
+- **Back 10 s** plays the last 10 seconds of sound again (to the file's start
+  if less has played). The decoding waits meanwhile, and goes on where it was
+  once the sound has caught up: the text already shown is not decoded again.
+  Press it again to go further back.
+
+Listening is for a file only: on the sound card you hear your radio itself.
+A file is heard at 1x speed only. The plain decoder plays a file at 1x
+unless `--speed` says otherwise; at any other speed listening stays silent
+and says so. The sound device is opened only while Listen is ticked and a
+file plays. `--listen` starts with Listen ticked; `--listen-wav FILE` writes
+what would play to a WAV file instead of the sound device.
+
 **Record receiver audio** writes the receiver's audio, as the sound card
 delivers it, to a WAV file (16-bit mono at the card's own rate) until pressed
 again (**Stop recording**) or receiver audio stops. It asks where to save it
@@ -318,7 +353,7 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--rate HZ` | The radio's sample rate: 96000, 192000, 384000 or 768000 Hz. |
 | `--gain-reduction DB`, `--lna-state N` | The radio's IF gain reduction (20 to 59 dB) and LNA state (0 to 9, 0 the most gain). |
 | `--list-sdrplay` | List the SDRplay radios' serial numbers and models, open none, and quit. |
-| `--listen`, `--listen-wav FILE` | Start with listening on, to the sound device or to a WAV file. |
+| `--listen`, `--listen-wav FILE` | Start with listening on, to the sound device or to a WAV file (with `--plain`: the WAV file being decoded). |
 | `--pitch HZ`, `--listen-width HZ`, `--volume DB` | Listening's pitch, filter width and volume. |
 | `--spot-server`, `--spot-port PORT`, `--spot-call CALL` | Start with the spot server on; its port and the call its spots carry. |
 | `--sound-card`, `--audio-device NAME`, `--audio-channel left\|right\|both` | Start receiver audio at once, from that sound input and channel (not with `--radio`: the skimmer's window runs one input at a time). |
@@ -334,10 +369,13 @@ on Windows (`~/.config/kz4ap-skimmer/settings.ini` on Linux; `--help` prints
 the path): the Mode, the List filter, the known-call list (your file's path, or
 the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
-floor and range, Listen and its pitch, filter and volume, the spot server (on or
+floor and range, Listen and its pitch, filter and volume, the plain decoder's
+Listen (on or off, Receiver audio or Followed signal, and the receiver
+audio's volume), the spot server (on or
 off, its call, port and which calls), receiver audio's device,
-channel, pitch, sideband and dial (the plain decoder saves these too
-when started as `--plain`), the window's size and
+channel, pitch, sideband and dial (the plain decoder saves these and its
+Listen when started as `--plain`; one opened with the skimmer's **Plain
+decoder...** button saves nothing), the window's size and
 layout, the tables' columns and sort, and the last recording folder. A saved list that is gone or refused leaves no
 list, and the Known calls line says why. The decoder and the threads are not
 saved.

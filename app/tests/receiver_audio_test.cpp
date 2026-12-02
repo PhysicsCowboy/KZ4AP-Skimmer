@@ -345,3 +345,37 @@ TEST(PlainDecoder, AStationOfAnotherConversationIsNoTurnover) {
     EXPECT_FALSE(turnover_pick(table, follow, 600.0));
     EXPECT_EQ(follow.text(), "CQ DE A");
 }
+
+// The text's lag behind the audio: each symbol new since the last look, against the stream time heard then; word spaces and symbols
+// left out give none; a row newly followed gives none at its first look.
+TEST(PlainDecoder, TheTextLagCountsEachNewSymbolOnce) {
+    TrackRow row;
+    row.id = 7;
+    const auto add = [&](const std::string& s, double start, double end, char left_out = 0) {
+        row.symbols.push_back(s);
+        row.starts.push_back(start);
+        row.ends.push_back(end);
+        row.heard_from.push_back(0);
+        row.left_out.push_back(left_out);
+    };
+    add("C", 0.0, 0.3);
+    TextLagMeter meter;
+    meter.observe(&row, 1.0);  // first look: "C" was there before
+    EXPECT_EQ(meter.count(), 0u);
+    add("Q", 0.4, 0.7);
+    add(" ", 0.7, 1.0);
+    add("D", 1.0, 1.2, 1);  // left out
+    add("E", 1.3, 1.4);
+    meter.observe(&row, 2.0);
+    ASSERT_EQ(meter.count(), 2u);  // Q and E
+    EXPECT_DOUBLE_EQ(*meter.quantile(0.0), 0.6);
+    EXPECT_DOUBLE_EQ(*meter.quantile(1.0), 1.3);
+    meter.observe(&row, 3.0);  // nothing new
+    EXPECT_EQ(meter.count(), 2u);
+    TrackRow other = row;
+    other.id = 8;
+    meter.observe(&other, 3.0);  // another row: its first look
+    EXPECT_EQ(meter.count(), 2u);
+    meter.observe(nullptr, 3.0);
+    EXPECT_FALSE(TextLagMeter{}.quantile(0.5).has_value());
+}

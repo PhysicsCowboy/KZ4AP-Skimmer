@@ -224,4 +224,47 @@ private:
     std::vector<Sample> mixed_, baseband_, filtered_, upsampled_;
 };
 
+// Listening to the receiver's audio itself (the plain decoder's "Receiver audio"): the stream of receiver audio, its analytic signal
+// at kAudioEngineRate (kz4ap/audio_input.hpp), back to real audio at the output's rate at a gain re the recording's own level. Each
+// push appends the audio its samples complete, in FS:
+//   1. resample input_rate -> output_rate (RationalResampler, its defaults: the recording's resampler's; none when the rates are
+//      equal);
+//   2. out[m] = clip(v[m] Re(z[m]), +/-1 FS), v the gain 10^(gain_db / 20), ramped.
+// Re of the analytic signal is the audio as recorded, at 48 kHz: the analytic filter's real taps w(t) sinc(t) are a pure delay (a
+// unit impulse at its center, or a fractional delay), which AudioAnalytic takes out; the lower sideband's conjugate leaves it
+// unchanged. At 0 dB a sample of a FS in the file plays at a FS. No AGC and no filter: what the receiver gave.
+// Not thread-safe: one thread pushes (the stream runner's reader thread, through ListenFeed).
+class AudioPassThrough {
+public:
+    // The gain's range, dB re the recording's level. Heuristic: 40 dB down for a recording near full scale, 20 dB up for one
+    // recorded low (a line input at -40 dBFS); the clip at full scale (the device's) bounds the rest.
+    static constexpr double kMinGainDb = -40.0, kMaxGainDb = 20.0;
+
+    // Throws std::invalid_argument for rates below 8000 samples/s, rates the resampler cannot take or a gain outside the range.
+    AudioPassThrough(int input_rate, int output_rate, double gain_db);
+
+    // Applied by a ramp of LiveListener::kRampS; throws std::invalid_argument outside [kMinGainDb, kMaxGainDb].
+    void set_gain_db(double gain_db);
+    // The stream jumped (a rewind, a pause's end): the resampler starts from zeros and the output ramps up from 0, so that the jump
+    // makes no click of its own.
+    void restart();
+    void push(std::span<const Sample> x, std::vector<float>& out);
+
+    // The resampler's delay, s (0 without one).
+    double delay_s() const;
+    int input_rate() const { return input_rate_; }
+    int output_rate() const { return output_rate_; }
+    // Output samples clipped at full scale so far.
+    std::uint64_t clipped() const { return clipped_; }
+
+private:
+    int input_rate_, output_rate_;
+    double gain_ = 1.0;
+    double level_ = 0.0;
+    double ramp_step_ = 0.0;
+    std::uint64_t clipped_ = 0;
+    std::unique_ptr<RationalResampler> resampler_;
+    std::vector<Sample> resampled_;
+};
+
 }  // namespace kz4ap

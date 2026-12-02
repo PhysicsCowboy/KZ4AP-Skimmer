@@ -82,6 +82,7 @@ FileIqSource::FileIqSource(const std::filesystem::path& path, double start_s, st
     if (!(start_s >= 0.0)) throw std::invalid_argument("the start of a recording's stream must not be negative (s)");
     const auto start = std::min(reader_.total_samples(), static_cast<std::uint64_t>(start_s * reader_.sample_rate()));
     reader_.seek(start);
+    start_ = start;
     remaining_ = reader_.total_samples() - start;
     if (center_hz) {
         center_hz_ = center_hz;
@@ -104,18 +105,27 @@ IqRead FileIqSource::read(std::span<Sample> out, std::chrono::milliseconds timeo
     const Clock::time_point deadline = Clock::now() + timeout;
     const std::uint64_t total = remaining_;
     std::size_t take = 0;
+    std::uint64_t first = 0;
     {
         std::unique_lock lock(mutex_);
         pacer_.start(monotonic_s());
         for (;;) {
             if (interrupted_) return {};
-            const std::uint64_t remaining = total - std::min(total, pacer_.total_delivered());
+            // A rewind asked meanwhile, even while this read waits (paused): taken now, so that no block from before it goes out after
+            // it; the reader seeks before it next reads (seek_pending_ survives a read that times out).
+            if (pending_back_ > 0) {
+                position_ -= std::min(position_, pending_back_);
+                pending_back_ = 0;
+                seek_pending_ = true;
+            }
+            const std::uint64_t remaining = total - std::min(total, position_);
             if (remaining == 0) return IqRead{0, true};
             const std::uint64_t most = std::min<std::uint64_t>(remaining, out.size());
             const std::uint64_t wanted = std::min(most, pacer_.chunk_samples());
             const std::uint64_t due = pacer_.available(monotonic_s());
             if (due >= wanted) {
                 take = static_cast<std::size_t>(std::min(most, due));
+                first = position_;
                 break;
             }
             const double wait_s = pacer_.seconds_until(wanted, monotonic_s());
@@ -127,11 +137,34 @@ IqRead FileIqSource::read(std::span<Sample> out, std::chrono::milliseconds timeo
             changed_.wait_until(lock, until);
         }
     }
-    // The file read is the slow part, and only this thread touches the reader; set_speed and set_paused do not wait.
+    // The file read is the slow part, and only this thread touches the reader (and position_); set_speed, set_paused and rewind do not
+    // wait.
+    if (seek_pending_) {
+        reader_.seek(start_ + first);
+        seek_pending_ = false;
+    }
     const std::size_t got = reader_.read(out.first(take));
     std::lock_guard lock(mutex_);
     pacer_.delivered(got);
-    return IqRead{got, got == 0 || pacer_.total_delivered() >= total};
+    position_ = first + got;
+    farthest_ = std::max(farthest_, position_);
+    return IqRead{got, got == 0 || position_ >= total, first};
+}
+
+double FileIqSource::rewind(double seconds) {
+    if (!(seconds >= 0.0)) return 0.0;
+    std::lock_guard lock(mutex_);
+    const std::uint64_t at = position_ - std::min(position_, pending_back_);
+    const std::uint64_t back = std::min(at, static_cast<std::uint64_t>(std::llround(seconds * reader_.sample_rate())));
+    pending_back_ += back;
+    changed_.notify_all();
+    return static_cast<double>(back) / reader_.sample_rate();
+}
+
+double FileIqSource::replay_behind_s() const {
+    std::lock_guard lock(mutex_);
+    const std::uint64_t at = position_ - std::min(position_, pending_back_);
+    return static_cast<double>(farthest_ - std::min(farthest_, at)) / reader_.sample_rate();
 }
 
 void FileIqSource::interrupt() {
