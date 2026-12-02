@@ -167,6 +167,21 @@ TEST(AudioAnalytic, TheFilterAndItsDelays) {
     EXPECT_THROW(analytic_filter_taps(48000, 1.0), std::invalid_argument);
 }
 
+// The real part of the analytic signal is the audio itself (the filter's real taps are a unit impulse at its center, taken out as the
+// delay): what the plain decoder's "Receiver audio" plays (AudioPassThrough). At 48 kHz, white noise to float rounding of the
+// overlap-save's FFTs.
+TEST(AudioAnalytic, ItsRealPartIsTheAudio) {
+    std::mt19937 rng(5);
+    std::normal_distribution<float> gauss(0.0f, 0.1f);
+    std::vector<float> x(48000);
+    for (float& v : x) v = gauss(rng);
+    const std::vector<Sample> z = analytic_of(x, 48000, 4800);
+    ASSERT_GE(z.size(), 40000u);
+    double worst = 0.0;
+    for (std::size_t i = 0; i < 40000; ++i) worst = std::max(worst, std::abs(static_cast<double>(z[i].real()) - x[i]));
+    EXPECT_LT(worst, 1e-5);
+}
+
 TEST(AudioAnalytic, TheOutputDoesNotDependOnHowTheInputIsSplit) {
     std::mt19937 rng(3);
     std::normal_distribution<float> gauss(0.0f, 0.1f);

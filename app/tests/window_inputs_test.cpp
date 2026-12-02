@@ -11,18 +11,25 @@
 #include "kz4ap/listen.hpp"
 #include "kz4ap/wav_reader.hpp"
 
+#include "test_signals.hpp"
+
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QEventLoop>
+#include <QFile>
 #include <QHostAddress>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <random>
@@ -357,4 +364,238 @@ TEST(WindowInputs, ThePlainDecoderRecordsReceiverAudioOnlyWhileTheSoundCardRuns)
     EXPECT_EQ(reader.channels(), 1);
     EXPECT_GT(reader.total_samples(), static_cast<std::uint64_t>(kWavRate));  // over a second of the card's audio
     EXPECT_LE(reader.total_samples(), ins.made.front()->played());
+}
+
+namespace {
+
+// A plain decoder's window whose listening goes to a WAV file in dir (AudioOutput's stand-in for the sound device: no device is
+// opened or listed), at `speed`, with settings kept in `settings` if given.
+std::unique_ptr<PlainWindow> listening_window(const QTemporaryDir& dir, const AudioInputBackendFactory& factory, double speed = 1.0,
+                                              const QString& settings = {}) {
+    PlainAutomation pa;
+    pa.quit_at_s = 1e9;
+    pa.speed = speed;
+    pa.listen_wav_path = dir.filePath(QStringLiteral("heard.wav"));
+    Startup ps;
+    ps.store = SettingsStore(settings);
+    ps.saved = ps.store.read_choices();
+    ps.start = ps.saved;
+    ps.start.rx_device = WavAudioInputBackend::kDeviceName;
+    return std::make_unique<PlainWindow>("segmental", 1, pa, std::move(ps), factory);
+}
+
+double stream_s(const PlainWindow& w) { return w.stream_status() ? w.stream_status()->stream_s : -1.0; }
+
+}  // namespace
+
+namespace {
+
+// Runs the GUI's events until the decoder's stream time stops moving (held for 300 ms), up to limit_ms: after a pause, the reader's
+// queue drained into the engine. Event-based, so that a loaded machine only makes it slower.
+bool settle(const PlainWindow& w, int limit_ms = 20000) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(limit_ms);
+    double last = stream_s(w);
+    for (;;) {
+        run_for(300);
+        const double now = stream_s(w);
+        if (now == last) return true;
+        if (std::chrono::steady_clock::now() > until) return false;
+        last = now;
+    }
+}
+
+}  // namespace
+
+// Listening to a WAV file in the plain decoder: the audio comes from where the decoder reads (once the reader's queue has drained,
+// the tap's position is the decoder's stream time, sample for sample), and Pause stops both, Resume goes on with both.
+TEST(PlainListen, ThePositionFollowsTheDecoderAndPauseStopsBoth) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 60.0), {}};
+    auto plain = listening_window(dir, ins.factory());
+    plain->set_listening(true);
+    ASSERT_TRUE(plain->open_file(QString::fromStdWString(ins.wav.wstring())));
+    ASSERT_TRUE(spin([&] { return stream_s(*plain) >= 2.0 && plain->listen_stats().stream_s > 1.0; }, 30000));
+    EXPECT_TRUE(plain->listen_stats().output_running);
+    EXPECT_TRUE(plain->set_paused(true));
+    EXPECT_TRUE(plain->paused());
+    ASSERT_TRUE(settle(*plain));
+    const double decoded = stream_s(*plain), heard = plain->listen_stats().position_s, made = plain->listen_stats().stream_s;
+    EXPECT_NEAR(heard, decoded, 1e-9);
+    run_for(800);
+    EXPECT_DOUBLE_EQ(stream_s(*plain), decoded);
+    EXPECT_DOUBLE_EQ(plain->listen_stats().position_s, heard);
+    EXPECT_DOUBLE_EQ(plain->listen_stats().stream_s, made);
+    ASSERT_TRUE(spin([&] { return plain->listen_text().contains(QStringLiteral("Paused")); }, 5000)) << plain->listen_text().toStdString();
+    EXPECT_TRUE(plain->set_paused(false));
+    ASSERT_TRUE(spin([&] { return stream_s(*plain) > decoded + 0.5 && plain->listen_stats().stream_s > made + 0.5; }, 30000));
+    EXPECT_TRUE(plain->set_paused(true));
+    ASSERT_TRUE(settle(*plain));
+    EXPECT_NEAR(plain->listen_stats().position_s, stream_s(*plain), 1e-9);
+    plain->close();
+}
+
+// Back 10 s rewinds the audio only, and twice in a row reaches further back: the tap reads from earlier (clipped to the file's
+// start) while the decoder's stream time holds, and the decoding goes on once the reading has passed where it was.
+TEST(PlainListen, BackRewindsOnlyTheAudio) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 60.0), {}};
+    auto plain = listening_window(dir, ins.factory());
+    EXPECT_DOUBLE_EQ(plain->back(), 0.0);  // nothing plays
+    plain->set_listening(true);
+    ASSERT_TRUE(plain->open_file(QString::fromStdWString(ins.wav.wstring())));
+    ASSERT_TRUE(spin([&] { return stream_s(*plain) >= 3.0 && plain->listen_stats().output_running; }, 30000));
+    // Paused and drained, so that where the reading stands is known exactly.
+    EXPECT_TRUE(plain->set_paused(true));
+    ASSERT_TRUE(settle(*plain));
+    const double decoded = stream_s(*plain);
+    EXPECT_NEAR(plain->back(), decoded, 1e-4);  // under 10 s have played: back to the start
+    EXPECT_NEAR(plain->replay_behind_s(), decoded, 1e-4);
+    EXPECT_TRUE(plain->set_paused(false));
+    ASSERT_TRUE(spin([&] { return plain->listen_stats().jumps == 1 && plain->listen_stats().position_s >= 1.0; }, 30000));
+    EXPECT_DOUBLE_EQ(stream_s(*plain), decoded);  // the decoding waits
+    ASSERT_TRUE(spin([&] { return plain->listen_text().contains(QStringLiteral("Replaying")); }, 5000)) << plain->listen_text().toStdString();
+    // Again, at once: back to the start a second time.
+    const double moved = plain->back();
+    EXPECT_GT(moved, 0.9);
+    EXPECT_LT(moved, decoded);
+    ASSERT_TRUE(spin([&] { return plain->listen_stats().jumps == 2; }, 10000));
+    EXPECT_LT(plain->listen_stats().position_s, 1.0);
+    EXPECT_DOUBLE_EQ(stream_s(*plain), decoded);
+    // Once the reading is past where it was, the decoding goes on from there; until then it held.
+    ASSERT_TRUE(spin([&] {
+        if (plain->listen_stats().position_s < decoded - 0.1) EXPECT_DOUBLE_EQ(stream_s(*plain), decoded);
+        return stream_s(*plain) > decoded + 0.5;
+    }, 60000));
+    EXPECT_DOUBLE_EQ(plain->replay_behind_s(), 0.0);
+    plain->close();
+}
+
+// A file played at another speed than 1x is not heard: listening says so, opens no output, makes no audio, and Back is refused.
+TEST(PlainListen, IsRefusedAtOtherSpeedsThan1x) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 40.0), {}};
+    auto plain = listening_window(dir, ins.factory(), 2.0);
+    plain->set_listening(true);
+    ASSERT_TRUE(plain->open_file(QString::fromStdWString(ins.wav.wstring())));
+    ASSERT_TRUE(spin([&] { return stream_s(*plain) >= 2.0; }, 30000));
+    ASSERT_TRUE(spin([&] { return plain->listen_text().contains(QStringLiteral("1x only")); }, 5000)) << plain->listen_text().toStdString();
+    EXPECT_FALSE(plain->listen_stats().output_running);
+    EXPECT_DOUBLE_EQ(plain->listen_stats().stream_s, 0.0);
+    EXPECT_DOUBLE_EQ(plain->back(), 0.0);
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath(QStringLiteral("heard.wav"))));
+    plain->close();
+}
+
+// The followed signal through the plain window, on receiver audio at 48 kHz: the first pane takes the station at the pitch and the
+// skimmer's Listen chain plays it, at the AGC's level less the volume (0.5 FS at -10 dB: 0.158 FS).
+TEST(PlainListen, PlaysTheFollowedSignalAt48kHz) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    constexpr int kRate = 48000;
+    const std::string text = "CQ CQ DE W1AW W1AW K CQ CQ DE W1AW W1AW K";
+    const std::vector<Sample> keyed = test::keyed_signal(text, 20, kRate, test::duration_for(text, 20), 600.0, 0.3, 0.0, 4);
+    std::vector<float> audio(keyed.size());
+    std::mt19937 rng(4);
+    std::normal_distribution<float> gauss(0.0f, 0.01f);
+    for (std::size_t i = 0; i < audio.size(); ++i) audio[i] = keyed[i].real() + gauss(rng);
+    const std::filesystem::path wav = dir.filePath(QStringLiteral("w1aw-48k.wav")).toStdWString();
+    write_mono_wav16(wav, kRate, audio, 1.0);
+    StandIns ins{wav, {}};
+    auto plain = listening_window(dir, ins.factory());
+    plain->set_listen_source(ListenSource::FollowedSignal);
+    plain->set_listening(true);
+    ASSERT_TRUE(plain->open_file(QString::fromStdWString(wav.wstring())));
+    ASSERT_TRUE(spin([&] { return plain->listen_text().contains(QStringLiteral("hearing the first pane")); }, 30000))
+        << plain->listen_text().toStdString();
+    ASSERT_TRUE(spin([&] { return stream_s(*plain) >= 6.0; }, 30000));
+    const ListenStats ls = plain->listen_stats();
+    EXPECT_TRUE(ls.error.empty()) << ls.error;
+    EXPECT_GT(ls.dsp_delay_s, 0.03);  // the Listen chain's (39.75 ms at 192 kHz in; 200 Hz filter)
+    EXPECT_LT(ls.dsp_delay_s, 0.05);
+    plain->close();
+    WavAudioReader heard(std::filesystem::path(dir.filePath(QStringLiteral("heard.wav")).toStdWString()));
+    std::vector<float> y(static_cast<std::size_t>(heard.total_samples()));
+    y.resize(heard.read(y));
+    float peak = 0.0f;
+    for (const float v : y) peak = std::max(peak, std::abs(v));
+    EXPECT_NEAR(20.0 * std::log10(peak / 0.5), -10.0, 1.5);  // dB re the AGC's target
+}
+
+namespace {
+
+// kz4ap-skimmer itself (beside this test, built before it), offscreen, with these arguments; its report's lines.
+QStringList run_skimmer(const QStringList& args, const QString& report) {
+    QProcess p;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+    p.setProcessEnvironment(env);
+    p.start(QCoreApplication::applicationDirPath() + QStringLiteral("/kz4ap-skimmer"), args);
+    EXPECT_TRUE(p.waitForFinished(120000));
+    EXPECT_EQ(p.exitCode(), 0) << p.readAllStandardError().toStdString();
+    QFile f(report);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    return QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+}
+
+}  // namespace
+
+// The command line: --plain runs at 1x whatever Speed the skimmer saved (5 here), and --listen-wav (as --listen, without the sound
+// device) turns on the plain window's own Listen, whose sound goes to the file.
+TEST(PlainCommandLine, PlainRunsAt1xAndListenTurnsOnItsListening) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::filesystem::path wav = noise_wav(dir, 10.0);
+    const QString settings = dir.filePath(QStringLiteral("settings.ini"));
+    UserChoices saved;
+    saved.speed = 5.0;
+    SettingsStore(settings).write_choices(saved);
+    ASSERT_DOUBLE_EQ(SettingsStore(settings).read_choices().speed, 5.0);
+    const QString report = dir.filePath(QStringLiteral("report.txt")), heard = dir.filePath(QStringLiteral("cli-heard.wav"));
+    const QStringList lines = run_skimmer({QStringLiteral("--plain"), QString::fromStdWString(wav.wstring()), QStringLiteral("--settings"), settings,
+                                           QStringLiteral("--listen-wav"), heard, QStringLiteral("--report"), report, QStringLiteral("--quit-at"),
+                                           QStringLiteral("1.5")},
+                                          report);
+    EXPECT_TRUE(lines.contains(QStringLiteral("speed: 1"))) << lines.join(QLatin1Char('\n')).toStdString();
+    EXPECT_TRUE(lines.contains(QStringLiteral("listen: on"))) << lines.join(QLatin1Char('\n')).toStdString();
+    EXPECT_TRUE(QFileInfo::exists(heard));
+    // --speed is still taken when given.
+    const QStringList fast = run_skimmer({QStringLiteral("--plain"), QString::fromStdWString(wav.wstring()), QStringLiteral("--no-settings"),
+                                          QStringLiteral("--speed"), QStringLiteral("2"), QStringLiteral("--report"), report, QStringLiteral("--quit-at"),
+                                          QStringLiteral("1.5")},
+                                         report);
+    EXPECT_TRUE(fast.contains(QStringLiteral("speed: 2"))) << fast.join(QLatin1Char('\n')).toStdString();
+    EXPECT_TRUE(fast.contains(QStringLiteral("listen: off")));
+}
+
+// The choice, the volume of each choice, and Listen itself are saved when the window closes, and come back in the next window.
+TEST(PlainListen, TheChoiceAndTheVolumeAreSaved) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    StandIns ins{noise_wav(dir, 5.0), {}};
+    const QString settings = dir.filePath(QStringLiteral("settings.ini"));
+    {
+        auto plain = listening_window(dir, ins.factory(), 1.0, settings);
+        EXPECT_FALSE(plain->listening());
+        EXPECT_EQ(plain->listen_source(), ListenSource::ReceiverAudio);  // the default
+        plain->set_listen_source(ListenSource::FollowedSignal);
+        plain->set_listen_volume_db(-25.0);  // dB re the AGC's level
+        plain->set_listen_source(ListenSource::ReceiverAudio);
+        plain->set_listen_volume_db(7.0);  // dB re the file
+        plain->set_listen_source(ListenSource::FollowedSignal);
+        plain->set_listening(true);
+        plain->close();
+    }
+    const UserChoices saved = SettingsStore(settings).read_choices();
+    EXPECT_TRUE(saved.plain_listen_on);
+    EXPECT_TRUE(saved.plain_listen_followed);
+    EXPECT_DOUBLE_EQ(saved.plain_listen_volume_db, 7.0);
+    EXPECT_DOUBLE_EQ(saved.listen_volume_db, -25.0);
+    auto again = listening_window(dir, ins.factory(), 1.0, settings);
+    EXPECT_TRUE(again->listening());
+    EXPECT_EQ(again->listen_source(), ListenSource::FollowedSignal);
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath(QStringLiteral("heard.wav"))));  // no file playing: no output opened
+    again->close();
 }

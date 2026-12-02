@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -47,6 +48,22 @@ TEST(SegmentalFastMath, HoldsItsStatedErrors) {
     for (double x = 1e-6; x < 2.0; x *= 1.0003) EXPECT_NEAR(fast::log(x), std::log(x), 2e-11) << x;
     for (double x = 0.0; x < 4000.0; x += x < 40.0 ? 0.0013 : 0.37) EXPECT_NEAR(fast::ln_i0(x), viterbi::ln_i0(x), 2e-5) << x;
     EXPECT_NEAR(fast::ln_i0(1e7), viterbi::ln_i0(1e7), 1e-5);
+}
+
+// cpu-3: the two-at-a-time exp_neg (SSE2) gives exp_neg's value bit for bit, over the whole range and past both ends, and so
+// does exp_neg_shifted, an odd count included.
+TEST(SegmentalFastMath, TwoAtATimeIsExpNegBitForBit) {
+    std::vector<float> x;
+    for (double y = 5.0; y > -45.0; y -= 0.000731) x.push_back(static_cast<float>(y));
+    for (const float extra : {-1e30f, -40.0f, -39.99999f, 0.0f, -0.0f}) x.push_back(extra);
+    x.push_back(-7.25f);  // an odd count
+    const double add = 0.3712, top = 4.9;
+    std::vector<double> out(x.size());
+    fast::exp_neg_shifted(x.data(), static_cast<int>(x.size()), add, top, out.data());
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        const double expected = fast::exp_neg(add + x[i] - top);
+        ASSERT_EQ(std::memcmp(&out[i], &expected, sizeof(double)), 0) << x[i];
+    }
 }
 
 TEST(RunningSums, ScoreAnIntervalByOneSubtraction) {

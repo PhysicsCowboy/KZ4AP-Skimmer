@@ -457,3 +457,58 @@ TEST(LiveListenerAgc, CorrectsTheQuantileForNoise) {
     EXPECT_NEAR(CwAgc::noise_quantile_ratio(10.0), 6.179 / 10.0, 0.005);
     EXPECT_NEAR(CwAgc::noise_quantile_ratio(40.0), 32.345 / 40.0, 0.003);
 }
+
+// The plain decoder's "Receiver audio": the real part of the stream at the gain, re the recording's level. A real tone of a FS in the
+// file is a complex tone of a FS in the analytic stream (audio_input.hpp), so it plays at a FS at 0 dB: exactly at the stream's own
+// rate, within 0.05 dB and 0.05 Hz resampled to 44.1 and 96 kHz; the gain in dB as set; clipped at full scale, counted.
+TEST(AudioPassThrough, PlaysTheRecordingAtItsLevel) {
+    constexpr int kAudio = 48000;
+    const std::vector<Sample> x = tone(kAudio, 700.0, 0.25, kAudio);  // 1 s
+    {
+        AudioPassThrough p(kAudio, kAudio, 0.0);
+        EXPECT_DOUBLE_EQ(p.delay_s(), 0.0);
+        std::vector<float> y;
+        p.push(x, y);
+        ASSERT_EQ(y.size(), x.size());
+        const auto ramp = static_cast<std::size_t>(LiveListener::kRampS * kAudio);
+        EXPECT_LT(std::abs(y[0]), 0.01f);  // the ramp's start
+        for (std::size_t i = ramp + 1; i < y.size(); ++i) ASSERT_FLOAT_EQ(y[i], x[i].real()) << i;
+    }
+    for (const int out_rate : {44100, 96000}) {
+        AudioPassThrough p(kAudio, out_rate, 0.0);
+        EXPECT_GT(p.delay_s(), 0.0);
+        std::vector<float> y;
+        for (std::size_t at = 0; at < x.size(); at += 960) p.push(std::span<const Sample>(x).subspan(at, 960), y);
+        const auto from = static_cast<std::size_t>(0.1 * out_rate);
+        EXPECT_NEAR(db20(amplitude_of(y, from, y.size() - 100) / 0.25), 0.0, 0.05) << out_rate;
+        EXPECT_NEAR(frequency_of(y, out_rate, from, y.size() - 100), 700.0, 0.05) << out_rate;
+    }
+    {
+        AudioPassThrough p(kAudio, kAudio, -20.0);
+        std::vector<float> y;
+        p.push(x, y);
+        EXPECT_NEAR(db20(amplitude_of(y, 4800, y.size()) / 0.25), -20.0, 0.01);
+        p.set_gain_db(20.0);  // 2.5 FS asked: held at full scale
+        y.clear();
+        p.push(x, y);
+        EXPECT_LE(*std::max_element(y.begin(), y.end()), 1.0f);
+        EXPECT_GT(p.clipped(), 0u);
+    }
+    EXPECT_THROW(AudioPassThrough(kAudio, kAudio, 21.0), std::invalid_argument);
+    EXPECT_THROW(AudioPassThrough(kAudio, kAudio, -41.0), std::invalid_argument);
+}
+
+// A jump in the stream (a rewind, a pause's end) restarts it: the output ramps up from 0 over kRampS, with no click.
+TEST(AudioPassThrough, ARestartRampsUpFromZero) {
+    constexpr int kAudio = 48000;
+    const std::vector<Sample> x = tone(kAudio, 700.0, 0.5, kAudio / 2);
+    AudioPassThrough p(kAudio, kAudio, 0.0);
+    std::vector<float> y;
+    p.push(x, y);
+    p.restart();
+    y.clear();
+    p.push(x, y);
+    const auto ramp = static_cast<std::size_t>(LiveListener::kRampS * kAudio);
+    for (std::size_t i = 0; i < ramp; ++i) EXPECT_LE(std::abs(y[i]), 0.5f * static_cast<float>(i + 1) / static_cast<float>(ramp) + 1e-6f) << i;
+    EXPECT_FLOAT_EQ(y[ramp + 10], x[ramp + 10].real());
+}

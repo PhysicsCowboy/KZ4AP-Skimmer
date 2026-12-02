@@ -13,14 +13,58 @@ void ListenFeed::set_settings(const ListenSettings& settings) {
     std::lock_guard lock(mutex_);
     if (settings == settings_) return;
     if (settings.on && !settings_.on) new_signal_ = true;
+    // Listening off, or another thing heard: what plays now fades out; the other chain's audio follows after its margin.
+    if (!settings.on || settings.source != settings_.source) {
+        fade_out_locked();
+        new_signal_ = true;
+    }
     settings_ = settings;
     ++settings_revision_;
     error_.clear();
     stats_.error.clear();
-    if (!settings.on) {
-        buffer_.clear();
-        playing_ = false;
+}
+
+void ListenFeed::clear_locked() {
+    buffer_.clear();
+    playing_ = false;
+    tail_left_ = 0;
+}
+
+void ListenFeed::fade_out_locked() {
+    if (tail_left_ > 0) {  // a second cut while a tail plays: drop what queued behind the tail; the tail stays faded
+        buffer_.resize(std::min(tail_left_, buffer_.size()));
+        return;
     }
+    if (!playing_ || buffer_.empty() || output_rate_ <= 0) {
+        clear_locked();
+        return;
+    }
+    // The trim's linear cross-fade (trim_locked), into silence: w = (n - i - 0.5) / n over the n samples kept.
+    const auto fade = static_cast<std::size_t>(std::max(1L, std::lround(kFadeOutS * output_rate_)));
+    const std::size_t n = std::min(fade, buffer_.size());
+    buffer_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) buffer_[i] *= (static_cast<float>(n - i) - 0.5f) / static_cast<float>(n);
+    tail_left_ = n;
+}
+
+double ListenFeed::finish() {
+    std::lock_guard lock(mutex_);
+    if (tail_left_ > 0 || !playing_ || buffer_.empty() || output_rate_ <= 0) {
+        fade_out_locked();
+        return static_cast<double>(tail_left_) / std::max(1, output_rate_);
+    }
+    // All of it plays, its last kFadeOutS faded to 0.
+    const auto fade = static_cast<std::size_t>(std::max(1L, std::lround(kFadeOutS * output_rate_)));
+    const std::size_t n = std::min(fade, buffer_.size());
+    const std::size_t from = buffer_.size() - n;
+    for (std::size_t i = 0; i < n; ++i) buffer_[from + i] *= (static_cast<float>(n - i) - 0.5f) / static_cast<float>(n);
+    tail_left_ = buffer_.size();
+    return static_cast<double>(tail_left_) / output_rate_;
+}
+
+bool ListenFeed::fading() const {
+    std::lock_guard lock(mutex_);
+    return tail_left_ > 0;
 }
 
 ListenSettings ListenFeed::settings() const {
@@ -39,14 +83,12 @@ void ListenFeed::set_realtime(bool realtime) {
     if (realtime == realtime_) return;
     realtime_ = realtime;
     new_signal_ = true;  // the chain starts afresh when the audio comes back
-    buffer_.clear();
-    playing_ = false;
+    fade_out_locked();   // a pause's start fades; at its end the buffer is empty and the chain ramps in
 }
 
 void ListenFeed::stream_started() {
     std::lock_guard lock(mutex_);
-    buffer_.clear();
-    playing_ = false;
+    clear_locked();
     target_.reset();
     new_signal_ = true;
     margin_s_ = kMarginS;
@@ -61,6 +103,7 @@ void ListenFeed::stream_started() {
     fill_weighted_ = 0.0;
     pulled_ = 0.0;
     blocks_ = 0;
+    next_sample_.reset();
 }
 
 ListenStats ListenFeed::stats() const {
@@ -79,8 +122,7 @@ void ListenFeed::start_output(int rate, double device_buffer_s) {
     std::lock_guard lock(mutex_);
     output_rate_ = rate;
     device_buffer_s_ = device_buffer_s;
-    buffer_.clear();
-    playing_ = false;
+    clear_locked();
     new_signal_ = true;
     margin_s_ = kMarginS;
     quiet_pulled_ = 0;
@@ -101,8 +143,7 @@ void ListenFeed::stop_output() {
     std::lock_guard lock(mutex_);
     output_rate_ = 0;
     device_buffer_s_ = 0.0;
-    buffer_.clear();
-    playing_ = false;
+    clear_locked();
     stats_.output_running = false;
 }
 
@@ -126,6 +167,17 @@ std::size_t ListenFeed::pull(std::span<float> out) {
     std::lock_guard lock(mutex_);
     const bool expecting = expecting_locked();
     const double rate = output_rate_;
+    // A faded tail (fade_out_locked, finish) plays first, whatever else holds; its end is no underrun, and the buffer then waits for
+    // its margin of what came after it.
+    if (tail_left_ > 0) {
+        const std::size_t n = std::min({tail_left_, buffer_.size(), out.size()});
+        std::copy_n(buffer_.begin(), n, out.begin());
+        buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(n));
+        std::fill(out.begin() + static_cast<std::ptrdiff_t>(n), out.end(), 0.0f);
+        tail_left_ = buffer_.empty() ? 0 : tail_left_ - n;
+        if (tail_left_ == 0) playing_ = false;
+        return n;
+    }
     if (!playing_) {
         if (expecting && rate > 0 && static_cast<double>(buffer_.size()) >= (margin_s_ + kStartExtraS) * rate) {
             playing_ = true;
@@ -171,7 +223,7 @@ std::size_t ListenFeed::pull(std::span<float> out) {
     return n;
 }
 
-void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcept {
+void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate, std::uint64_t first_sample) noexcept {
     ListenSettings s;
     std::optional<double> target;
     bool new_signal = false;
@@ -179,8 +231,18 @@ void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcep
     int out_rate = 0;
     {
         std::lock_guard lock(mutex_);
+        // Where the stream is, listening or not; a block that does not follow on (a rewind) starts the chain afresh.
+        const bool jump = next_sample_ && *next_sample_ != first_sample;
+        next_sample_ = first_sample + iq.size();
+        stats_.position_s = static_cast<double>(*next_sample_) / sample_rate;
+        if (jump) {
+            ++stats_.jumps;
+            new_signal_ = true;
+            fade_out_locked();
+        }
         if (!expecting_locked()) {
             listener_.reset();
+            pass_.reset();
             return;
         }
         s = settings_;
@@ -191,7 +253,60 @@ void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcep
         out_rate = output_rate_;
     }
     const double cpu_from = thread_cpu_precise_seconds();
+    double delay_s = 0.0;
+    bool out_of_band = false;
+    std::uint64_t clipped = 0;
     try {
+        if (s.source == ListenSource::ReceiverAudio) {
+            listener_.reset();
+            if (!pass_ || pass_->input_rate() != sample_rate || pass_->output_rate() != out_rate) {
+                pass_ = std::make_unique<AudioPassThrough>(sample_rate, out_rate, s.receiver_volume_db);
+                applied_revision_ = revision;
+            } else {
+                if (revision != applied_revision_) {
+                    pass_->set_gain_db(s.receiver_volume_db);
+                    applied_revision_ = revision;
+                }
+                if (new_signal) pass_->restart();
+            }
+            out_.clear();
+            pass_->push(iq, out_);
+            delay_s = pass_->delay_s();
+            clipped = pass_->clipped();
+        } else {
+            pass_.reset();
+            push_followed(iq, sample_rate, out_rate, s, target, new_signal, revision);
+            delay_s = listener_->delay_s();
+            out_of_band = listener_->out_of_band();
+        }
+    } catch (const std::exception& e) {
+        std::lock_guard lock(mutex_);
+        error_ = e.what();
+        clear_locked();
+        listener_.reset();
+        pass_.reset();
+        return;
+    }
+    const double cpu_s = thread_cpu_precise_seconds() - cpu_from;
+    std::lock_guard lock(mutex_);
+    buffer_.insert(buffer_.end(), out_.begin(), out_.end());
+    const auto most = static_cast<std::size_t>(kMaxFillS * out_rate);
+    if (buffer_.size() > most) {
+        const std::size_t drop = buffer_.size() - most;
+        buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(drop));
+        tail_left_ -= std::min(tail_left_, drop);
+    }
+    stats_.cpu_s += cpu_s;
+    stats_.stream_s += static_cast<double>(iq.size()) / sample_rate;
+    ++blocks_;
+    stats_.dsp_delay_s = delay_s;
+    stats_.out_of_band = out_of_band;
+    stats_.clipped = clipped;
+}
+
+void ListenFeed::push_followed(std::span<const Sample> iq, int sample_rate, int out_rate, const ListenSettings& s,
+                               std::optional<double> target, bool new_signal, std::uint64_t revision) {
+    {
         if (!listener_ || listener_->config().input_rate != sample_rate || listener_->config().output_rate != out_rate) {
             LiveListenConfig c;
             c.input_rate = sample_rate;
@@ -211,24 +326,7 @@ void ListenFeed::on_samples(std::span<const Sample> iq, int sample_rate) noexcep
         listener_->tune(target, new_signal);
         out_.clear();
         listener_->push(iq, out_);
-    } catch (const std::exception& e) {
-        std::lock_guard lock(mutex_);
-        error_ = e.what();
-        buffer_.clear();
-        playing_ = false;
-        listener_.reset();
-        return;
     }
-    const double cpu_s = thread_cpu_precise_seconds() - cpu_from;
-    std::lock_guard lock(mutex_);
-    buffer_.insert(buffer_.end(), out_.begin(), out_.end());
-    const auto most = static_cast<std::size_t>(kMaxFillS * out_rate);
-    if (buffer_.size() > most) buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<std::ptrdiff_t>(buffer_.size() - most));
-    stats_.cpu_s += cpu_s;
-    stats_.stream_s += static_cast<double>(iq.size()) / sample_rate;
-    ++blocks_;
-    stats_.dsp_delay_s = listener_->delay_s();
-    stats_.out_of_band = listener_->out_of_band();
 }
 
 std::size_t pcm_bytes(PcmFormat format) {

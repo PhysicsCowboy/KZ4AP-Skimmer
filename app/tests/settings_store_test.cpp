@@ -46,6 +46,9 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     c.listen_pitch_hz = 450.0;
     c.listen_width_hz = 1000.0;
     c.listen_volume_db = -33.0;
+    c.plain_listen_on = true;
+    c.plain_listen_followed = true;
+    c.plain_listen_volume_db = 12.0;
     c.spots_on = true;
     c.spot_port = 7373;
     c.spot_call = "N0CALL/P";
@@ -85,6 +88,10 @@ TEST(SettingsStore, AnOlderStoreWithAPassbandStillLoads) {
     const UserChoices c = store.read_choices();
     EXPECT_DOUBLE_EQ(c.rx_pitch_hz, 650.0);
     EXPECT_EQ(c.rx_device, "Line In");
+    // No plain_listen keys before 2026-11-30: the plain decoder's Listen at its defaults (off, Receiver audio, 0 dB re the file).
+    EXPECT_FALSE(c.plain_listen_on);
+    EXPECT_FALSE(c.plain_listen_followed);
+    EXPECT_DOUBLE_EQ(c.plain_listen_volume_db, 0.0);
     store.write_choices(c);
     const QSettings after(path, QSettings::IniFormat);
     EXPECT_FALSE(after.contains(QStringLiteral("receiver_audio/passband_lo_hz")));
@@ -131,7 +138,8 @@ TEST(SettingsStore, AFileEditedBadlyGivesTheDefaults) {
     ASSERT_TRUE(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("settings.ini"));
     write_file(path, "[calls]\nmode=sideways\nknown=file\n[transport]\nspeed=3\n[radio]\nrate_hz=250000\nif_gain_reduction_db=x\n"
-                     "[waterfall]\nauto_floor=maybe\nrange_db=500\n[spots]\non=yes\nport=99999\ncall=-#\n");
+                     "[waterfall]\nauto_floor=maybe\nrange_db=500\n[spots]\non=yes\nport=99999\ncall=-#\n"
+                     "[plain_listen]\non=sure\nsource=both\nreceiver_volume_db=45\n");
     const UserChoices c = SettingsStore(path).read_choices();
     EXPECT_EQ(c, UserChoices{});
 }

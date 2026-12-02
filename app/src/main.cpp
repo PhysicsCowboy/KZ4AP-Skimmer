@@ -212,7 +212,8 @@ int main(int argc, char* argv[]) {
     parser.addOption(mirror_option);
     const QCommandLineOption listen_option(
         QStringLiteral("listen"),
-        QStringLiteral("Start with listening on: the followed signal plays through the default sound device (the Listen box)."));
+        QStringLiteral("Start with listening on: the followed signal plays through the default sound device (the Listen box); with "
+                       "--plain, the WAV file being decoded (its Listen box)."));
     const QCommandLineOption listen_wav_option(
         QStringLiteral("listen-wav"),
         QStringLiteral("Listening on, written to this WAV file (mono, 16-bit, 48 kHz) as it would play, instead of the sound device, "
@@ -358,6 +359,8 @@ int main(int argc, char* argv[]) {
 
     // Listening: refused outside what the controls take, as the radio's boxes are.
     if (parser.isSet(listen_option) || parser.isSet(listen_wav_option)) given.listen_on = true;
+    // In the plain decoder they turn on its own Listen (a WAV file's audio), not the skimmer's.
+    if (given.listen_on && parser.isSet(plain_option)) given.plain_listen_on = true;
     automation.listen_wav_path = parser.isSet(listen_wav_option) ? QFileInfo(parser.value(listen_wav_option)).absoluteFilePath() : QString();
     // Whole numbers, as the controls take them.
     const auto listen_number = [&](const QCommandLineOption& option, double low, double high) -> std::optional<double> {
@@ -492,9 +495,11 @@ int main(int argc, char* argv[]) {
         plain_automation.report_path = automation.report_path;
         plain_automation.quit_at_end = automation.quit_at_end;
         plain_automation.quit_at_s = automation.quit_at_s;
-        plain_automation.speed = startup.start.speed;
+        // At 1x unless --speed is given, as the skimmer's Plain decoder... button opens it: not the skimmer's saved Speed.
+        plain_automation.speed = given.speed.value_or(1.0);
         plain_automation.turnovers = !parser.isSet(no_turnover_option);
         plain_automation.word_spaces = !parser.isSet(no_word_spaces_option);
+        plain_automation.listen_wav_path = automation.listen_wav_path;
         kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backends);
         plain.show();
         if (!parser.positionalArguments().isEmpty()) {

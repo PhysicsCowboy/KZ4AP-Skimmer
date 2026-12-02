@@ -12,6 +12,11 @@
 #include <bit>
 #include <cstdint>
 
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#define KZ4AP_FAST_SSE2 1
+#endif
+
 namespace kz4ap::segmental::fast {
 
 struct Tables {
@@ -33,6 +38,41 @@ inline double exp_neg(double y) {
     const double polynomial = 1.0 + r * (1.0 + r * (0.5 + r * (1.0 / 6.0)));
     const auto bits = std::bit_cast<std::uint64_t>(tables.two_to[static_cast<unsigned>(k) & 31u]) + (static_cast<std::uint64_t>(static_cast<std::int64_t>(k >> 5)) << 52);
     return std::bit_cast<double>(bits) * polynomial;
+}
+
+#if KZ4AP_FAST_SSE2
+// exp_neg of two values at once (cpu-3): exp_neg's operations lane by lane, in the same order, so each lane is exp_neg's value bit
+// for bit (no fused multiply-add: SSE2 has none).
+inline __m128d exp_neg2(__m128d y) {
+    constexpr double kPerLn2 = 46.16624130844683;  // 32 / ln 2
+    constexpr double kLn2Over32 = 0.021660849392498290;
+    const __m128i k = _mm_cvttpd_epi32(_mm_sub_pd(_mm_mul_pd(y, _mm_set1_pd(kPerLn2)), _mm_set1_pd(0.5)));  // truncation, as the cast
+    const __m128d r = _mm_sub_pd(y, _mm_mul_pd(_mm_cvtepi32_pd(k), _mm_set1_pd(kLn2Over32)));
+    __m128d polynomial = _mm_add_pd(_mm_set1_pd(0.5), _mm_mul_pd(r, _mm_set1_pd(1.0 / 6.0)));
+    polynomial = _mm_add_pd(_mm_set1_pd(1.0), _mm_mul_pd(r, polynomial));
+    polynomial = _mm_add_pd(_mm_set1_pd(1.0), _mm_mul_pd(r, polynomial));
+    const int k0 = _mm_cvtsi128_si32(k);
+    const int k1 = _mm_cvtsi128_si32(_mm_srli_si128(k, 4));
+    const __m128d two_to = _mm_set_pd(tables.two_to[static_cast<unsigned>(k1) & 31u], tables.two_to[static_cast<unsigned>(k0) & 31u]);
+    const __m128i e = _mm_srai_epi32(k, 5);
+    const __m128i e64 = _mm_unpacklo_epi32(e, _mm_srai_epi32(e, 31));  // sign-extended to 64 bits
+    const __m128i bits = _mm_add_epi64(_mm_castpd_si128(two_to), _mm_slli_epi64(e64, 52));
+    const __m128d value = _mm_mul_pd(_mm_castsi128_pd(bits), polynomial);
+    return _mm_and_pd(value, _mm_cmpnlt_pd(y, _mm_set1_pd(-40.0)));  // 0 below -40 nats
+}
+#endif
+
+// out[i] = exp_neg(add + x[i] - top), i < n, the sum taken in that order (cpu-3: two at a time where SSE2 is).
+inline void exp_neg_shifted(const float* x, int n, double add, double top, double* out) {
+    int i = 0;
+#if KZ4AP_FAST_SSE2
+    const __m128d a = _mm_set1_pd(add), t = _mm_set1_pd(top);
+    for (; i + 1 < n; i += 2) {
+        const __m128d xi = _mm_set_pd(static_cast<double>(x[i + 1]), static_cast<double>(x[i]));
+        _mm_storeu_pd(out + i, exp_neg2(_mm_sub_pd(_mm_add_pd(a, xi), t)));
+    }
+#endif
+    for (; i < n; ++i) out[i] = exp_neg(add + x[i] - top);
 }
 
 // ln x, x positive and normal.

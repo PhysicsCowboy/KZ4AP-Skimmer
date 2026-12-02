@@ -71,4 +71,22 @@ struct PassbandView {
 // sideband, floor_hz -sample_rate / 2), so that RF rises to the right on either sideband.
 PassbandView passband_view(int sample_rate, int fft_size, double lo_hz, double hi_hz, bool lower_sideband, double floor_hz = 0.0);
 
+// How far a pane's text lags the audio heard (the user guide's figure; the plain decoder's --report): at each refresh of the pane,
+// each symbol of its followed row that is new since the last refresh (its end later than any seen before; not a word space, not left
+// out) gives lag = heard_s - its end, s, heard_s the stream time being heard then. A row newly followed gives nothing at its first
+// refresh (its symbols were decoded before it was followed).
+class TextLagMeter {
+public:
+    // row: the pane's followed row now, or nullptr.
+    void observe(const TrackRow* row, double heard_s);
+    std::size_t count() const { return lags_.size(); }
+    // The q-quantile of the lags, s (the nearest rank); none before any.
+    std::optional<double> quantile(double q) const;
+
+private:
+    std::optional<std::uint32_t> row_;
+    double newest_end_s_ = -1e300;
+    std::vector<double> lags_;
+};
+
 }  // namespace kz4ap::app

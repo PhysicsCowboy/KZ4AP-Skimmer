@@ -81,3 +81,32 @@ PassbandView passband_view(int sample_rate, int fft_size, double lo_hz, double h
 }
 
 }  // namespace kz4ap::app
+
+namespace kz4ap::app {
+
+void TextLagMeter::observe(const TrackRow* row, double heard_s) {
+    if (row == nullptr) {
+        row_.reset();
+        return;
+    }
+    const bool first_look = row_ != row->id;
+    row_ = row->id;
+    double newest = first_look ? -1e300 : newest_end_s_;
+    for (std::size_t i = 0; i < row->ends.size(); ++i) {
+        const double end = row->ends[i];
+        if (end <= newest_end_s_ && !first_look) continue;
+        if (!first_look && row->symbols[i] != " " && (i >= row->left_out.size() || row->left_out[i] == 0)) lags_.push_back(heard_s - end);
+        newest = std::max(newest, end);
+    }
+    newest_end_s_ = std::max(first_look ? -1e300 : newest_end_s_, newest);
+}
+
+std::optional<double> TextLagMeter::quantile(double q) const {
+    if (lags_.empty()) return std::nullopt;
+    std::vector<double> sorted = lags_;
+    std::sort(sorted.begin(), sorted.end());
+    const auto rank = static_cast<std::size_t>(std::clamp(std::ceil(q * static_cast<double>(sorted.size())), 1.0, static_cast<double>(sorted.size())));
+    return sorted[rank - 1];
+}
+
+}  // namespace kz4ap::app

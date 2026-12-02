@@ -45,6 +45,12 @@ struct UserChoices {
     double listen_pitch_hz = 600.0;   // Hz, 200 to 1500
     double listen_width_hz = 200.0;   // Hz, 100 to 1000, at most 2.5 x the pitch
     double listen_volume_db = -10.0;  // dB, -60 to 0
+    // The plain decoder's Listen on a WAV file (app/src/plain_window.hpp): on or off, what is heard (the receiver's audio as recorded,
+    // or the followed signal through the Listen chain above, with its pitch, filter and volume), and the receiver audio's volume, dB
+    // re the recording's own level (AudioPassThrough's range, -40 to +20).
+    bool plain_listen_on = false;
+    bool plain_listen_followed = false;  // false: Receiver audio (the default); true: Followed signal
+    double plain_listen_volume_db = 0.0;
     // Spot server (app/src/spot_server.hpp; the README's and user guide's "Spot server"): on or off, its TCP port, the skimmer's call
     // its spots carry (spots::normalized_call; empty until the user sets it, and the server does not start without it), and only the
     // calls read calling CQ. It always listens on every network interface: no choice.
@@ -83,6 +89,7 @@ struct GivenChoices {
     std::optional<double> listen_pitch_hz;
     std::optional<double> listen_width_hz;
     std::optional<double> listen_volume_db;
+    std::optional<bool> plain_listen_on;
     std::optional<bool> spots_on;
     std::optional<int> spot_port;
     std::optional<std::string> spot_call;

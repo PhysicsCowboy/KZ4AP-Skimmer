@@ -66,10 +66,12 @@
   the definitions used in tests and the benchmark. Results and evidence
   (measurements, port checks, test evidence, history) live in the results
   records under `docs/plans/`, not in this document. It is brought up to date
-  at each checkpoint and before any merge into `main`, and may lag in between
-  (owner, 2026-10-30): the body and, where a derivation, provenance or
-  limitation changed, the appendix (including the parameter table). A stale
-  description at a checkpoint or on `main` is a bug.
+  at each checkpoint, or when the owner asks for it, and may lag in between,
+  on `main` too (owner, 2026-10-30 and 2026-12-02): the body and, where a
+  derivation, provenance or limitation changed, the appendix (including the
+  parameter table). A stale description at a checkpoint is a bug. Branches
+  note what they changed in their decision-log line, so the checkpoint update
+  can find it.
 - **Test sets and parameter sweeps use a jittered grid** (owner,
   2026-10-06): cells over each condition's range, each value drawn at random
   within its cell; see `docs/plans/2026-10-06-development-set-redesign.md`.

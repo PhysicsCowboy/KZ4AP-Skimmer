@@ -133,7 +133,20 @@ the owner runs them.
     audio and list calls at their RF; **Start radio** there replaces the
     receiver audio. Unplug the device while running: the line says it stopped
     and why.
-22. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
+22. Listening in the plain decoder (*his say*: the sound card).
+    `kz4ap-skimmer --plain FILE.wav` with a receiver-audio recording (his
+    K3 file, or one from **Record receiver audio**); tick **Listen**:
+    *Receiver audio* plays the file as recorded, in step with the text, and
+    **Volume** at 0 dB re the file sounds as the file does; *Followed
+    signal* plays the first pane's station alone at the pitch, Pitch and
+    Filter showing. **Pause** (and the space bar) stops the sound and the
+    text together, **Resume** goes on; **Back 10 s** replays the sound while
+    the text stands still, and the text goes on, with nothing repeated, once
+    the sound has caught up. Started with `--speed 2` the line says a file
+    is heard at 1x only and nothing plays. On the sound card (**Start
+    receiver audio**) the line says listening is for a file. Quit and start
+    again: Listen, the choice and both volumes are as left.
+23. Removing: delete the folder, and `%LOCALAPPDATA%\kz4ap-skimmer` for the
     settings and the downloaded list; nothing else is left.
 
 ## Tests

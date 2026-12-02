@@ -75,6 +75,10 @@ UserChoices SettingsStore::read_choices() const {
     c.listen_pitch_hz = read_double(s, QStringLiteral("listen/pitch_hz"), c.listen_pitch_hz);
     c.listen_width_hz = read_double(s, QStringLiteral("listen/width_hz"), c.listen_width_hz);
     c.listen_volume_db = read_double(s, QStringLiteral("listen/volume_db"), c.listen_volume_db);
+    // The plain decoder's Listen (2026-11-30; a file from before has none of these keys and reads the defaults).
+    c.plain_listen_on = read_bool(s, QStringLiteral("plain_listen/on"), c.plain_listen_on);
+    c.plain_listen_followed = s.value(QStringLiteral("plain_listen/source")).toString() == QStringLiteral("followed");
+    c.plain_listen_volume_db = read_double(s, QStringLiteral("plain_listen/receiver_volume_db"), c.plain_listen_volume_db);
     c.spots_on = read_bool(s, QStringLiteral("spots/on"), c.spots_on);
     c.spot_port = read_int(s, QStringLiteral("spots/port"), c.spot_port);
     // spots/all_interfaces, written before 2026-11-29, is not read: the server listens on every interface (spot_server.hpp).
@@ -126,6 +130,9 @@ void SettingsStore::write_choices(const UserChoices& c) const {
         s.remove(QStringLiteral("listen/width_hz"));
     }
     s.setValue(QStringLiteral("listen/volume_db"), QString::number(c.listen_volume_db, 'f', 0));
+    s.setValue(QStringLiteral("plain_listen/on"), c.plain_listen_on ? QStringLiteral("true") : QStringLiteral("false"));
+    s.setValue(QStringLiteral("plain_listen/source"), c.plain_listen_followed ? QStringLiteral("followed") : QStringLiteral("receiver"));
+    s.setValue(QStringLiteral("plain_listen/receiver_volume_db"), QString::number(c.plain_listen_volume_db, 'f', 0));
     s.setValue(QStringLiteral("spots/on"), c.spots_on ? QStringLiteral("true") : QStringLiteral("false"));
     s.setValue(QStringLiteral("spots/port"), c.spot_port);
     s.remove(QStringLiteral("spots/all_interfaces"));  // an older version's key, no longer a choice

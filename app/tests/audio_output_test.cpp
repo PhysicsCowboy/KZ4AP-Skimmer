@@ -94,7 +94,7 @@ TEST(AudioOutput, PlaysToAFileAtRealTimeWithinItsLatency) {
             }
             // The block holding the edge's first sample, when it reaches the tap: the moment the latency counts from.
             if (b * kBlock == static_cast<std::size_t>(kEdgeS * kIn)) edge_pushed_s = static_cast<double>(since_start.nsecsElapsed()) * 1e-9;
-            feed->on_samples(x, kIn);
+            feed->on_samples(x, kIn, b * kBlock);
         }
     });
     pipeline.join();
