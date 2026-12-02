@@ -522,8 +522,8 @@ void HissEstimator::rank_biases(const Weights& weights, std::vector<double>& out
 
 double HissEstimator::fast_level_fs2(int index) const {
     if (!profile_on_ || frames_ == 0) return 0.0;
-    std::vector<double> scratch;
-    scratch.reserve(static_cast<std::size_t>(2 * profile_region_bins_ + 1));
+    // Kept per thread (cpu-3): each channel's block asks, on the pool's threads.
+    thread_local std::vector<double> scratch;
     return profile_level(index, scratch, true);
 }
 
@@ -538,7 +538,9 @@ double HissEstimator::percentile_level(int index) const {
     const int count = last - first + 1;
     // The rank from the smallest, ceil(fraction x count); the 1e-9 guards a product a rounding above a whole number.
     const int rank = std::clamp(static_cast<int>(std::ceil(fraction_ * count - 1.0e-9)), 1, count);
-    std::vector<double> window(average_.begin() + first, average_.begin() + last + 1);
+    // Kept per thread (cpu-3): each channel's block asks, on the pool's threads.
+    thread_local std::vector<double> window;
+    window.assign(average_.begin() + first, average_.begin() + last + 1);
     std::nth_element(window.begin(), window.begin() + (rank - 1), window.end());
     const double percentile = window[static_cast<std::size_t>(rank - 1)];
     if (!(percentile > 0.0)) return 0.0;
