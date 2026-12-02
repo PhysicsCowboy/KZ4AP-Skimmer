@@ -387,6 +387,49 @@ TEST(Engine, TheSegmentalDecoderReadsAStrongStationBesideAStrongNeighbor) {
     EXPECT_LT(calls_read(0.0), 6);
 }
 
+TEST(Engine, TheUnprovenCeilingLeavesOracleChannelsAloneAndReadsAStationOnTheDetectorsPath) {
+    // unproven_ceiling (a variant, cpu-4): an oracle channel is never judged, so its text is the same with it; on the detector's path
+    // a clean station still reads its calls, its track proven within seconds.
+    const double rate = 48000.0, duration_s = 30.0;
+    const double noise_sigma = 0.01;
+    const double amplitude = std::sqrt(100.0 * 500.0 * noise_sigma * noise_sigma / rate);  // +20 dB S500
+    const auto band = test::keyed_signal_of(test::keying("CQ CQ DE W1AW W1AW K CQ CQ DE W1AW W1AW K CQ CQ DE W1AW W1AW K", 25.0, 0.7), rate,
+                                            duration_s, 1000.0, amplitude, noise_sigma, 5);
+    const auto read = [&](int unproven_ceiling, bool oracle) {
+        EventBus bus;
+        EngineConfig config;
+        config.sample_rate = 48000;
+        config.decoder.front_end = FrontEnd::Segmental;
+        config.segmental.unproven_ceiling = unproven_ceiling;
+        if (oracle) config.oracle_frequencies_hz = {1000.0};
+        std::map<std::uint32_t, std::vector<std::string>> lists;
+        bus.subscribe([&](const Event& e) {
+            if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
+                std::vector<std::string>& list = lists[d->track_id];
+                for (const auto& c : d->chars) list.push_back(c.text);
+                for (const auto& k : d->corrections) {
+                    list.resize(std::min(list.size(), k.from_index));
+                    for (const auto& c : k.chars) list.push_back(c.text);
+                }
+            }
+        });
+        Engine engine(config, bus);
+        engine.process(band);
+        engine.finish();
+        std::string whole;
+        for (const auto& [id, list] : lists) {
+            for (const std::string& s : list) whole += s;
+            whole += '|';
+        }
+        return whole;
+    };
+    EXPECT_EQ(read(300, true), read(0, true));
+    const std::string detected = read(300, false);
+    int count = 0;
+    for (std::size_t at = detected.find("W1AW"); at != std::string::npos; at = detected.find("W1AW", at + 1)) ++count;
+    EXPECT_GE(count, 5) << detected;
+}
+
 TEST(Engine, StatsCountChannelTimeOfDetectedTracks) {
     EventBus bus;
     const auto config = with_envelope_path(EngineConfig{});
