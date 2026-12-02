@@ -33,6 +33,10 @@ struct DecodedTextEvent {
     // mode, where nothing updates it), as dB SNR in 500 Hz of its averaged power (spots::snr_in_500_hz_db, the detector bin's noise
     // bandwidth); NaN when it stands at or below the floor. The spots' SNR (spots.hpp); nothing else reads it.
     float snr_500_db = std::numeric_limits<float>::quiet_NaN();
+    // The text as the decoder's search spaced it (DecodeUpdate::has_search_text): what the call stage reads, when has_search_text.
+    bool has_search_text = false;
+    std::vector<DecodedSymbol> search_chars = {};
+    std::vector<TextCorrection> search_corrections = {};
 };
 
 using Event = std::variant<SpectrumFrame, TrackEvent, DecodedTextEvent>;

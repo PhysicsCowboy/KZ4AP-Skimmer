@@ -1232,12 +1232,17 @@ void CallSearch::apply(const TrackEvent& event) {
 }
 
 void CallSearch::apply(const DecodedTextEvent& event) {
+    // The text as the decoder's search spaced it where the decoder gives it (DecodedTextEvent::has_search_text; word-gap-2): the
+    // stage reads that, not the word spaces read again for what is shown, and an event that changed only the shown text is no news.
+    const std::vector<DecodedSymbol>& chars = event.has_search_text ? event.search_chars : event.chars;
+    const std::vector<TextCorrection>& corrections = event.has_search_text ? event.search_corrections : event.corrections;
+    if (event.has_search_text && chars.empty() && corrections.empty()) return;
     const auto it = tracks_.find(event.track_id);
     if (it == tracks_.end()) return;
     TrackText& t = it->second;
     t.freq_hz = event.freq_hz;
-    t.symbols.insert(t.symbols.end(), event.chars.begin(), event.chars.end());
-    for (const TextCorrection& k : event.corrections) {
+    t.symbols.insert(t.symbols.end(), chars.begin(), chars.end());
+    for (const TextCorrection& k : corrections) {
         // What lies before what is kept cannot change here: what has been read stays read.
         std::size_t skip = 0;
         std::size_t from = k.from_index;

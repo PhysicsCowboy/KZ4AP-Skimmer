@@ -90,10 +90,11 @@ public:
     std::uint64_t impulse_blanked() const { return impulse_blanked_; }
 
     std::optional<KeyingEvidence> keying_evidence() const override;
-    // The list as it went out: the story's symbols, with the error sign (SegmentalConfig::error_sign) the shown ones, and with the word
-    // spaces read again (SegmentalConfig::word_space) those spaced.
+    // The list as the search spaced it: the story's symbols, with the error sign (SegmentalConfig::error_sign) or the word spaces read
+    // again (SegmentalConfig::word_space) the shown ones before the reader, so that the track judge reads what it read before the reader
+    // (word-gap-2: the call lists the same as without it).
     std::span<const std::string> published_symbols() const override {
-        if (spaces_) return std::span<const std::string>(spaced_text_);
+        if (spaces_) return std::span<const std::string>(shown_text_);
         return shared_->config.error_sign.min_dits > 0 ? std::span<const std::string>(shown_text_) : std::span<const std::string>(published_);
     }
     double block_envelope_fs2() const override { return block_envelope_fs2_; }

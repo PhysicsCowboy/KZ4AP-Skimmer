@@ -301,13 +301,19 @@ int main(int argc, char** argv) {
                 } else if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
                     if (log) {
                         // "w": the event's speed, WPM (--replay ignores it).
-                        nlohmann::json j{{"k", "t"}, {"id", d->track_id}, {"f", d->freq_hz}, {"w", d->wpm}, {"c", symbols_json(d->chars)}};
-                        if (!d->corrections.empty()) {
-                            nlohmann::json x = nlohmann::json::array();
-                            for (const TextCorrection& k : d->corrections) x.push_back({k.from_index, symbols_json(k.chars)});
-                            j["x"] = x;
+                        // The text the stage reads: as the search spaced it where the decoder gives it (word-gap-2), so that --replay
+                        // reads what the stage read; an event that changed only the shown text is not logged (the stage skips it).
+                        const auto& chars = d->has_search_text ? d->search_chars : d->chars;
+                        const auto& corrections = d->has_search_text ? d->search_corrections : d->corrections;
+                        if (!d->has_search_text || !chars.empty() || !corrections.empty()) {
+                            nlohmann::json j{{"k", "t"}, {"id", d->track_id}, {"f", d->freq_hz}, {"w", d->wpm}, {"c", symbols_json(chars)}};
+                            if (!corrections.empty()) {
+                                nlohmann::json x = nlohmann::json::array();
+                                for (const TextCorrection& k : corrections) x.push_back({k.from_index, symbols_json(k.chars)});
+                                j["x"] = x;
+                            }
+                            *log << j.dump() << '\n';
                         }
-                        *log << j.dump() << '\n';
                     }
                     timed([&] { stage.apply(*d); });
                 }

@@ -54,6 +54,12 @@ struct DecodeUpdate {
     float wpm = 0;
     float confidence = 0;  // running average of recent character probabilities
     std::optional<double> freq_offset_hz;  // the station's offset from its channel's center, Hz, if the decoder tracks it
+    // The same channel's text as its search spaced it, for the call stage, from a decoder that reads the word spaces again for what is
+    // shown (the segmental decoder, SegmentalConfig::word_space; word-gap-2): its own list, indexed from 0 as chars and corrections
+    // are. has_search_text false: the call stage reads chars and corrections.
+    bool has_search_text = false;
+    std::vector<DecodedSymbol> search_chars;
+    std::vector<TextCorrection> search_corrections;
 };
 
 // A decoder's running evidence, nats, summed from the channel's start, each against key-up throughout at the channel's noise

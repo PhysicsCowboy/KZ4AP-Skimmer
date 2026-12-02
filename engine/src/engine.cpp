@@ -679,7 +679,9 @@ void Engine::close_channel(std::uint32_t id, TrackEnd end) {
 }
 
 void Engine::attribute(std::uint32_t id, DecodeUpdate& update) const {
-    if (heard_blocks_ == 0 || (update.chars.empty() && update.corrections.empty())) return;
+    if (heard_blocks_ == 0 ||
+        (update.chars.empty() && update.corrections.empty() && update.search_chars.empty() && update.search_corrections.empty()))
+        return;
     const Channel& w = channels_.at(id);
     if (w.heard.size() == 0 || !(w.envelope_noise_fs2 > 0.0)) return;  // an unknown hiss: no own power, nothing attributed
     // The neighbors that may own a symbol: within the radius, and reading Morse themselves, so that their own rows show the text.
@@ -723,15 +725,23 @@ void Engine::attribute(std::uint32_t id, DecodeUpdate& update) const {
     for (DecodedSymbol& symbol : update.chars) symbol.heard_from = heard_from(symbol);
     for (TextCorrection& correction : update.corrections)
         for (DecodedSymbol& symbol : correction.chars) symbol.heard_from = heard_from(symbol);
+    for (DecodedSymbol& symbol : update.search_chars) symbol.heard_from = heard_from(symbol);
+    for (TextCorrection& correction : update.search_corrections)
+        for (DecodedSymbol& symbol : correction.chars) symbol.heard_from = heard_from(symbol);
 }
 
 void Engine::publish_update(std::uint32_t id, DecodeUpdate&& update) {
-    if (update.chars.empty() && update.corrections.empty()) return;  // Envelope and Matched: corrections always empty
+    // Envelope and Matched: corrections always empty. The search's own text (word-gap-2) may change where the shown text does not.
+    if (update.chars.empty() && update.corrections.empty() && update.search_chars.empty() && update.search_corrections.empty()) return;
     attribute(id, update);
     const auto& channel = channels_.at(id);
     const double snr_db = spots::snr_in_500_hz_db(channel.track.snr_db, detector_noise_bandwidth_hz_);
-    bus_.publish(Event{DecodedTextEvent{id, channel.track.freq_hz, std::move(update.chars), update.wpm, update.confidence,
-                                        std::move(update.corrections), static_cast<float>(snr_db)}});
+    DecodedTextEvent event{id, channel.track.freq_hz, std::move(update.chars), update.wpm, update.confidence,
+                           std::move(update.corrections), static_cast<float>(snr_db)};
+    event.has_search_text = update.has_search_text;
+    event.search_chars = std::move(update.search_chars);
+    event.search_corrections = std::move(update.search_corrections);
+    bus_.publish(Event{std::move(event)});
 }
 
 }  // namespace kz4ap

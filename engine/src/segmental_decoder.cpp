@@ -558,8 +558,8 @@ DecodeUpdate SegmentalDecoder::show(DecodeUpdate story_update, std::size_t raw_f
         // The story's own change, or the sign read where the story only went on (a run decided), or a margin alone.
         correction.reason = story_changed ? "story" : text_differs ? "error sign" : "confidence";
         correction.reach_s = d - d0 < fresh.size() ? now_s - fresh[d - d0].symbol.start_s : 0.0;
-        if (!spaces_) update.corrections.push_back(std::move(correction));
-    } else if (!spaces_) {
+        update.corrections.push_back(std::move(correction));
+    } else {
         for (std::size_t i = shown_.size() - d0; i < fresh.size(); ++i) update.chars.push_back(fresh[i].symbol);
     }
     shown_.resize(d0);
@@ -590,6 +590,10 @@ DecodeUpdate SegmentalDecoder::show(DecodeUpdate story_update, std::size_t raw_f
         spaced_differs = i >= spaced.size() || spaced_text_[i] != spaced[i].text;
     DecodeUpdate out;
     out.wpm = update.wpm;
+    // The call stage reads the list as the search spaced it (with the error sign), as before the reader: update is that list's.
+    out.has_search_text = true;
+    out.search_chars = std::move(update.chars);
+    out.search_corrections = std::move(update.corrections);
     if (k < spaced_text_.size()) {
         TextCorrection correction;
         correction.from_index = k;
