@@ -1428,6 +1428,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
                          (r.prefix_digit && config_.prefix_digit_form == 2.0) || (r.cw_word && config_.cw_word_form == 2.0);
     if (own_bar && !listed && config_.form_whole_words != 0.0 && r.reading != Reading::Whole && r.reading != Reading::Glued) return;
     if (only_tiny_pieces(r.base) && !(config_.tiny_points > 0.0)) return;
+    spans_[r.base].push_back(CallSpan{track.id, r.start_s, r.end_s, r.full});  // where it was read (reported_spans)
+    ++spans_version_;
     auto [it, fresh] = candidates_.try_emplace(r.base);
     Candidate& c = it->second;
     if (fresh) {
@@ -2012,6 +2014,7 @@ void CallSearch::prune(double now_s) {
         if (!c.reported && now_s - c.last_s > keep) {
             index_remove(c.base);
             carrier_remove(c);
+            spans_.erase(c.base);
             it = candidates_.erase(it);
         } else {
             ++it;
@@ -2125,6 +2128,84 @@ std::string calls_csv(const std::vector<CallRow>& rows, std::optional<double> ce
         out << r.call << ',' << r.base << line << utc(r.first_s) << ',' << utc(r.last_s) << ',' << (r.cq ? 1 : 0) << ',' << (r.de ? 1 : 0) << '\n';
     }
     return out.str();
+}
+
+}  // namespace kz4ap::callsign
+
+namespace kz4ap::callsign {
+
+std::vector<CallSpan> CallSearch::reported_spans() const {
+    std::vector<CallSpan> out;
+    for (const CallRow& row : rows_)
+        if (const auto it = spans_.find(row.base); it != spans_.end()) out.insert(out.end(), it->second.begin(), it->second.end());
+    return out;
+}
+
+CallWordEdits call_word_edits(std::span<const std::string> texts, std::span<const double> starts, std::span<const double> ends,
+                              std::span<const CallSpan> spans) {
+    CallWordEdits e;
+    const std::size_t n = texts.size();
+    e.drop.assign(n, 0);
+    e.space_before.assign(n, 0);
+    if (spans.empty() || starts.size() < n || ends.size() < n) return e;
+    constexpr double kTolS = 0.001;  // the times as a log or a store writes them, to 1 ms
+    std::vector<std::size_t> letters;
+    std::vector<char> joined(n, 0);  // a space a span keeps out: a drop wins over another span's edge
+    std::string concat;
+    std::vector<std::size_t> owner;  // for each byte of concat, its letter's place in `letters`
+    for (const CallSpan& span : spans) {
+        // The symbols other than spaces within the span's times (a list's untimed spaces, 0 s, are not in time order: every symbol is
+        // looked at).
+        letters.clear();
+        for (std::size_t i = 0; i < n; ++i)
+            if (texts[i] != " " && starts[i] >= span.start_s - kTolS && ends[i] <= span.end_s + kTolS) letters.push_back(i);
+        concat.clear();
+        owner.clear();
+        for (std::size_t q = 0; q < letters.size(); ++q) {
+            concat += texts[letters[q]];
+            owner.insert(owner.end(), texts[letters[q]].size(), q);
+        }
+        const std::size_t at = span.call.empty() ? std::string::npos : concat.find(span.call);
+        // The call must begin and end on symbol boundaries.
+        if (at == std::string::npos || (at > 0 && owner[at - 1] == owner[at]) ||
+            (at + span.call.size() < concat.size() && owner[at + span.call.size() - 1] == owner[at + span.call.size()])) {
+            ++e.skipped;
+            continue;
+        }
+        ++e.applied;
+        const std::size_t a = letters[owner[at]], b = letters[owner[at + span.call.size() - 1]];
+        for (std::size_t i = a + 1; i < b; ++i)
+            if (texts[i] == " ") joined[i] = 1;
+        e.space_before[a] = 1;
+        for (std::size_t i = b + 1; i < n; ++i)
+            if (texts[i] != " ") {
+                e.space_before[i] = 1;
+                break;
+            }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        e.drop[i] = joined[i];
+        // A letter inside a call keeps no space before it, whatever another span asked.
+        if (i > 0 && e.space_before[i]) {
+            std::size_t p = i;
+            while (p > 0 && texts[p - 1] == " ") --p;
+            for (std::size_t q = p; q < i; ++q)
+                if (joined[q]) e.space_before[i] = 0;
+        }
+    }
+    return e;
+}
+
+std::vector<std::string> with_call_words(std::span<const std::string> texts, std::span<const double> starts,
+                                         std::span<const double> ends, std::span<const CallSpan> spans) {
+    const CallWordEdits e = call_word_edits(texts, starts, ends, spans);
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        if (e.drop[i]) continue;
+        if (e.space_before[i] && !out.empty() && out.back() != " ") out.emplace_back(" ");
+        out.push_back(texts[i]);
+    }
+    return out;
 }
 
 }  // namespace kz4ap::callsign

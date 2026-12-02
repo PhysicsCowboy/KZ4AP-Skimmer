@@ -353,7 +353,9 @@ TEST(WordSpace, AWordWithACallsFormKeepsTheSearchsSpacing) {
     WordSpaceReader without(off, CharLm::compiled());
     without.update(list, 0);
     EXPECT_FALSE(has_word(text_of(without.out()), "K3XY")) << text_of(without.out());  // the guard is what keeps it
-    WordSpaceReader with(WordSpaceRule{}, CharLm::compiled());
+    WordSpaceRule on;
+    on.call_guard = 1;
+    WordSpaceReader with(on, CharLm::compiled());
     with.update(list, 0);
     EXPECT_TRUE(has_word(text_of(with.out()), "K3XY")) << text_of(with.out());
     EXPECT_TRUE(has_word(text_of(with.out()), "W1AW")) << text_of(with.out());

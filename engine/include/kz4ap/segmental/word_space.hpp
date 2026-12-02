@@ -121,8 +121,9 @@ struct WordSpaceRule {
     double digit_bonus_nats = 0.0;
     // 1: a word of the search's spacing that has a call's form (callsign::parse_call) keeps that spacing inside it and at both its edges,
     // so that a call the call stage reads from the search's text (it reads that text; word-gap-2) stands as a word in the text shown
-    // (the owner, 2026-12-02: a reported call one can never find in the printed text would confuse). 0: no guard.
-    int call_guard = 1;
+    // (the owner, 2026-12-02: a reported call one can never find in the printed text would confuse). Off by default: the skimmer's list
+    // shows each reported call's reading spans as the call instead (callsign::call_word_edits); a fallback where no list does that.
+    int call_guard = 0;
 };
 
 // Throws std::invalid_argument for a rule that cannot be.

@@ -4446,3 +4446,52 @@ TEST(CallPrune1, AGarbleReadMoreOftenHereThanItsEstablishedCallIsReported) {
     s.search.advance(120.0);
     EXPECT_NE(s.row("M1ABC"), nullptr);
 }
+
+namespace {
+// A shown list from words, one symbol a character, 0.1 s a symbol with a 0.1 s gap; " " in the string is a word space symbol.
+struct ShownList {
+    std::vector<std::string> texts;
+    std::vector<double> starts, ends;
+    explicit ShownList(const std::string& text) {
+        double t = 0.0;
+        for (const char c : text) {
+            texts.emplace_back(1, c);
+            starts.push_back(t);
+            ends.push_back(t + 0.1);
+            t += 0.2;
+        }
+    }
+    // The span of the characters [a, b) of the text.
+    kz4ap::callsign::CallSpan span(std::size_t a, std::size_t b, const std::string& call) const {
+        return {1, starts[a], ends[b - 1], call};
+    }
+    std::string with(const std::vector<kz4ap::callsign::CallSpan>& spans) const {
+        std::string out;
+        for (const std::string& s : kz4ap::callsign::with_call_words(texts, starts, ends, spans)) out += s;
+        return out;
+    }
+};
+}  // namespace
+
+TEST(CallWords, AReportedCallReadsAsItselfOneWholeWord) {
+    // The owner (2026-12-02): a reported call must be found in the text shown. Joined across spaces: K F0YUX read as KF0YUX.
+    const ShownList joined("DE K F0 YUX K");
+    EXPECT_EQ(joined.with({joined.span(3, 11, "KF0YUX")}), "DE KF0YUX K");
+    // A stray letter glued on: K3XYE read as K3XY.
+    const ShownList glued("DE K3XYE TU");
+    EXPECT_EQ(glued.with({glued.span(3, 8, "K3XY")}), "DE K3XY E TU");
+    // The respacer joined it to the next word: K3XY E shown as K3XYE, the stage reading K3XY from the search's own spacing.
+    const ShownList respaced("CQ K3XYE K");
+    EXPECT_EQ(respaced.with({respaced.span(3, 7, "K3XY")}), "CQ K3XY E K");
+    // A stripped front: EIK0HBN read as K0HBN.
+    const ShownList stripped("DE EIK0HBN K");
+    EXPECT_EQ(stripped.with({stripped.span(3, 10, "K0HBN")}), "DE EI K0HBN K");
+    // Already a word: nothing changes; a span whose symbols do not hold its call (corrected since) is skipped.
+    const ShownList whole("DE W1AW K");
+    EXPECT_EQ(whole.with({whole.span(3, 7, "W1AW")}), "DE W1AW K");
+    const kz4ap::callsign::CallWordEdits e =
+        kz4ap::callsign::call_word_edits(whole.texts, whole.starts, whole.ends, std::vector{whole.span(3, 7, "W1AX")});
+    EXPECT_EQ(e.applied, 0u);
+    EXPECT_EQ(e.skipped, 1u);
+    EXPECT_EQ(whole.with({whole.span(3, 7, "W1AX")}), "DE W1AW K");
+}

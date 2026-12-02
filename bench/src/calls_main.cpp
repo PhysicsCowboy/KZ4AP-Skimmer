@@ -1,8 +1,9 @@
 // kz4ap-calls: the callsign stage over a recording, without the app: the list it reports, as CSV, and the stage's own CPU.
-//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--set NAME=VALUE]... [--dset NAME=VALUE]...
+//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
 //   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--set NAME=VALUE]...
 // --log keeps the decoder's events, so that --replay can try the stage's settings in seconds, on the same text.
 // --dset sets the segmental decoder's settings, as kz4ap-bench's --set does; --set is the stage's.
+// --shown writes each track's text as shown at the end, raw and with the reported calls read as the calls (one JSON line a track).
 // Receiver audio (a one-channel WAV, or --audio): [--audio] [--audio-channel N] [--passband-hz LO,HI] [--dial-khz KHZ] [--pitch-hz HZ]
 // [--sideband usb|lsb] (audio_options.hpp); without --dial-khz the list's freq_hz are audio tone frequencies and freq_khz is empty.
 #include "kz4ap/callsign.hpp"
@@ -38,7 +39,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 struct Options {
-    std::string wav, replay, out, known, log, candidates, readings, withdrawals, decoder = "segmental";
+    std::string wav, replay, out, known, log, candidates, readings, withdrawals, shown, decoder = "segmental";
     std::optional<double> center_hz;  // --center-khz, Hz: overrides the recording's header and file name
     bool mirror = false;              // --mirror: the receiver's spectrum is mirrored (RecordingOptions::mirror)
     int threads = 4;
@@ -111,6 +112,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--log") o.log = next();
         else if (a == "--candidates") o.candidates = next();
         else if (a == "--readings") o.readings = next();
+        else if (a == "--shown") o.shown = next();
         else if (a == "--withdrawals") o.withdrawals = next();
         else if (a == "--decoder") o.decoder = next();
         else if (a == "--threads") o.threads = std::stoi(next());
@@ -150,6 +152,45 @@ std::vector<DecodedSymbol> symbols_from(const nlohmann::json& a) {
     return out;
 }
 
+// --shown: each track's text as shown (the decoder's list for display; with the word spaces read again, not the stage's), kept from the
+// run's events or a log's kind "s" (and "t" for a decoder without a second list).
+struct ShownTrack {
+    double freq_hz = 0;
+    std::vector<DecodedSymbol> symbols;
+};
+void apply_shown(ShownTrack& t, const std::vector<DecodedSymbol>& chars, const std::vector<TextCorrection>& corrections) {
+    t.symbols.insert(t.symbols.end(), chars.begin(), chars.end());
+    for (const TextCorrection& k : corrections) {
+        t.symbols.resize(std::min(k.from_index, t.symbols.size()));
+        t.symbols.insert(t.symbols.end(), k.chars.begin(), k.chars.end());
+    }
+}
+// One JSON line per track: its id, frequency (Hz), the text shown, and the text shown with the reported calls' spans read as the calls
+// (callsign::with_call_words, as the app's list shows it).
+void write_shown(const std::string& path, const std::map<std::uint32_t, ShownTrack>& shown, const std::vector<CallSpan>& spans) {
+    std::ofstream out(path);
+    if (!out) throw std::runtime_error("cannot write " + path);
+    for (const auto& [id, t] : shown) {
+        std::vector<std::string> texts;
+        std::vector<double> starts, ends;
+        std::string raw;
+        for (const DecodedSymbol& s : t.symbols) {
+            texts.push_back(s.text);
+            starts.push_back(s.start_s);
+            ends.push_back(s.end_s);
+            raw += s.text;
+        }
+        std::vector<CallSpan> mine;
+        for (const CallSpan& s : spans)
+            if (s.track_id == id) mine.push_back(s);
+        std::string edited;
+        for (const std::string& s : with_call_words(texts, starts, ends, mine)) edited += s;
+        const CallWordEdits e = call_word_edits(texts, starts, ends, mine);
+        out << nlohmann::json{{"id", id}, {"f", t.freq_hz}, {"text", raw}, {"with_calls", edited}, {"spans", mine.size()},
+                              {"spans_skipped", e.skipped}}.dump() << '\n';
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -161,6 +202,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "known-call list: %zu calls from %s\n", known->size(), o.known.c_str());
         }
         CallSearch stage(o.config, known);
+        std::map<std::uint32_t, ShownTrack> shown_text;  // --shown
         std::ofstream readings;
         if (!o.readings.empty()) {
             readings.open(o.readings);
@@ -229,6 +271,13 @@ int main(int argc, char** argv) {
                         }
                     }
                     timed([&] { stage.apply(e); });
+                } else if (kind == "s") {
+                    ShownTrack& t = shown_text[j["id"].get<std::uint32_t>()];
+                    t.freq_hz = j["f"];
+                    std::vector<TextCorrection> corrections;
+                    if (j.contains("sx"))
+                        for (const auto& x : j["sx"]) corrections.push_back(TextCorrection{x[0].get<std::size_t>(), symbols_from(x[1])});
+                    apply_shown(t, symbols_from(j["sc"]), corrections);
                 } else if (kind == "input") {
                     // Receiver audio: the RF center its run used (dial and pitch), unless --center-khz overrides it.
                     if (!o.center_hz && j.contains("center_hz")) center_hz = j["center_hz"].get<double>();
@@ -299,6 +348,11 @@ int main(int argc, char** argv) {
                     }
                     timed([&] { stage.apply(*t); });
                 } else if (const auto* d = std::get_if<DecodedTextEvent>(&e)) {
+                    if (!o.shown.empty()) {
+                        ShownTrack& st = shown_text[d->track_id];
+                        st.freq_hz = d->freq_hz;
+                        apply_shown(st, d->chars, d->corrections);
+                    }
                     if (log) {
                         // "w": the event's speed, WPM (--replay ignores it).
                         // The text the stage reads: as the search spaced it where the decoder gives it (word-gap-2), so that --replay
@@ -359,6 +413,7 @@ int main(int argc, char** argv) {
             }
         }
         timed([&] { stage.finish(); });
+        if (!o.shown.empty()) write_shown(o.shown, shown_text, stage.reported_spans());
         const std::string csv = calls_csv(stage.calls(), center_hz, start_unix_ms);
         if (!o.candidates.empty()) std::ofstream(o.candidates) << calls_csv(stage.candidates(), center_hz, start_unix_ms);
         if (o.out.empty()) {

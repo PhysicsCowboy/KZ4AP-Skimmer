@@ -687,3 +687,30 @@ TEST(TrackTableKeepWhole, TheStoreTakesAboutElevenBytesASymbol) {
     EXPECT_DOUBLE_EQ(store.end_s(3), 0.85);
     EXPECT_EQ(store.flags(3), 0);
 }
+TEST(TrackTable, ARowShowsEachReportedCallAsOneWholeWord) {
+    // The owner (2026-12-02): a reported call must be found in the text shown. The respacer joined K3XY to the next word (K3XYE); the
+    // call stage read K3XY from the search's own spacing: the row shows K3XY as a word, its earlier text included, and its revision
+    // moves so that the list repaints it.
+    TrackTable table;
+    table.apply(born(1, 500.0));
+    std::vector<DecodedSymbol> chars;
+    double t = 0.0;
+    for (const char c : std::string("CQ K3XYE K")) {
+        chars.push_back(DecodedSymbol{std::string(1, c), 1.0f, t, t + 0.1});
+        t += 0.2;
+    }
+    table.apply(DecodedTextEvent{1, 500.0, chars, 20.0f, 1.0f});
+    const TrackRow& row = table.rows()[0];
+    EXPECT_EQ(row.text(), "CQ K3XYE K");
+    const std::uint64_t before = row.revision;
+    // K3XY: symbols 3 to 6, from the start of K to the end of Y
+    table.set_call_spans({kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
+    EXPECT_EQ(row.text(), "CQ K3XY E K");
+    EXPECT_NE(row.revision, before);
+    // Another track's span does not touch it; a span given again changes nothing.
+    const std::uint64_t now = row.revision;
+    table.set_call_spans({kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"},
+                          kz4ap::callsign::CallSpan{2, 0.0, 9.0, "W1AW"}});
+    EXPECT_EQ(row.revision, now);
+    EXPECT_EQ(row.text(), "CQ K3XY E K");
+}

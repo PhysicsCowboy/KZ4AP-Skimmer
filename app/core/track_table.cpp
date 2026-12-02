@@ -56,10 +56,23 @@ private:
 };
 
 // The symbols [first, end) of a row's vectors that it shows, in order, into `add`, each with its index in the vectors.
+// With the row's call spans (TrackRow::call_spans) each reported call reads as itself, one whole word: a space it joins across is not
+// shown, and one is put in (kAdded) where it is glued to a neighbor (callsign::call_word_edits).
 template <typename Add>
 void shown(const TrackRow& row, std::size_t first, Add add) {
     Shown<Add> rule(add);
-    for (std::size_t i = first; i < row.symbols.size(); ++i) rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
+    if (row.call_spans.empty()) {
+        for (std::size_t i = first; i < row.symbols.size(); ++i) rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
+        return;
+    }
+    const callsign::CallWordEdits e = callsign::call_word_edits(row.symbols, row.starts, row.ends, row.call_spans);
+    bool after_space = true;
+    for (std::size_t i = first; i < row.symbols.size(); ++i) {
+        if (e.drop[i]) continue;
+        if (e.space_before[i] && !after_space && i > first) rule.feed(" ", false, TrackRow::kAdded);
+        rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
+        after_space = row.symbols[i] == " ";
+    }
 }
 
 }  // namespace
@@ -130,7 +143,15 @@ std::vector<TrackRow::Timed> TrackRow::whole_shown() const {
     };
     Shown<decltype(add)> rule(add);
     stored.for_each([&](std::string_view s, std::size_t j) { rule.feed(s, (stored.flags(j) & SymbolStore::kLeftOut) != 0, j); });
-    for (std::size_t i = 0; i < symbols.size(); ++i) rule.feed(symbols[i], i < left_out.size() && left_out[i], n + i);
+    // The vectors' symbols with the row's call spans applied, as shown() applies them; the store's as they were stored.
+    const callsign::CallWordEdits e = call_spans.empty() ? callsign::CallWordEdits{} : callsign::call_word_edits(symbols, starts, ends, call_spans);
+    bool after_space = true;
+    for (std::size_t i = 0; i < symbols.size(); ++i) {
+        if (e.any() && e.drop[i]) continue;
+        if (e.any() && e.space_before[i] && !after_space) rule.feed(" ", false, kAdded);
+        rule.feed(symbols[i], i < left_out.size() && left_out[i], n + i);
+        after_space = symbols[i] == " ";
+    }
     return out;
 }
 
@@ -428,5 +449,26 @@ std::optional<std::size_t> TrackTable::row_of(std::uint32_t id) const {
 }
 
 void TrackTable::restore_order() { std::sort(rows_.begin(), rows_.end(), lower); }
+
+void TrackTable::set_call_spans(const std::vector<callsign::CallSpan>& spans) {
+    // Each row takes the spans on its own tracks; a row whose spans changed is repainted (its revision moves).
+    const auto give = [&](std::vector<TrackRow>& rows) {
+        for (TrackRow& r : rows) {
+            std::vector<callsign::CallSpan> mine;
+            for (const callsign::CallSpan& s : spans)
+                if (std::find(r.track_ids.begin(), r.track_ids.end(), s.track_id) != r.track_ids.end()) mine.push_back(s);
+            const auto same = [](const callsign::CallSpan& a, const callsign::CallSpan& b) {
+                return a.track_id == b.track_id && a.start_s == b.start_s && a.end_s == b.end_s && a.call == b.call;
+            };
+            if (mine.size() == r.call_spans.size() && std::equal(mine.begin(), mine.end(), r.call_spans.begin(), same)) continue;
+            r.call_spans = std::move(mine);
+            ++r.revision;
+        }
+    };
+    give(rows_);
+    give(hidden_);
+    give(retired_);
+    give(retired_hidden_);
+}
 
 }  // namespace kz4ap::app

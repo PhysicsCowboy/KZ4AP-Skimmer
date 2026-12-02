@@ -4,6 +4,7 @@
 // plausible (text_evidence, track_evidence.hpp), and a new track at the place of a recently ended one goes on with its text.
 #pragma once
 
+#include "kz4ap/callsign.hpp"
 #include "kz4ap/event_bus.hpp"
 
 #include <cstddef>
@@ -76,6 +77,10 @@ struct TrackRow {
     SymbolStore stored;               // the symbols just before the vectors' first, in order: the row's head (set_keep_whole)
     std::uint32_t tracks = 1;         // tracks this row's text has come from
     std::uint64_t revision = 0;       // moves whenever what the row shows may have changed: what a list repaints by
+    // Where the call stage read calls it reports, on this row's tracks (TrackTable::set_call_spans): the row shows each as that call,
+    // one whole word (callsign::call_word_edits; the owner, 2026-12-02: a reported call must be found in the text). Empty when no call
+    // stage runs.
+    std::vector<callsign::CallSpan> call_spans;
 
     bool live() const { return !ended_at_s; }
     // The text among its last max_symbols symbols, concatenated ("<SK>" is one symbol, " " a word space), but what it leaves out
@@ -127,6 +132,9 @@ public:
     void apply(const DecodedTextEvent& event);
     // Its retention runs on advance(); nothing here reads the clock in the events' order.
     void apply(const StreamClock&) {}
+    // The call stage's reported calls' spans (callsign::CallSearch::reported_spans): each row shows its own tracks' as the calls read,
+    // one whole word each, from now on, its earlier text included. Text already written elsewhere stays as written.
+    void set_call_spans(const std::vector<callsign::CallSpan>& spans);
     // The stream's clock, s: removes ended tracks past their retention.
     void advance(double now_s);
     // The stream ended: every track that is still live ends now. Nothing leaves.

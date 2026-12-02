@@ -626,6 +626,15 @@ struct CallRow {
 // rows alone; by default every row is shown, signed, bare or named, as CW Skimmer lists every call (the owner's ruling, 2026-11-18).
 inline bool is_signed(const CallRow& row) { return row.framed; }
 
+// Where a call was read (CallSearch::reported_spans): its track, the stream times of the first and last symbols the reading came from,
+// and the call as read (CallReading::full).
+struct CallSpan {
+    std::uint32_t track_id = 0;
+    double start_s = 0;
+    double end_s = 0;
+    std::string call;
+};
+
 class CallSearch {
 public:
     explicit CallSearch(CallSearchConfig config = {}, std::shared_ptr<const KnownCalls> known = nullptr);
@@ -656,6 +665,11 @@ public:
     std::vector<CallRow> candidates() const;
     // The near-variant index's entries, its deletion keys and its ordered bases (for tests: they leave with pruned candidates).
     std::size_t index_entries() const { return near_index_.size() + bases_.size(); }
+    // Every reading of every call reported now, each where it was read (word-gap-2: so that the text shown can read it as that call,
+    // one whole word, call_word_edits): a call taken back takes its spans with it. In the order of the rows, then of the readings.
+    std::vector<CallSpan> reported_spans() const;
+    // Changes whenever reported_spans() may have.
+    std::uint64_t spans_version() const { return spans_version_ + version_; }
 
 private:
     struct Occurrence {
@@ -811,6 +825,8 @@ private:
     std::vector<Candidate*> near_candidates(const Candidate& candidate, double freq_hz);
     std::vector<CallRow> rows_;
     std::uint64_t version_ = 0;
+    std::unordered_map<std::string, std::vector<CallSpan>> spans_;  // every reading accepted, by base (reported_spans)
+    std::uint64_t spans_version_ = 0;
     std::uint64_t withdrawn_ = 0;
     std::uint64_t made_ = 0;
     double now_s_ = 0;
@@ -818,6 +834,23 @@ private:
     double last_prune_s_ = 0;
     std::vector<std::string> recheck_;  // withdrawn calls whose fragments are to be judged again (recheck_fragments)
 };
+
+// The word spaces that make each span read as its call, one whole word, in a track's shown list (texts, " " a word space, with each
+// symbol's start and end, s): among the symbols other than spaces that lie within the span's times (to 1 ms), the run whose texts make
+// the call; the spaces inside it dropped (a reading joined across spaces: K F0YUX), a space before its first and after its last
+// (a stray letter glued on: K3XYE read as K3XY; a stripped front: EIK0HBN read as K0HBN). A span whose symbols do not hold its call
+// (corrected since, or read inside one symbol) is skipped. Where two spans disagree, a drop wins: a call stays whole. word-gap-2.
+struct CallWordEdits {
+    std::vector<char> drop;          // per symbol: a word space not shown
+    std::vector<char> space_before;  // per symbol: a letter shown after a word space, one put in where there is none
+    std::size_t applied = 0, skipped = 0;
+    bool any() const { return applied > 0; }
+};
+CallWordEdits call_word_edits(std::span<const std::string> texts, std::span<const double> starts, std::span<const double> ends,
+                              std::span<const CallSpan> spans);
+// The shown list with those edits applied (for a tool or a test; the app's list applies them as it shows its rows).
+std::vector<std::string> with_call_words(std::span<const std::string> texts, std::span<const double> starts,
+                                         std::span<const double> ends, std::span<const CallSpan> spans);
 
 // The list as the scoring tool (training/kz4ap_proto/calls_score.py) reads it: CSV, a header line, one row per call. center_hz, when
 // the radio's frequency is known, adds the absolute frequency; start_unix_ms, the stream's first sample in ms since 1970 UTC when
