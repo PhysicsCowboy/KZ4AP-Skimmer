@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <new>
 #include <stdexcept>
@@ -21,8 +22,12 @@ namespace {
 constexpr double kInf = std::numeric_limits<double>::infinity();
 #if defined(_MSC_VER)
 #define KZ4AP_NOINLINE __declspec(noinline)
+// A lambda inlined wherever it is called (cpu-3): MSVC left the gap loop's per-element lambda a call, boundary() being past its
+// inlining budget. GCC and Clang inline it already.
+#define KZ4AP_INLINE_LAMBDA [[msvc::forceinline]]
 #else
 #define KZ4AP_NOINLINE __attribute__((noinline))
+#define KZ4AP_INLINE_LAMBDA
 #endif
 constexpr int kDot = 0, kDash = 1, kElementGap = 2, kLetterGap = 3, kWordGap = 4;
 
@@ -489,7 +494,6 @@ struct Search::Impl {
     LastOpenedTable gap_opened;   // by fist x nodes + node, read only with SegmentalConfig::open_spacing_dots
     LastOpenedTable mark_opened;
     std::vector<double> above_ceiling;  // the ceiling's scratch
-    std::vector<double> ceiling_heap;   // the ceiling's scratch: a max-heap of the k smallest (ceiling_score)
     std::vector<std::int32_t> gap_touched;
     std::vector<std::int32_t> mark_touched;
     std::vector<double> gap_partial;
@@ -697,35 +701,48 @@ struct Search::Impl {
 
     void boundary(std::int64_t j);
 
-    // The ceiling-th largest of gap_partial and mark_partial together, a value counted as often as it occurs: the k-th smallest,
-    // k = count - ceiling + 1. Usually few stand above the ceiling (those opened at this boundary), and the k smallest are then
-    // found in one pass through a max-heap of them; else, or with a NaN among them, by std::nth_element (cpu-3: the same value
-    // either way, for less CPU than nth_element over all of them).
+    // The ceiling-th largest of gap_partial and mark_partial together, a value counted as often as it occurs: the q-th smallest
+    // (from 0), q = count - ceiling. Floyd and Rivest's selection, simplified (cpu-3): two bounds lo <= hi from a sorted sample
+    // of the scores, bracketing q's place in it with a margin; one pass counts the scores under lo and gathers those in
+    // [lo, hi]; if q falls among the gathered, it is their (q - under)-th smallest, by std::nth_element over them alone. Else,
+    // or with a NaN among the scores, std::nth_element over all as before. The same value either way, for less CPU.
     double ceiling_score(std::size_t ceiling) {
         const std::size_t count = gap_partial.size() + mark_partial.size();
-        const std::size_t k = count - ceiling + 1;
-        if (k <= count / 8) {
-            ceiling_heap.clear();
-            bool unordered = false;
-            const auto take = [&](const std::vector<double>& scores) {
-                for (const double value : scores) {
-                    if (value != value) {
-                        unordered = true;
-                        return;
-                    }
-                    if (ceiling_heap.size() < k) {
-                        ceiling_heap.push_back(value);
-                        std::push_heap(ceiling_heap.begin(), ceiling_heap.end());
-                    } else if (value < ceiling_heap.front()) {
-                        std::pop_heap(ceiling_heap.begin(), ceiling_heap.end());
-                        ceiling_heap.back() = value;
-                        std::push_heap(ceiling_heap.begin(), ceiling_heap.end());
+        const std::size_t q = count - ceiling;
+        const auto score_at = [&](std::size_t i) { return i < gap_partial.size() ? gap_partial[i] : mark_partial[i - gap_partial.size()]; };
+        constexpr std::size_t kSample = 64;
+        constexpr std::size_t kMargin = 6;  // sample places either side of q's: a bracket that holds q nearly always
+        if (count >= 2 * kSample) {
+            std::array<double, kSample> sample;
+            bool ordered = true;
+            for (std::size_t s = 0; s < kSample; ++s) {
+                sample[s] = score_at((2 * s + 1) * count / (2 * kSample));
+                ordered = ordered && sample[s] == sample[s];
+            }
+            if (ordered) {
+                std::sort(sample.begin(), sample.end());
+                const std::size_t at = q * kSample / count;
+                const double lo = at >= kMargin ? sample[at - kMargin] : -kInf;
+                const double hi = at + kMargin < kSample ? sample[at + kMargin] : kInf;
+                // Without branches on the scores, which fall either side of the bounds unpredictably.
+                std::size_t under = 0, gathered = 0, unordered = 0;
+                above_ceiling.resize(count);
+                double* const out = above_ceiling.data();
+                for (const std::vector<double>* scores : {&gap_partial, &mark_partial}) {
+                    for (const double value : *scores) {
+                        out[gathered] = value;
+                        gathered += static_cast<std::size_t>((value >= lo) & (value <= hi));
+                        under += static_cast<std::size_t>(value < lo);
+                        unordered += static_cast<std::size_t>(value != value);  // a NaN
                     }
                 }
-            };
-            take(gap_partial);
-            if (!unordered) take(mark_partial);
-            if (!unordered) return ceiling_heap.front();
+                above_ceiling.resize(gathered);
+                if (unordered == 0 && q >= under && q - under < gathered) {
+                    const auto nth = above_ceiling.begin() + static_cast<std::ptrdiff_t>(q - under);
+                    std::nth_element(above_ceiling.begin(), nth, above_ceiling.end());
+                    return *nth;
+                }
+            }
         }
         above_ceiling.assign(gap_partial.begin(), gap_partial.end());
         above_ceiling.insert(above_ceiling.end(), mark_partial.begin(), mark_partial.end());
@@ -805,7 +822,7 @@ void Search::Impl::boundary(std::int64_t j) {
     const double mark_reach_new = mark_reach_from[kEdgeCount - 1];  // a mark that starts here
     // The channel's tail (text-fast-1): what a gap reaches through the horizon with its tail, ending at j + d (its tail then
     // n = length + d - 6 positions, the next rise's window after them) or going on (n = length + 6); without a tail, gap_reach_from.
-    const auto gap_reach_with_tail = [&](std::int64_t start, int length) {
+    const auto gap_reach_with_tail = [&](std::int64_t start, int length) KZ4AP_INLINE_LAMBDA {
         const int filled = sums.tail_filled(start);
         const std::size_t first = first_d(length);
         if (filled == 0) return gap_reach_from[first];
