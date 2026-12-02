@@ -2151,6 +2151,7 @@ CallWordEdits call_word_edits(std::span<const std::string> texts, std::span<cons
     constexpr double kTolS = 0.001;  // the times as a log or a store writes them, to 1 ms
     std::vector<std::size_t> letters;
     std::vector<char> joined(n, 0);  // a space a span keeps out: a drop wins over another span's edge
+    std::vector<char> inside(n, 0);  // a letter after a call's first: no other span may put a space before it
     std::string concat;
     std::vector<std::size_t> owner;  // for each byte of concat, its letter's place in `letters`
     for (const CallSpan& span : spans) {
@@ -2176,6 +2177,8 @@ CallWordEdits call_word_edits(std::span<const std::string> texts, std::span<cons
         const std::size_t a = letters[owner[at]], b = letters[owner[at + span.call.size() - 1]];
         for (std::size_t i = a + 1; i < b; ++i)
             if (texts[i] == " ") joined[i] = 1;
+        for (std::size_t i = a + 1; i <= b; ++i)
+            if (texts[i] != " ") inside[i] = 1;
         e.space_before[a] = 1;
         for (std::size_t i = b + 1; i < n; ++i)
             if (texts[i] != " ") {
@@ -2185,13 +2188,8 @@ CallWordEdits call_word_edits(std::span<const std::string> texts, std::span<cons
     }
     for (std::size_t i = 0; i < n; ++i) {
         e.drop[i] = joined[i];
-        // A letter inside a call keeps no space before it, whatever another span asked.
-        if (i > 0 && e.space_before[i]) {
-            std::size_t p = i;
-            while (p > 0 && texts[p - 1] == " ") --p;
-            for (std::size_t q = p; q < i; ++q)
-                if (joined[q]) e.space_before[i] = 0;
-        }
+        // A letter inside a call keeps no space before it, whatever another span asked: a call stays whole.
+        if (inside[i]) e.space_before[i] = 0;
     }
     return e;
 }

@@ -4494,4 +4494,9 @@ TEST(CallWords, AReportedCallReadsAsItselfOneWholeWord) {
     EXPECT_EQ(e.applied, 0u);
     EXPECT_EQ(e.skipped, 1u);
     EXPECT_EQ(whole.with({whole.span(3, 7, "W1AX")}), "DE W1AW K");
+    // Two reported calls read from the same letters (TK9CW whole, K9CW with its T stripped): neither splits the other; the whole call
+    // stays one word.
+    const ShownList both("TU TK9CW DK");
+    EXPECT_EQ(both.with({both.span(3, 8, "TK9CW"), both.span(3, 8, "K9CW")}), "TU TK9CW DK");
+    EXPECT_EQ(both.with({both.span(3, 8, "K9CW"), both.span(3, 8, "TK9CW")}), "TU TK9CW DK");
 }
