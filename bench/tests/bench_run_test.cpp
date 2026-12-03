@@ -670,8 +670,12 @@ TEST_F(BenchRun, SegmentalReadsALateStationPastACloseNeighborThroughTheDetector)
     };
     const double scales = cer({});
     const double widest = cer({"--set", "filter_scales=1"});
-    std::cout << "measured: late, neighbor 40 Hz, -10 dB re wanted, detector's path: CER " << scales << ", widest filter alone " << widest << "\n";
+    // The word spaces read again (word-gap-2) or not: the same reading either way.
+    const double search_spaces = cer({"--set", "word_space_mode=0"});
+    std::cout << "measured: late, neighbor 40 Hz, -10 dB re wanted, detector's path: CER " << scales << ", widest filter alone " << widest
+              << ", the search's own spaces " << search_spaces << "\n";
     EXPECT_LE(scales, 0.1);
+    EXPECT_LE(search_spaces, 0.1);
     EXPECT_GE(widest, 0.3);
 }
 

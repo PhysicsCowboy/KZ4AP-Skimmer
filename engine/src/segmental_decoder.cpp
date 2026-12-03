@@ -132,6 +132,7 @@ SegmentalParts::SegmentalParts(const segmental::SegmentalConfig& c, const Channe
     (void)segmental::EchoEstimator(c, template_tables);  // and the tail's and the Doppler walk's (text-fast-1)
     (void)segmental::DopplerEstimator(c, output_noise.rho);
     segmental::validate(c.error_sign);
+    segmental::validate(c.word_space);
     require(std::isfinite(c.leak_hold_s) && c.leak_hold_s >= 0.0, "segmental: leak_hold_s must be finite and not negative (s)");
     require(std::isfinite(c.leak_floor_db), "segmental: leak_floor_db must be finite (dB re the leak)");
     require(c.leak_min_offset_hz >= 0.0 && c.leak_max_offset_hz > c.leak_min_offset_hz && std::isfinite(c.leak_max_offset_hz),
@@ -223,6 +224,8 @@ SegmentalDecoder::SegmentalDecoder(double rate_hz, std::shared_ptr<const Segment
     require(shared_ != nullptr, "SegmentalDecoder: no shared parts");
     require(std::fabs(shared_->channel_rate_hz - rate_hz) <= 1e-9 * rate_hz,
             "SegmentalDecoder: the shared parts were built for another channel rate");
+    if (shared_->config.word_space.mode > 0)
+        spaces_ = std::make_unique<segmental::WordSpaceReader>(shared_->config.word_space, segmental::CharLm::compiled());
     start();
 }
 
@@ -510,7 +513,8 @@ DecodeUpdate SegmentalDecoder::bring_up_to_date(const segmental::BestStory& stor
     published_.resize(k);
     published_levels_.resize(k);
     published_wpm_.resize(k);
-    const bool signs = shared_->config.error_sign.min_dits > 0;
+    // The story's list kept with its times for the error sign and the word spaces, which read it.
+    const bool signs = shared_->config.error_sign.min_dits > 0 || spaces_ != nullptr;
     if (signs) raw_.resize(k);
     for (std::size_t i = k; i < story.length; ++i) {
         published_.push_back(story.tail[i - base].text);
@@ -570,7 +574,44 @@ DecodeUpdate SegmentalDecoder::show(DecodeUpdate story_update, std::size_t raw_f
         shown_end_.push_back(end);
         shown_.push_back(std::move(f));
     }
-    return update;
+    if (!spaces_) return update;
+    // The word spaces, read again on the shown list from its first fresh symbol (segmental/word_space.hpp), and the consumer's
+    // list brought to the reader's.
+    signed_.resize(d0);
+    for (std::size_t i = d0; i < shown_.size(); ++i) signed_.push_back(shown_[i].symbol);
+    const std::size_t e = spaces_->update(signed_, d0);
+    const std::vector<DecodedSymbol>& spaced = spaces_->out();
+    std::size_t k = std::min(e, spaced_text_.size());
+    while (k < spaced_text_.size() && k < spaced.size() && spaced_text_[k] == spaced[k].text &&
+           spaced_levels_[k] == confidence_level(spaced[k].probability))
+        ++k;
+    bool spaced_differs = false;
+    for (std::size_t i = k; i < spaced_text_.size() && !spaced_differs; ++i)
+        spaced_differs = i >= spaced.size() || spaced_text_[i] != spaced[i].text;
+    DecodeUpdate out;
+    out.wpm = update.wpm;
+    // The call stage reads the list as the search spaced it (with the error sign), as before the reader: update is that list's.
+    out.has_search_text = true;
+    out.search_chars = std::move(update.chars);
+    out.search_corrections = std::move(update.corrections);
+    if (k < spaced_text_.size()) {
+        TextCorrection correction;
+        correction.from_index = k;
+        correction.chars.assign(spaced.begin() + static_cast<std::ptrdiff_t>(k), spaced.end());
+        correction.t_s = now_s;
+        correction.reason = story_changed ? "story" : text_differs ? "error sign" : spaced_differs ? "word space" : "confidence";
+        correction.reach_s = k < spaced.size() ? now_s - spaced[k].start_s : 0.0;
+        out.corrections.push_back(std::move(correction));
+    } else {
+        out.chars.assign(spaced.begin() + static_cast<std::ptrdiff_t>(spaced_text_.size()), spaced.end());
+    }
+    spaced_text_.resize(k);
+    spaced_levels_.resize(k);
+    for (std::size_t i = k; i < spaced.size(); ++i) {
+        spaced_text_.push_back(spaced[i].text);
+        spaced_levels_.push_back(confidence_level(spaced[i].probability));
+    }
+    return out;
 }
 
 float SegmentalDecoder::letter_wpm(const DecodedSymbol& symbol) {
@@ -637,6 +678,10 @@ void SegmentalDecoder::reset() {
     shown_text_.clear();
     shown_levels_.clear();
     shown_end_.clear();
+    signed_.clear();
+    spaced_text_.clear();
+    spaced_levels_.clear();
+    if (spaces_) spaces_->reset();
 }
 
 void SegmentalDecoder::set_band_spectrum(std::span<const float> power_fs2, int center_index) {

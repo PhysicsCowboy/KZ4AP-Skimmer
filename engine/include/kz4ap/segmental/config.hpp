@@ -5,6 +5,7 @@
 #pragma once
 
 #include "kz4ap/segmental/error_sign.hpp"
+#include "kz4ap/segmental/word_space.hpp"
 #include "kz4ap/viterbi/config.hpp"
 
 #include <algorithm>
@@ -409,6 +410,9 @@ struct SegmentalConfig {
     // The error sign sent as slow dits, read from the story's symbols before they go out (error_sign.hpp; error-sign-1). On by
     // default; error_sign.min_dits = 0 sends every E as E, as before.
     ErrorSignRule error_sign;
+    // Word spaces read again after the search and the error sign, from the sender's own gaps and a character model of on-air text
+    // (word_space.hpp; word-gap-2). word_space.mode = 0 sends the search's spaces as before.
+    WordSpaceRule word_space;
 };
 
 // The configuration at filter scale m: the sample interval, the filter's dot and the fastest speed's dot m times as long, so

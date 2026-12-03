@@ -362,3 +362,18 @@ TEST(SpotSnr, TheEnginesLevelOnAKeyedCarrierOfKnownSnr) {
         }
     }
 }
+
+TEST(SpotSource, AnEventThatChangedOnlyTheShownSpacesIsNoNews) {
+    // word-gap-2: an event whose search-spaced list did not change (DecodedTextEvent::has_search_text, its search lists empty) carries
+    // only the shown spaces' news: its level, speed and frequency are not taken.
+    SpotSource source;
+    source.apply(born(1, 1000.0));
+    source.apply(text(1, 1001.0, 5.0, 24.6f, 8.4f));
+    DecodedTextEvent shown_only = text(1, 1050.0, 6.0, 40.0f, 30.0f);
+    shown_only.has_search_text = true;
+    source.apply(shown_only);
+    const std::vector<Spot> s = source.update({row("K1ABC", 1004.0, 7.0, true)}, 17.0, 7030000.0, kNoon);
+    ASSERT_EQ(s.size(), 1u);
+    EXPECT_EQ(s[0].wpm, 25);     // 24.6, not 40
+    EXPECT_EQ(s[0].snr_db, 12);  // 8.4 dB and the key-down offset, 4.05 dB, not 30 dB's
+}

@@ -107,6 +107,26 @@ else()
   target_link_libraries(kz4ap-viterbi-tables PRIVATE Threads::Threads)
 endif()
 
+# The word-space reader run again on a decode made with the reader off (word-gap-2): its settings measured without decoding again.
+add_executable(kz4ap-word-spaces src/word_spaces_main.cpp)
+target_link_libraries(kz4ap-word-spaces PRIVATE kz4ap_bench_lib)
+if(MSVC)
+  target_compile_options(kz4ap-word-spaces PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(kz4ap-word-spaces PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# The word-space reader's character model, from decoded text with its characters' times, written as the generated
+# engine/src/segmental/word_lm_table.cpp (word-gap-2). Like kz4ap-viterbi-tables it links the engine's objects without the
+# generated tables.
+add_executable(kz4ap-word-lm src/word_lm_main.cpp)
+target_link_libraries(kz4ap-word-lm PRIVATE kz4ap_viterbi_tables_core nlohmann_json::nlohmann_json)
+if(MSVC)
+  target_compile_options(kz4ap-word-lm PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(kz4ap-word-lm PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 add_executable(kz4ap_bench_tests
   tests/audio_options_test.cpp
   tests/bank_json_test.cpp

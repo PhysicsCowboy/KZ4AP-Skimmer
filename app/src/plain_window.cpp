@@ -395,6 +395,7 @@ void PlainWindow::start_stream(std::unique_ptr<IqSource> source, const ReceiverT
     config.worker_threads = threads_;
     std::tie(config.passband_lo_hz, config.passband_hi_hz) = engine_passband_hz(tuning);
     config.receiver_audio = true;  // the receiver's filter and AGC learned from the audio (EngineConfig::receiver_audio)
+    if (!automation_.word_spaces) config.segmental.word_space.mode = 0;
     // A file is heard through the tap (core/listen_feed.hpp), each block as it is read, before the engine; while listening is off the
     // tap only notes where the stream is. The sound card has none: the operator hears his radio.
     listen_feed_->stream_started();

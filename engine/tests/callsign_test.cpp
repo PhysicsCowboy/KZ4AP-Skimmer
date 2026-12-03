@@ -4446,3 +4446,151 @@ TEST(CallPrune1, AGarbleReadMoreOftenHereThanItsEstablishedCallIsReported) {
     s.search.advance(120.0);
     EXPECT_NE(s.row("M1ABC"), nullptr);
 }
+
+namespace {
+// A shown list from words, one symbol a character, 0.1 s a symbol with a 0.1 s gap; " " in the string is a word space symbol.
+struct ShownList {
+    std::vector<std::string> texts;
+    std::vector<double> starts, ends;
+    explicit ShownList(const std::string& text) {
+        double t = 0.0;
+        for (const char c : text) {
+            texts.emplace_back(1, c);
+            starts.push_back(t);
+            ends.push_back(t + 0.1);
+            t += 0.2;
+        }
+    }
+    // The span of the characters [a, b) of the text.
+    kz4ap::callsign::CallSpan span(std::size_t a, std::size_t b, const std::string& call) const {
+        return {1, starts[a], ends[b - 1], call};
+    }
+    std::string with(const std::vector<kz4ap::callsign::CallSpan>& spans) const {
+        std::string out;
+        for (const std::string& s : kz4ap::callsign::with_call_words(texts, starts, ends, spans)) out += s;
+        return out;
+    }
+};
+}  // namespace
+
+TEST(CallWords, AReportedCallReadsAsItselfOneWholeWord) {
+    // The owner (2026-12-02): a reported call must be found in the text shown. Joined across spaces: K F0YUX read as KF0YUX.
+    const ShownList joined("DE K F0 YUX K");
+    EXPECT_EQ(joined.with({joined.span(3, 11, "KF0YUX")}), "DE KF0YUX K");
+    // A stray letter glued on: K3XYE read as K3XY.
+    const ShownList glued("DE K3XYE TU");
+    EXPECT_EQ(glued.with({glued.span(3, 8, "K3XY")}), "DE K3XY E TU");
+    // The respacer joined it to the next word: K3XY E shown as K3XYE, the stage reading K3XY from the search's own spacing.
+    const ShownList respaced("CQ K3XYE K");
+    EXPECT_EQ(respaced.with({respaced.span(3, 7, "K3XY")}), "CQ K3XY E K");
+    // A stripped front: EIK0HBN read as K0HBN.
+    const ShownList stripped("DE EIK0HBN K");
+    EXPECT_EQ(stripped.with({stripped.span(3, 10, "K0HBN")}), "DE EI K0HBN K");
+    // Already a word: nothing changes; a span whose symbols do not hold its call (corrected since) is skipped.
+    const ShownList whole("DE W1AW K");
+    EXPECT_EQ(whole.with({whole.span(3, 7, "W1AW")}), "DE W1AW K");
+    const kz4ap::callsign::CallWordEdits e =
+        kz4ap::callsign::call_word_edits(whole.texts, whole.starts, whole.ends, std::vector{whole.span(3, 7, "W1AX")});
+    EXPECT_EQ(e.applied, 0u);
+    EXPECT_EQ(e.skipped, 1u);
+    EXPECT_EQ(whole.with({whole.span(3, 7, "W1AX")}), "DE W1AW K");
+    // Two reported calls read from the same letters (TK9CW whole, K9CW with its T stripped): neither splits the other; the whole call
+    // stays one word.
+    const ShownList both("TU TK9CW DK");
+    EXPECT_EQ(both.with({both.span(3, 8, "TK9CW"), both.span(3, 8, "K9CW")}), "TU TK9CW DK");
+    EXPECT_EQ(both.with({both.span(3, 8, "K9CW"), both.span(3, 8, "TK9CW")}), "TU TK9CW DK");
+}
+
+TEST(CallWords, ALaterOccurrenceOnSymbolBoundariesIsTaken) {
+    // The call's letters can first appear across a symbol of two characters (BK, the decoder's run-together BK): K1AB inside "BK 1 A B"
+    // is not the call; the next K1AB, on symbols of its own, is (the review of word-gap-2).
+    const std::vector<std::string> texts = {"W", "BK", "1", "A", "B", " ", "K", "1", "A", "B", "E"};
+    std::vector<double> starts, ends;
+    for (std::size_t i = 0; i < texts.size(); ++i) {
+        starts.push_back(0.2 * static_cast<double>(i));
+        ends.push_back(0.2 * static_cast<double>(i) + 0.1);
+    }
+    const std::vector<CallSpan> spans = {{1, starts[0], ends[10], "K1AB"}};
+    const CallWordEdits e = call_word_edits(texts, starts, ends, spans);
+    EXPECT_EQ(e.applied, 1u);
+    std::string out;
+    for (const std::string& s : with_call_words(texts, starts, ends, spans)) out += s;
+    EXPECT_EQ(out, "WBK1AB K1AB E");
+}
+
+TEST(CallSearchSpaces, ReadsTheSearchsListNotTheShownOne) {
+    // word-gap-2: the decoder sends the text as its search spaced it beside the text shown; the stage reads the first, and an event
+    // that changed only the shown spaces is no news (nor its frequency).
+    Stage s;
+    s.born(1, 500.0);
+    DecodedTextEvent e{};
+    e.track_id = 1;
+    e.freq_hz = 500.0;
+    e.has_search_text = true;
+    e.search_chars = symbols("CQ CQ DE K1ABC K1ABC K", 0.0);
+    e.chars = symbols("CQ CQ DE K1A BC K1 ABC K", 0.0);
+    s.search.apply(e);
+    DecodedTextEvent shown{};
+    shown.track_id = 1;
+    shown.freq_hz = 900.0;
+    shown.has_search_text = true;
+    shown.chars = symbols(" DE W9XYZ W9XYZ K", 3.0);
+    s.search.apply(shown);
+    s.search.finish();
+    const CallRow* k1abc = s.row("K1ABC");
+    ASSERT_NE(k1abc, nullptr);
+    EXPECT_DOUBLE_EQ(k1abc->freq_hz, 500.0);
+    EXPECT_EQ(s.row("W9XYZ"), nullptr);
+    EXPECT_EQ(s.row("K1A"), nullptr);
+}
+
+TEST(CallSearchSpaces, GivesEachTracksSpansWhenTheyChangeAndLetsThemGo) {
+    // The app's list takes only the tracks whose reported calls' spans changed, and a track ended long ago lets its spans go, so the
+    // list's work and the stage's memory follow what changes, not the session's length (the review of word-gap-2).
+    const CallSearchConfig config;
+    Stage s(config);
+    s.born(1, 500.0);
+    s.born(2, 900.0);
+    s.text(1, 500.0, "CQ CQ DE K1ABC K1ABC K", 0.0);
+    s.text(2, 900.0, "QRZ DE N2XYZ N2XYZ K", 0.0);
+    s.search.advance(120.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    ASSERT_NE(s.row("N2XYZ"), nullptr);
+    auto changes = s.search.take_span_changes();
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].track_id, 1u);
+    EXPECT_EQ(changes[0].spans.size(), 2u);  // two readings of K1ABC
+    EXPECT_EQ(s.search.take_span_changes().size(), 0u);  // nothing new: nothing given
+    // A new reading on track 1 only.
+    s.text(1, 500.0, " DE K1ABC K", 3.0);
+    s.search.advance(240.0);
+    changes = s.search.take_span_changes();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].track_id, 1u);
+    EXPECT_EQ(changes[0].spans.size(), 3u);
+    // Both tracks end; past window_s + variant_s their spans go.
+    s.died(1);
+    s.died(2);
+    EXPECT_GT(s.search.spans_held(), 0u);
+    s.search.advance(240.0 + config.window_s + config.variant_s + 60.0);
+    EXPECT_EQ(s.search.spans_held(), 0u);
+    EXPECT_NE(s.row("K1ABC"), nullptr);  // the calls stay listed
+}
+
+TEST(CallSearchSpaces, ALiveTracksSpansOlderThanHalfAnHourGo) {
+    // A run station's track lives for hours: the stage keeps its spans of the last half hour only (kSpanHorizonS, 1 800 s), so what it
+    // holds and gives at a change does not grow with the track's age; the list's row keeps the older ones it was given.
+    Stage s;
+    s.born(1, 500.0);
+    s.text(1, 500.0, "CQ CQ DE K1ABC K1ABC K", 0.0);
+    s.search.advance(120.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_EQ(s.search.take_span_changes().at(0).spans.size(), 2u);
+    s.text(1, 500.0, " CQ DE K1ABC K", 2500.0);
+    s.search.advance(2700.0);
+    const auto changes = s.search.take_span_changes();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].spans.size(), 1u);  // the reading at 2 500 s; those at 0 s are past the horizon
+    EXPECT_GE(changes[0].from_s, 0.0);       // and the row is told so: it keeps its own older spans
+    EXPECT_EQ(s.search.spans_held(), 1u);
+}

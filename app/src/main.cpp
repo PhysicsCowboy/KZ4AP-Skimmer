@@ -283,8 +283,12 @@ int main(int argc, char* argv[]) {
         QStringLiteral("no-turnover"),
         QStringLiteral("For measurements: the plain decoder's automatic pane without its QSO turnovers (a new signal starts it afresh, as "
                        "before 2026-11-29)."));
+    const QCommandLineOption no_word_spaces_option(
+        QStringLiteral("no-word-spaces"),
+        QStringLiteral("For measurements: the plain decoder sends the segmental search's own word spaces, not those read again from the "
+                       "sender's gaps and the text (as before 2026-11-30)."));
     parser.addOptions({plain_option, sound_card_option, audio_device_option, audio_channel_option, passband_option, radio_pitch_option,
-                       sideband_option, dial_option, fake_audio_option, no_turnover_option});
+                       sideband_option, dial_option, fake_audio_option, no_turnover_option, no_word_spaces_option});
     parser.addOptions({decoder_option, speed_option, screenshot_option, screenshot_at_option, report_option,
                        quit_at_end_option, quit_at_option, transport_option, threads_option, decoded_option, calls_option, known_calls_option,
                        decoder_only_option, signed_only_option, radio_option,
@@ -494,6 +498,7 @@ int main(int argc, char* argv[]) {
         // At 1x unless --speed is given, as the skimmer's Plain decoder... button opens it: not the skimmer's saved Speed.
         plain_automation.speed = given.speed.value_or(1.0);
         plain_automation.turnovers = !parser.isSet(no_turnover_option);
+        plain_automation.word_spaces = !parser.isSet(no_word_spaces_option);
         plain_automation.listen_wav_path = automation.listen_wav_path;
         kz4ap::app::PlainWindow plain(decoder, threads, plain_automation, std::move(startup), audio_backends);
         plain.show();

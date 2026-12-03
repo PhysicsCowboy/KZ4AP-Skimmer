@@ -538,6 +538,18 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"error_sign_mark_min_dots", &config.error_sign.mark_min_dots},
         {"error_sign_mark_max_dots", &config.error_sign.mark_max_dots},
         {"error_sign_context_tiny_max", &config.error_sign.context_tiny_max},
+        {"word_space_lm_weight", &config.word_space.lm_weight},
+        {"word_space_ratio_prior", &config.word_space.ratio_prior},
+        {"word_space_ratio_prior_sigma", &config.word_space.ratio_prior_sigma},
+        {"word_space_sigma_prior", &config.word_space.sigma_prior},
+        {"word_space_sigma_prior_weight", &config.word_space.sigma_prior_weight},
+        {"word_space_sigma_min", &config.word_space.sigma_min},
+        {"word_space_sigma_max", &config.word_space.sigma_max},
+        {"word_space_ratio_min", &config.word_space.ratio_min},
+        {"word_space_share_prior", &config.word_space.share_prior},
+        {"word_space_share_prior_weight", &config.word_space.share_prior_weight},
+        {"word_space_search_bonus_nats", &config.word_space.search_bonus_nats},
+        {"word_space_digit_bonus_nats", &config.word_space.digit_bonus_nats},
     };
     for (const auto& [field, target] : fields) {
         if (name == field) {
@@ -554,6 +566,14 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         {"error_sign_max_dits", &config.error_sign.max_dits},
         {"error_sign_context_letters", &config.error_sign.context_letters},
         {"error_sign_context_min_letters", &config.error_sign.context_min_letters},
+        {"word_space_mode", &config.word_space.mode},
+        {"word_space_lookback_letters", &config.word_space.lookback_letters},
+        {"word_space_gap_memory", &config.word_space.gap_memory},
+        {"word_space_gap_min", &config.word_space.gap_min},
+        {"word_space_dot_letters", &config.word_space.dot_letters},
+        {"word_space_em_iterations", &config.word_space.em_iterations},
+        {"word_space_digit_guard_letters", &config.word_space.digit_guard_letters},
+        {"word_space_call_guard", &config.word_space.call_guard},
     };
     for (const auto& [field, target] : int_fields) {
         if (name == field) {
