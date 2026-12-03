@@ -2023,7 +2023,9 @@ void CallSearch::prune(double now_s) {
         }
     }
     // The spans of a track ended as long ago go too, given or not (word-gap-2): the list's row has taken what it was given, and a
-    // reading there can no longer make a call (keep, as above). So the spans held follow the live tracks, not the session.
+    // reading there can no longer make a call (keep, as above). A live track's spans older than kSpanHorizonS go as well: its row keeps
+    // those it holds (TrackTable::set_call_spans_of replaces only what it is given), so the stage's spans, and what it gives a track at
+    // a change, follow the live tracks' last half hour, not the session.
     std::set<std::uint32_t> gone;
     for (auto it = track_ended_s_.begin(); it != track_ended_s_.end();) {
         if (now_s - it->second > keep) {
@@ -2033,23 +2035,27 @@ void CallSearch::prune(double now_s) {
             ++it;
         }
     }
-    if (gone.empty()) return;
+    last_prune_spans_s_ = now_s;
+    const double horizon_s = now_s - kSpanHorizonS;
+    const auto old = [&](const CallSpan& s) { return gone.count(s.track_id) != 0 || s.end_s < horizon_s; };
     for (auto& [base, b] : spans_) {
+        if (std::none_of(b.spans.begin(), b.spans.end(), old)) continue;
         std::size_t given = 0;
         std::vector<CallSpan> kept;
         kept.reserve(b.spans.size());
         for (std::size_t i = 0; i < b.spans.size(); ++i) {
-            if (gone.count(b.spans[i].track_id) != 0) continue;
+            if (old(b.spans[i])) continue;
             given += i < b.given;
             kept.push_back(std::move(b.spans[i]));
         }
         b.spans = std::move(kept);
         b.given = given;
     }
-    for (const std::uint32_t id : gone) {
-        track_spans_.erase(id);
-        span_changed_.erase(id);
+    for (auto it = track_spans_.begin(); it != track_spans_.end();) {
+        std::erase_if(it->second, [&](const std::pair<std::string, CallSpan>& p) { return old(p.second); });
+        it = it->second.empty() ? track_spans_.erase(it) : std::next(it);
     }
+    for (const std::uint32_t id : gone) span_changed_.erase(id);
 }
 
 void CallSearch::ungive_spans(const std::string& base) {
@@ -2067,7 +2073,7 @@ void CallSearch::ungive_spans(const std::string& base) {
     s->second.given = 0;
 }
 
-std::vector<std::pair<std::uint32_t, std::vector<CallSpan>>> CallSearch::take_span_changes() {
+std::vector<CallSearch::SpanChange> CallSearch::take_span_changes() {
     const auto give = [&](const std::string& base) {
         const auto s = spans_.find(base);
         if (s == spans_.end()) return;
@@ -2095,12 +2101,14 @@ std::vector<std::pair<std::uint32_t, std::vector<CallSpan>>> CallSearch::take_sp
             if (given_bases_.count(base) != 0) give(base);
     }
     spans_pending_.clear();
-    std::vector<std::pair<std::uint32_t, std::vector<CallSpan>>> out;
+    std::vector<SpanChange> out;
     for (const std::uint32_t id : span_changed_) {
-        std::vector<CallSpan> spans;
+        SpanChange c;
+        c.track_id = id;
+        c.from_s = last_prune_spans_s_ - kSpanHorizonS;
         if (const auto t = track_spans_.find(id); t != track_spans_.end())
-            for (const auto& p : t->second) spans.push_back(p.second);
-        out.emplace_back(id, std::move(spans));
+            for (const auto& p : t->second) c.spans.push_back(p.second);
+        out.push_back(std::move(c));
     }
     span_changed_.clear();
     return out;

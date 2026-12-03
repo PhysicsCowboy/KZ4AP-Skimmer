@@ -4558,16 +4558,16 @@ TEST(CallSearchSpaces, GivesEachTracksSpansWhenTheyChangeAndLetsThemGo) {
     ASSERT_NE(s.row("N2XYZ"), nullptr);
     auto changes = s.search.take_span_changes();
     ASSERT_EQ(changes.size(), 2u);
-    EXPECT_EQ(changes[0].first, 1u);
-    EXPECT_EQ(changes[0].second.size(), 2u);  // two readings of K1ABC
+    EXPECT_EQ(changes[0].track_id, 1u);
+    EXPECT_EQ(changes[0].spans.size(), 2u);  // two readings of K1ABC
     EXPECT_EQ(s.search.take_span_changes().size(), 0u);  // nothing new: nothing given
     // A new reading on track 1 only.
     s.text(1, 500.0, " DE K1ABC K", 3.0);
     s.search.advance(240.0);
     changes = s.search.take_span_changes();
     ASSERT_EQ(changes.size(), 1u);
-    EXPECT_EQ(changes[0].first, 1u);
-    EXPECT_EQ(changes[0].second.size(), 3u);
+    EXPECT_EQ(changes[0].track_id, 1u);
+    EXPECT_EQ(changes[0].spans.size(), 3u);
     // Both tracks end; past window_s + variant_s their spans go.
     s.died(1);
     s.died(2);
@@ -4575,4 +4575,22 @@ TEST(CallSearchSpaces, GivesEachTracksSpansWhenTheyChangeAndLetsThemGo) {
     s.search.advance(240.0 + config.window_s + config.variant_s + 60.0);
     EXPECT_EQ(s.search.spans_held(), 0u);
     EXPECT_NE(s.row("K1ABC"), nullptr);  // the calls stay listed
+}
+
+TEST(CallSearchSpaces, ALiveTracksSpansOlderThanHalfAnHourGo) {
+    // A run station's track lives for hours: the stage keeps its spans of the last half hour only (kSpanHorizonS, 1 800 s), so what it
+    // holds and gives at a change does not grow with the track's age; the list's row keeps the older ones it was given.
+    Stage s;
+    s.born(1, 500.0);
+    s.text(1, 500.0, "CQ CQ DE K1ABC K1ABC K", 0.0);
+    s.search.advance(120.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_EQ(s.search.take_span_changes().at(0).spans.size(), 2u);
+    s.text(1, 500.0, " CQ DE K1ABC K", 2500.0);
+    s.search.advance(2700.0);
+    const auto changes = s.search.take_span_changes();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].spans.size(), 1u);  // the reading at 2 500 s; those at 0 s are past the horizon
+    EXPECT_GE(changes[0].from_s, 0.0);       // and the row is told so: it keeps its own older spans
+    EXPECT_EQ(s.search.spans_held(), 1u);
 }

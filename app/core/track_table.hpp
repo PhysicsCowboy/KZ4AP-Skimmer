@@ -82,10 +82,12 @@ struct TrackRow {
     // call, one whole word (callsign::call_word_edits; the owner, 2026-12-02: a reported call must be found in the text). Empty when no
     // call stage runs.
     std::vector<callsign::CallSpan> call_spans;
-    // Those edits over the vectors, or nullptr without spans: worked out once per revision and size and kept (a repaint reads them).
-    const callsign::CallWordEdits* call_edits() const;
+    // Those edits over the vectors from symbol `from` on (indexed from `from`), or nullptr without spans: worked out from a little
+    // before `from` with the spans that reach it (call_spans is kept in order of end), once per revision, size and `from`, and kept, so
+    // that a repaint of the row's tail costs as the tail, not as the row or its age.
+    const callsign::CallWordEdits* call_edits(std::size_t from) const;
     mutable std::uint64_t edits_revision = static_cast<std::uint64_t>(-1);
-    mutable std::size_t edits_size = static_cast<std::size_t>(-1);
+    mutable std::size_t edits_size = static_cast<std::size_t>(-1), edits_from = 0;
     mutable callsign::CallWordEdits edits;
 
     bool live() const { return !ended_at_s; }
@@ -141,7 +143,8 @@ public:
     // One track's reported calls' spans now (callsign::CallSearch::take_span_changes, which gives only the tracks that changed): the row
     // holding the track shows them as the calls read, one whole word each, its earlier text included; a track no row holds is let be.
     // Text already written elsewhere stays as written.
-    void set_call_spans_of(std::uint32_t track_id, std::vector<callsign::CallSpan> spans);
+    // from_s: the spans given are all the track's that end at or after it (callsign::CallSearch::SpanChange): the row's older ones stay.
+    void set_call_spans_of(std::uint32_t track_id, double from_s, std::vector<callsign::CallSpan> spans);
     // The stream's clock, s: removes ended tracks past their retention.
     void advance(double now_s);
     // The stream ended: every track that is still live ends now. Nothing leaves.

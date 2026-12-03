@@ -671,8 +671,14 @@ public:
     // The tracks whose reported calls' spans changed since the last call (a reading of a reported call, a call reported or taken back),
     // each with all its spans now (none: no span left), in order of track id: what the app's list takes each tick, so that its work
     // goes with what changed, not with the session's length. A track ended more than window_s + variant_s ago lets its spans go
-    // (prune), as an unreported candidate's readings go.
-    std::vector<std::pair<std::uint32_t, std::vector<CallSpan>>> take_span_changes();
+    // (prune), as an unreported candidate's readings go, and a live track its spans older than half an hour (kSpanHorizonS): a track's
+    // spans given at a change are those it still holds.
+    struct SpanChange {
+        std::uint32_t track_id = 0;
+        double from_s = 0;  // s of stream: the spans given are all the track's that end at or after this (older ones the stage let go)
+        std::vector<CallSpan> spans;
+    };
+    std::vector<SpanChange> take_span_changes();
     // The spans held, reported or not (for tests: they do not grow with the session).
     std::size_t spans_held() const;
 
@@ -841,6 +847,9 @@ private:
     std::unordered_map<std::uint32_t, std::vector<std::pair<std::string, CallSpan>>> track_spans_;  // the given spans by track, with their bases
     std::set<std::uint32_t> span_changed_;                    // tracks whose given spans changed since the last take
     std::unordered_map<std::uint32_t, double> track_ended_s_;  // ended tracks with spans: when they ended, s of stream
+    // s: a live track's spans older than this go (prune); about a row's 4 000 symbols at 2.5 a second (27 min). Heuristic.
+    static constexpr double kSpanHorizonS = 1800.0;
+    double last_prune_spans_s_ = -1e300;  // s of stream: the last prune, which let go the spans ending before it less kSpanHorizonS
     std::set<std::string> spans_pending_;  // bases with a reading since the last take
     std::uint64_t taken_version_ = static_cast<std::uint64_t>(-1);  // version_ at the last take: the rows then
     void ungive_spans(const std::string& base);  // a base's given spans leave their tracks

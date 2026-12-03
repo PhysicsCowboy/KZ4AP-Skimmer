@@ -1437,7 +1437,7 @@ void MainWindow::on_tick() {
     if (calls) {
         for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { calls->apply(event); }, update);
         // The text shown reads each reported call as that call, one whole word (the owner, 2026-12-02): the tracks whose spans changed.
-        for (auto& [track, spans] : calls->take_span_changes()) table.set_call_spans_of(track, std::move(spans));
+        for (auto& c : calls->take_span_changes()) table.set_call_spans_of(c.track_id, c.from_s, std::move(c.spans));
         // The spots take their levels and speeds from the same events (counted in the stage's CPU).
         if (spot_source_)
             for (const TrackUpdate& update : batch.updates) std::visit([&](const auto& event) { spot_source_->apply(event); }, update);
@@ -1448,7 +1448,7 @@ void MainWindow::on_tick() {
     const bool ended = status.state == StreamStatus::State::Finished || status.state == StreamStatus::State::Failed;
     if (calls && ended && !stream_ended_) {
         calls->finish();
-        for (auto& [track, spans] : calls->take_span_changes()) table.set_call_spans_of(track, std::move(spans));
+        for (auto& c : calls->take_span_changes()) table.set_call_spans_of(c.track_id, c.from_s, std::move(c.spans));
     }
     if (calls) call_stage_cpu_s_ += thread_cpu_precise_seconds() - stage_from_s;
     if (ended && !stream_ended_) {

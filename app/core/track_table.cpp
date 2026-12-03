@@ -65,11 +65,11 @@ void shown(const TrackRow& row, std::size_t first, Add add) {
         for (std::size_t i = first; i < row.symbols.size(); ++i) rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
         return;
     }
-    const callsign::CallWordEdits& e = *row.call_edits();
+    const callsign::CallWordEdits& e = *row.call_edits(first);  // indexed from `first`
     bool after_space = true;
     for (std::size_t i = first; i < row.symbols.size(); ++i) {
-        if (e.drop[i]) continue;
-        if (e.space_before[i] && !after_space && i > first) rule.feed(" ", false, TrackRow::kAdded);
+        if (e.drop[i - first]) continue;
+        if (e.space_before[i - first] && !after_space && i > first) rule.feed(" ", false, TrackRow::kAdded);
         rule.feed(row.symbols[i], i < row.left_out.size() && row.left_out[i], i);
         after_space = row.symbols[i] == " ";
     }
@@ -472,19 +472,42 @@ std::optional<std::size_t> TrackTable::row_of(std::uint32_t id) const {
 
 void TrackTable::restore_order() { std::sort(rows_.begin(), rows_.end(), lower); }
 
-const callsign::CallWordEdits* TrackRow::call_edits() const {
+const callsign::CallWordEdits* TrackRow::call_edits(std::size_t from) const {
     if (call_spans.empty()) return nullptr;
-    if (edits_revision != revision || edits_size != symbols.size()) {
-        edits = callsign::call_word_edits(symbols, starts, ends, call_spans);
+    from = std::min(from, symbols.size());
+    if (edits_revision != revision || edits_size != symbols.size() || edits_from != from) {
+        // A call shown at the tail's first symbols may begin a little before it: 64 symbols of context (heuristic, past the longest
+        // call and its spaces). Only the spans that end at or after that context's first timed symbol, found by bisection.
+        const std::size_t lo = from > 64 ? from - 64 : 0;
+        double t_lo = 0.0;
+        for (std::size_t i = lo; i < symbols.size(); ++i)
+            if (starts[i] > 0.0 || ends[i] > 0.0) {
+                t_lo = starts[i];
+                break;
+            }
+        const auto first = std::lower_bound(call_spans.begin(), call_spans.end(), t_lo - 1.0,
+                                            [](const callsign::CallSpan& s, double t) { return s.end_s < t; });
+        const std::span<const callsign::CallSpan> reaching(call_spans.data() + (first - call_spans.begin()), static_cast<std::size_t>(call_spans.end() - first));
+        const std::size_t n = symbols.size() - lo;
+        const callsign::CallWordEdits sub = callsign::call_word_edits(std::span<const std::string>(symbols).subspan(lo, n),
+                                                                      std::span<const double>(starts).subspan(lo, n),
+                                                                      std::span<const double>(ends).subspan(lo, n), reaching);
+        // Indexed from `from`.
+        edits.drop.assign(sub.drop.begin() + static_cast<std::ptrdiff_t>(from - lo), sub.drop.end());
+        edits.space_before.assign(sub.space_before.begin() + static_cast<std::ptrdiff_t>(from - lo), sub.space_before.end());
+        edits.applied = sub.applied;
+        edits.skipped = sub.skipped;
         edits_revision = revision;
         edits_size = symbols.size();
+        edits_from = from;
     }
     return &edits;
 }
 
-void TrackTable::set_call_spans_of(std::uint32_t track_id, std::vector<callsign::CallSpan> spans) {
+void TrackTable::set_call_spans_of(std::uint32_t track_id, double from_s, std::vector<callsign::CallSpan> spans) {
     // The row holding the track: listed or hidden (live or lately ended), else the latest retired one (kept for --report and
-    // --decoded). Its spans of other tracks stay; its revision moves, so the list repaints it once.
+    // --decoded). Its spans of other tracks stay, and this track's that end before from_s (the stage let them go); its revision moves,
+    // so the list repaints it once.
     const auto holds = [&](const TrackRow& r) { return std::find(r.track_ids.begin(), r.track_ids.end(), track_id) != r.track_ids.end(); };
     TrackRow* row = nullptr;
     for (std::vector<TrackRow>* rows : {&rows_, &hidden_})
@@ -500,8 +523,10 @@ void TrackTable::set_call_spans_of(std::uint32_t track_id, std::vector<callsign:
             row = at->second.first == 0 ? &retired_[at->second.second] : &retired_hidden_[at->second.second];
     }
     if (row == nullptr) return;
-    std::erase_if(row->call_spans, [&](const callsign::CallSpan& s) { return s.track_id == track_id; });
+    std::erase_if(row->call_spans, [&](const callsign::CallSpan& s) { return s.track_id == track_id && s.end_s >= from_s; });
     for (callsign::CallSpan& s : spans) row->call_spans.push_back(std::move(s));
+    std::stable_sort(row->call_spans.begin(), row->call_spans.end(),
+                     [](const callsign::CallSpan& a, const callsign::CallSpan& b) { return a.end_s < b.end_s; });
     ++row->revision;
 }
 

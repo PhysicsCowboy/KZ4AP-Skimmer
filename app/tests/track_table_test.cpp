@@ -704,18 +704,21 @@ TEST(TrackTable, ARowShowsEachReportedCallAsOneWholeWord) {
     EXPECT_EQ(row.text(), "CQ K3XYE K");
     const std::uint64_t before = row.revision;
     // K3XY: symbols 3 to 6, from the start of K to the end of Y
-    table.set_call_spans_of(1, {kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
+    table.set_call_spans_of(1, -1e300, {kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
     EXPECT_EQ(row.text(), "CQ K3XY E K");
     EXPECT_NE(row.revision, before);
     // Another track's spans do not touch it; its own given again (the stage gives a track's spans whole) replace what it had.
     const std::uint64_t now = row.revision;
-    table.set_call_spans_of(2, {kz4ap::callsign::CallSpan{2, 0.0, 9.0, "W1AW"}});
+    table.set_call_spans_of(2, -1e300, {kz4ap::callsign::CallSpan{2, 0.0, 9.0, "W1AW"}});
     EXPECT_EQ(row.revision, now);
-    table.set_call_spans_of(1, {kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
+    table.set_call_spans_of(1, -1e300, {kz4ap::callsign::CallSpan{1, chars[3].start_s, chars[6].end_s, "K3XY"}});
     EXPECT_EQ(row.call_spans.size(), 1u);
     EXPECT_EQ(row.text(), "CQ K3XY E K");
+    // Spans the stage let go (from_s past them) stay on the row: --decoded's whole row keeps them.
+    table.set_call_spans_of(1, chars[6].end_s + 1.0, {});
+    EXPECT_EQ(row.text(), "CQ K3XY E K");
     // None left (the call taken back): the text as the decoder sent it.
-    table.set_call_spans_of(1, {});
+    table.set_call_spans_of(1, -1e300, {});
     EXPECT_EQ(row.text(), "CQ K3XYE K");
 }
 
@@ -742,7 +745,7 @@ TEST(TrackTable, TheDecodedFileShowsACallInARowsStoredHeadWhole) {
     }
     const TrackRow& row = table.rows()[0];
     ASSERT_GT(row.stored.size(), head.size());
-    table.set_call_spans_of(1, {kz4ap::callsign::CallSpan{1, head[3].start_s, head[8].end_s, "K1ABC"}});
+    table.set_call_spans_of(1, -1e300, {kz4ap::callsign::CallSpan{1, head[3].start_s, head[8].end_s, "K1ABC"}});
     std::string whole;
     for (const TrackRow::Timed& s : row.whole_shown()) whole += s.text;
     EXPECT_EQ(whole.substr(0, 13), "DE K1ABC K E ");
