@@ -151,12 +151,26 @@ Score score(const std::vector<LabeledSignal>& labels, const std::vector<DecodedT
                 if (t.id == li + 1 && !used.count(t.id)) best = &t;
             }
         } else {
+            // Among the tracks within the tolerance whose text holds at least half the most letters any of them holds (spaces not
+            // counted), the one nearest the label's frequency (word-gap-2). Before, the longest text with its spaces won: a keyed
+            // neighbor 40 Hz off whose junk held about as many letters won or lost by how many word spaces it was read with.
+            const auto letters = [](const DecodedTrack& t) {
+                const std::string text = normalize_text(t.text);
+                return static_cast<std::size_t>(std::count_if(text.begin(), text.end(), [](char c) { return c != ' '; }));
+            };
+            const auto near = [&](const DecodedTrack& t) {
+                return !used.count(t.id) && std::abs(t.freq_hz - label.freq_offset_hz) <= match_tolerance_hz;
+            };
+            std::size_t most = 0;
+            for (const auto& t : tracks)
+                if (near(t)) most = std::max(most, letters(t));
             for (const auto& t : tracks) {
-                if (used.count(t.id) || std::abs(t.freq_hz - label.freq_offset_hz) > match_tolerance_hz) continue;
-                const std::size_t len = normalize_text(t.text).size();
-                if (!best || len > best_len ||
-                    (len == best_len && std::abs(t.freq_hz - label.freq_offset_hz) <
-                                            std::abs(best->freq_hz - label.freq_offset_hz))) {
+                if (!near(t)) continue;
+                const std::size_t len = letters(t);
+                if (2 * len < most) continue;
+                const double off = std::abs(t.freq_hz - label.freq_offset_hz);
+                const double best_off = best ? std::abs(best->freq_hz - label.freq_offset_hz) : 0.0;
+                if (!best || off < best_off || (off == best_off && len > best_len)) {
                     best = &t;
                     best_len = len;
                 }

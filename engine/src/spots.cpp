@@ -108,6 +108,10 @@ void SpotSource::apply(const TrackEvent& event) {
 }
 
 void SpotSource::apply(const DecodedTextEvent& event) {
+    // As the call stage (CallSearch::apply): the text as the search spaced it where the decoder gives it, and an event that changed only
+    // the word spaces read again for what is shown is no news (word-gap-2).
+    const std::vector<DecodedSymbol>& chars = event.has_search_text ? event.search_chars : event.chars;
+    if (event.has_search_text && chars.empty() && event.search_corrections.empty()) return;
     const auto it = tracks_.find(event.track_id);
     if (it == tracks_.end()) return;
     TrackInfo& info = it->second;
@@ -115,7 +119,7 @@ void SpotSource::apply(const DecodedTextEvent& event) {
     if (event.wpm > 0.0f) info.wpm = event.wpm;
     // Its time: its newest symbol's end, or the clock for an event of corrections only.
     double t_s = now_s_;
-    if (!event.chars.empty()) t_s = std::max(t_s, event.chars.back().end_s);
+    if (!chars.empty()) t_s = std::max(t_s, chars.back().end_s);
     if (std::isfinite(event.snr_500_db)) info.levels.emplace_back(t_s, static_cast<double>(event.snr_500_db));
     while (!info.levels.empty() && info.levels.front().first < t_s - config_.level_window_s) info.levels.pop_front();
 }

@@ -54,7 +54,20 @@ struct DecodeUpdate {
     float wpm = 0;
     float confidence = 0;  // running average of recent character probabilities
     std::optional<double> freq_offset_hz;  // the station's offset from its channel's center, Hz, if the decoder tracks it
+    // The same channel's text as its search spaced it, for the call stage, from a decoder that reads the word spaces again for what is
+    // shown (the segmental decoder, SegmentalConfig::word_space; word-gap-2): its own list, indexed from 0 as chars and corrections
+    // are. has_search_text false: the call stage reads chars and corrections.
+    bool has_search_text = false;
+    std::vector<DecodedSymbol> search_chars;
+    std::vector<TextCorrection> search_corrections;
 };
+
+// The part of an update that changes the list Decoder::published_symbols() holds: the search's list where the decoder sends one
+// (has_search_text), else the update's own. What the engine's track judge is told of (word-gap-2).
+inline const std::vector<DecodedSymbol>& published_chars(const DecodeUpdate& u) { return u.has_search_text ? u.search_chars : u.chars; }
+inline const std::vector<TextCorrection>& published_corrections(const DecodeUpdate& u) {
+    return u.has_search_text ? u.search_corrections : u.corrections;
+}
 
 // A decoder's running evidence, nats, summed from the channel's start, each against key-up throughout at the channel's noise
 // (a sample of key-up scores 0): what the engine reads to decide whether a track holds keyed Morse (track_evidence.hpp).

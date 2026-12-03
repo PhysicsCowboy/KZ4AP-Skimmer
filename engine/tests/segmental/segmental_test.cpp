@@ -3054,3 +3054,98 @@ TEST(SegmentalSteady, TheJudgeOnTheFadingRegimeLeavesTheTextAndMovesOnlyTheJudge
                 1e-9 * std::fabs(ends[0].morse_nats) + 1e-9);
     EXPECT_NE(ends[1].free_key_nats, ends[0].free_key_nats);
 }
+
+TEST(SegmentalWordSpaces, TheSearchsListWithTheReaderIsTheTextWithoutIt) {
+    // word-gap-2: with the word spaces read again for what is shown, the decoder also sends its list as the search spaced it, which the
+    // call stage, the spots and the track judge read. That list is the decoder's text with the reader off, symbol for symbol and time
+    // for time; published_symbols() is it at every update (what the judge reads and is told the corrections of); and the shown list
+    // has the same letters. A wide-spacing sender (letter gaps 3 to 6 dots, word gaps 11), whom the reader spaces otherwise.
+    const int dot = 45;  // 30 ms at 1 500 samples/s: 40 WPM
+    const std::vector<int> letter_gaps = {3, 6, 4, 5, 3, 6, 3, 4};
+    Keyed keyed;
+    keyed.add(0, 300);
+    std::size_t g = 0;
+    bool first_word = true;
+    for (const std::string w : {"HAM", "BUT", "ENJOY", "SOUNDING", "CQ", "DE", "K1ABC", "K1ABC", "K", "TNX", "FER", "CALL"}) {
+        if (!first_word) keyed.add(0, 11 * dot);
+        first_word = false;
+        for (std::size_t c = 0; c < w.size(); ++c) {
+            if (c > 0) keyed.add(0, letter_gaps[g++ % letter_gaps.size()] * dot);
+            const std::string_view pattern = kz4ap::morse::encode(std::string(1, w[c]));
+            for (std::size_t e = 0; e < pattern.size(); ++e) {
+                if (e > 0) keyed.add(0, dot);
+                keyed.add(1, pattern[e] == '-' ? 3 * dot : dot);
+            }
+        }
+    }
+    keyed.add(0, 1500);
+    const double n0_fs2_per_hz = 0.02 * 0.02 / 48000.0;
+    const double amplitude = std::sqrt(std::pow(10.0, 20.0 / 10.0) * n0_fs2_per_hz * 500.0);  // +20 dB S500
+    struct Run {
+        std::vector<DecodedSymbol> shown, search;
+        bool published_matched = true;
+        bool has_search_text = false;
+    };
+    const auto apply = [](std::vector<DecodedSymbol>& list, const std::vector<DecodedSymbol>& chars, const std::vector<TextCorrection>& corrections) {
+        list.insert(list.end(), chars.begin(), chars.end());
+        for (const TextCorrection& c : corrections) {
+            list.resize(std::min(list.size(), c.from_index));
+            list.insert(list.end(), c.chars.begin(), c.chars.end());
+        }
+    };
+    const auto decode = [&](int mode) {
+        SegmentalConfig config;
+        config.word_space.mode = mode;
+        auto shared = std::make_shared<const SegmentalShared>(config, ChannelizerConfig{48000, 2048, 64, 150.0});
+        SegmentalDecoder decoder(1500.0, shared);
+        decoder.set_noise_density_fs2_per_hz(n0_fs2_per_hz);
+        std::mt19937 rng(11);
+        std::normal_distribution<double> draw(0.0, std::sqrt(n0_fs2_per_hz * 1500.0 / 2.0));
+        Run run;
+        std::vector<DecodedSymbol> published;  // what published_chars and published_corrections build
+        const auto take = [&](const DecodeUpdate& u) {
+            run.has_search_text = run.has_search_text || u.has_search_text;
+            apply(run.shown, u.chars, u.corrections);
+            apply(run.search, u.search_chars, u.search_corrections);
+            apply(published, published_chars(u), published_corrections(u));
+            const std::span<const std::string> now = decoder.published_symbols();
+            bool same = now.size() == published.size();
+            for (std::size_t i = 0; same && i < now.size(); ++i) same = now[i] == published[i].text;
+            run.published_matched = run.published_matched && same;
+        };
+        std::vector<Sample> block;
+        for (std::size_t k = 0; k < keyed.key.size();) {
+            block.clear();
+            const std::size_t first = k;
+            for (; k < keyed.key.size() && block.size() < 32; ++k)
+                block.emplace_back(static_cast<float>(amplitude * keyed.key[k] + draw(rng)), static_cast<float>(draw(rng)));
+            take(decoder.process(block, static_cast<double>(first) / 1500.0));
+        }
+        take(decoder.flush());
+        return run;
+    };
+    const Run off = decode(0), on = decode(1);
+    const auto text = [](const std::vector<DecodedSymbol>& list) {
+        std::string t;
+        for (const DecodedSymbol& s : list) t += s.text;
+        return t;
+    };
+    const auto letters = [&](const std::vector<DecodedSymbol>& list) {
+        std::string t;
+        for (const DecodedSymbol& s : list)
+            if (s.text != " ") t += s.text;
+        return t;
+    };
+    EXPECT_FALSE(off.has_search_text);
+    ASSERT_TRUE(on.has_search_text);
+    ASSERT_EQ(on.search.size(), off.shown.size()) << text(on.search) << "\n" << text(off.shown);
+    for (std::size_t i = 0; i < on.search.size(); ++i) {
+        EXPECT_EQ(on.search[i].text, off.shown[i].text) << i;
+        EXPECT_EQ(on.search[i].start_s, off.shown[i].start_s) << i;
+        EXPECT_EQ(on.search[i].end_s, off.shown[i].end_s) << i;
+    }
+    EXPECT_TRUE(on.published_matched);
+    EXPECT_TRUE(off.published_matched);
+    EXPECT_EQ(letters(on.shown), letters(off.shown));
+    EXPECT_NE(text(on.shown), text(off.shown)) << "the reader read no space otherwise: the test does not reach the second list";
+}

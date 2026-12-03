@@ -469,7 +469,8 @@ void Engine::replay_channel(std::uint32_t id, Channel& channel, std::size_t bloc
             const double heard = channel.decoder->block_envelope_fs2();
             if (heard >= 0.0) channel.heard.push(past[i].block.first_index / block_samples_, static_cast<float>(heard));
         }
-        if (!update.chars.empty() || !update.corrections.empty()) channel.replayed.push_back(std::move(update));
+        if (!update.chars.empty() || !update.corrections.empty() || !update.search_chars.empty() || !update.search_corrections.empty())
+            channel.replayed.push_back(std::move(update));
     }
 }
 
@@ -536,7 +537,8 @@ DecodeUpdate Engine::decode_block(std::uint32_t id, Channel& channel, const Chan
     channel.filter_s += filtered - started;
     channel.decoder_s += decoded - filtered;
     (past != nullptr ? channel.replayed_samples : channel.block_samples) += s.size();
-    for (const TextCorrection& correction : update.corrections) channel.judge.text_changed_from(correction.from_index);
+    // The judge reads published_symbols(): with a second list (DecodeUpdate::has_search_text) that list's corrections index it.
+    for (const TextCorrection& correction : published_corrections(update)) channel.judge.text_changed_from(correction.from_index);
     // Matched mode: the decoder re-centers on the carrier; report the station there. Bank: the anchor.
     if (update.freq_offset_hz) channel.track.freq_hz = center_hz + *update.freq_offset_hz;
     return update;
@@ -685,7 +687,9 @@ void Engine::close_channel(std::uint32_t id, TrackEnd end) {
 }
 
 void Engine::attribute(std::uint32_t id, DecodeUpdate& update) const {
-    if (heard_blocks_ == 0 || (update.chars.empty() && update.corrections.empty())) return;
+    if (heard_blocks_ == 0 ||
+        (update.chars.empty() && update.corrections.empty() && update.search_chars.empty() && update.search_corrections.empty()))
+        return;
     const Channel& w = channels_.at(id);
     if (w.heard.size() == 0 || !(w.envelope_noise_fs2 > 0.0)) return;  // an unknown hiss: no own power, nothing attributed
     // The neighbors that may own a symbol: within the radius, and reading Morse themselves, so that their own rows show the text.
@@ -729,15 +733,23 @@ void Engine::attribute(std::uint32_t id, DecodeUpdate& update) const {
     for (DecodedSymbol& symbol : update.chars) symbol.heard_from = heard_from(symbol);
     for (TextCorrection& correction : update.corrections)
         for (DecodedSymbol& symbol : correction.chars) symbol.heard_from = heard_from(symbol);
+    for (DecodedSymbol& symbol : update.search_chars) symbol.heard_from = heard_from(symbol);
+    for (TextCorrection& correction : update.search_corrections)
+        for (DecodedSymbol& symbol : correction.chars) symbol.heard_from = heard_from(symbol);
 }
 
 void Engine::publish_update(std::uint32_t id, DecodeUpdate&& update) {
-    if (update.chars.empty() && update.corrections.empty()) return;  // Envelope and Matched: corrections always empty
+    // Envelope and Matched: corrections always empty. The search's own text (word-gap-2) may change where the shown text does not.
+    if (update.chars.empty() && update.corrections.empty() && update.search_chars.empty() && update.search_corrections.empty()) return;
     attribute(id, update);
     const auto& channel = channels_.at(id);
     const double snr_db = spots::snr_in_500_hz_db(channel.track.snr_db, detector_noise_bandwidth_hz_);
-    bus_.publish(Event{DecodedTextEvent{id, channel.track.freq_hz, std::move(update.chars), update.wpm, update.confidence,
-                                        std::move(update.corrections), static_cast<float>(snr_db)}});
+    DecodedTextEvent event{id, channel.track.freq_hz, std::move(update.chars), update.wpm, update.confidence,
+                           std::move(update.corrections), static_cast<float>(snr_db)};
+    event.has_search_text = update.has_search_text;
+    event.search_chars = std::move(update.search_chars);
+    event.search_corrections = std::move(update.search_corrections);
+    bus_.publish(Event{std::move(event)});
 }
 
 }  // namespace kz4ap
