@@ -534,6 +534,7 @@ struct Search::Impl {
     std::array<std::array<double, kEdgeCount - 1>, 2> short_correction{};
 
     bool spacing_on = false;
+    bool unproven = false;  // Search::set_unproven
     bool tail_seen = false;  // the channel's tail has been on at a boundary searched (weak-fist-1)
     // Whether an element of this base may open in this state at j (SegmentalConfig::open_spacing_dots); if so, it is noted.
     static bool may_open(LastOpened& last, int spacing, double base, std::int64_t j) {
@@ -706,7 +707,9 @@ struct Search::Impl {
     // of the scores, bracketing q's place in it with a margin; one pass counts the scores under lo and gathers those in
     // [lo, hi]; if q falls among the gathered, it is their (q - under)-th smallest, by std::nth_element over them alone. Else,
     // or with a NaN among the scores, std::nth_element over all as before. The same value either way, for less CPU.
-    double ceiling_score(std::size_t ceiling) {
+    // above: set to how many of the scores stand above the value returned (cpu-4: counted here, from the bracket's own counts, in place
+    // of two passes over all the scores after).
+    double ceiling_score(std::size_t ceiling, std::size_t& above) {
         const std::size_t count = gap_partial.size() + mark_partial.size();
         const std::size_t q = count - ceiling;
         const auto score_at = [&](std::size_t i) { return i < gap_partial.size() ? gap_partial[i] : mark_partial[i - gap_partial.size()]; };
@@ -740,7 +743,12 @@ struct Search::Impl {
                 if (unordered == 0 && q >= under && q - under < gathered) {
                     const auto nth = above_ceiling.begin() + static_cast<std::ptrdiff_t>(q - under);
                     std::nth_element(above_ceiling.begin(), nth, above_ceiling.end());
-                    return *nth;
+                    // Those above hi stand above it; of the gathered, those after nth that are larger.
+                    const double value = *nth;
+                    std::size_t larger = 0;
+                    for (auto it = nth + 1; it != above_ceiling.end(); ++it) larger += static_cast<std::size_t>(*it > value);
+                    above = count - under - gathered + larger;
+                    return value;
                 }
             }
         }
@@ -748,7 +756,11 @@ struct Search::Impl {
         above_ceiling.insert(above_ceiling.end(), mark_partial.begin(), mark_partial.end());
         const auto last_kept = above_ceiling.begin() + static_cast<std::ptrdiff_t>(ceiling) - 1;
         std::nth_element(above_ceiling.begin(), last_kept, above_ceiling.end(), std::greater<double>());
-        return *last_kept;
+        const double value = *last_kept;
+        const auto larger = [value](double p) { return p > value; };
+        above = static_cast<std::size_t>(std::count_if(gap_partial.begin(), gap_partial.end(), larger)) +
+                static_cast<std::size_t>(std::count_if(mark_partial.begin(), mark_partial.end(), larger));
+        return value;
     }
 
     // A letter or word gap that moves the stretch one step (farnsworth-1): its length read at the neighbor's tables, offered where
@@ -893,10 +905,15 @@ void Search::Impl::boundary(std::int64_t j) {
                     offer(mark_table, mark_second, mark_touched, letter_slot, letter - word_gap_cost + end_cost(wg, length), index, kEndWord, stamp);
                 // A change of spacing (farnsworth-1), off the hot path: only where the story has a letter or word end of its own,
                 // which the local test reads against (review of farnsworth-1, M1). Never true with the change off (an empty range).
-                if (length >= row.change_lo && length <= row.change_hi)
-                    offer_changes(next_fist, index, length, letter,
-                                  std::max(letter_ends ? -letter_gap_cost + end_cost(lg, length) : -kInf,
-                                           word_ends ? -word_gap_cost + end_cost(wg, length) : -kInf), stamp);
+                if (length >= row.change_lo && length <= row.change_hi) {
+                    const double own_best = std::max(letter_ends ? -letter_gap_cost + end_cost(lg, length) : -kInf,
+                                                     word_ends ? -word_gap_cost + end_cost(wg, length) : -kInf);
+                    // offer_changes' own first tests, here, so that the call is made only where a change can be offered: most
+                    // calls returned at once (cpu-4; the same tests, so the same offers).
+                    if (std::isfinite(own_best) &&
+                        own_best + config.gap_stretch_change_min_gain_nats <= model.change(next_fist).change_peak)
+                        offer_changes(next_fist, index, length, letter, own_best, stamp);
+                }
             }
         }
         gap_partial[static_cast<std::size_t>(index)] = score;
@@ -1252,7 +1269,8 @@ void Search::Impl::boundary(std::int64_t j) {
     marks.insert(marks.end(), opened_marks.begin(), opened_marks.end());
 
     // The ceiling, on what stands: the new ones count at their own partial scores.
-    const std::size_t ceiling = static_cast<std::size_t>(config.ceiling);
+    const std::size_t ceiling = static_cast<std::size_t>(unproven && config.unproven_ceiling > 0 ? std::min(config.ceiling, config.unproven_ceiling)
+                                                                                                 : config.ceiling);
     if (gaps.size() + marks.size() > ceiling) {
         gap_partial.resize(gaps.size());
         for (std::size_t i = kept_gaps; i < gaps.size(); ++i) gap_partial[i] = gaps[i].base + gap_reach_new + tail_reach_new;
@@ -1265,10 +1283,9 @@ void Search::Impl::boundary(std::int64_t j) {
                 if (marks[i].kind == kMark && model.row(marks[i].speed).stretched) mark_partial[i] += config.ceiling_stretch_bonus_nats;
         }
         // The ceiling's best stand, the earlier of a tie first, gaps before marks: the ceiling-th score over plain doubles, then one pass.
-        const double lowest = ceiling_score(ceiling);
-        const auto above = [lowest](double p) { return p > lowest; };
-        std::size_t ties_left = ceiling - static_cast<std::size_t>(std::count_if(gap_partial.begin(), gap_partial.end(), above)) -
-                                static_cast<std::size_t>(std::count_if(mark_partial.begin(), mark_partial.end(), above));
+        std::size_t above = 0;
+        const double lowest = ceiling_score(ceiling, above);
+        std::size_t ties_left = ceiling - above;
         const auto keep_best = [&](std::vector<Element>& elements, const std::vector<double>& scores) {
             std::size_t out = 0;
             for (std::size_t i = 0; i < elements.size(); ++i) {
@@ -1319,6 +1336,8 @@ void Search::advance() {
     const std::int64_t last = s.sums.committed() - kHorizon - 1;
     while (s.next <= last) s.boundary(s.next++);
 }
+
+void Search::set_unproven(bool unproven) { impl_->unproven = unproven; }
 
 void Search::note_sample_time(std::int64_t m, double t_s) {
     impl_->breaks.emplace_back(m, t_s);

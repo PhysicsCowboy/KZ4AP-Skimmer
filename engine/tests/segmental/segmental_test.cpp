@@ -66,6 +66,25 @@ TEST(SegmentalFastMath, TwoAtATimeIsExpNegBitForBit) {
     }
 }
 
+#if KZ4AP_FAST_SSE2
+// cpu-4: the two-at-a-time ln_i0 (SSE2) gives ln_i0's value bit for bit, below and past 32 (the asymptotic form), each lane alone
+// and with the other on the other side of 32.
+TEST(SegmentalFastMath, TwoAtATimeIsLnI0BitForBit) {
+    std::vector<double> x;
+    for (double v = 0.0; v < 40.0; v += 0.000913) x.push_back(v);
+    for (const double extra : {31.999999999, 32.0, 32.000000001, 1e3, 1e7, 1.0 / 64.0, 2047.0 / 64.0}) x.push_back(extra);
+    for (std::size_t i = 0; i + 1 < x.size(); ++i) {
+        for (const std::size_t j : {i + 1, x.size() - 1 - i}) {
+            alignas(16) double out[2];
+            _mm_store_pd(out, fast::ln_i0_2(_mm_set_pd(x[j], x[i])));
+            const double a = fast::ln_i0(x[i]), b = fast::ln_i0(x[j]);
+            ASSERT_EQ(std::memcmp(&out[0], &a, sizeof(double)), 0) << x[i];
+            ASSERT_EQ(std::memcmp(&out[1], &b, sizeof(double)), 0) << x[j];
+        }
+    }
+}
+#endif
+
 TEST(RunningSums, ScoreAnIntervalByOneSubtraction) {
     std::mt19937 rng(1);
     std::normal_distribution<double> value(0.0, 5.0);
@@ -1174,6 +1193,30 @@ TEST(SegmentalSearch, RespectsTheCeiling) {
     Search search(config, model, sums);
     feed(keyed_text("CQ", 18, 100, 300), 1.0, sums, &search);
     EXPECT_LE(search.stats().largest_live, 20);
+}
+
+TEST(SegmentalSearch, TakesTheUnprovenCeilingWhileUnproven) {
+    // unproven_ceiling (a variant): the lower ceiling while the track is unproven, the configured one before and after.
+    SegmentalConfig config = small_config();
+    config.ceiling = 40;
+    config.unproven_ceiling = 20;
+    config.beam_nats = 1000.0;
+    const ModelTables model(config);
+    RunningSums proven_sums, unproven_sums;
+    Search proven(config, model, proven_sums), unproven(config, model, unproven_sums);
+    unproven.set_unproven(true);
+    feed(keyed_text("CQ", 18, 100, 300), 1.0, proven_sums, &proven);
+    feed(keyed_text("CQ", 18, 100, 300), 1.0, unproven_sums, &unproven);
+    EXPECT_GT(proven.stats().largest_live, 20);
+    EXPECT_LE(proven.stats().largest_live, 40);
+    EXPECT_LE(unproven.stats().largest_live, 20);
+    // 0 leaves the ceiling as it is, unproven or not.
+    config.unproven_ceiling = 0;
+    RunningSums off_sums;
+    Search off(config, model, off_sums);
+    off.set_unproven(true);
+    feed(keyed_text("CQ", 18, 100, 300), 1.0, off_sums, &off);
+    EXPECT_EQ(off.stats().largest_live, proven.stats().largest_live);
 }
 
 TEST(SegmentalSearch, MergesOnSpeedNodeAndKindAtAnEdge) {

@@ -326,6 +326,7 @@ private:
         std::size_t block_samples = 0;
         TrackJudge judge;
         double next_judged_s = 0;  // s of stream
+        bool told_proven = false;  // the decoder has been told the judge proved the track (Decoder::set_track_proven)
         bool replay_waiting = false;  // opened, its replay not yet started: it decodes nothing
         bool replay_now = false;      // its turn has come: this block's job starts with the replay
         std::uint64_t replay_wait_blocks = 0;

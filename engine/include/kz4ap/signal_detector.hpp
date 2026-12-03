@@ -3,6 +3,7 @@
 #include "kz4ap/spectrum.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -155,11 +156,12 @@ private:
 
     float db_at(int bin) const;  // the average's level at a bin, dB re 1 FS^2 (dBFS)
     // The floor at a bin, dB re 1 FS^2: the per-bin floor (set_floor_fs2) where one is set, else `median_db`.
+    // Its decibels are taken at the bins read, not at every bin when the floor is set (cpu-4: the same expression, so the same value).
     float floor_at(int bin, float median_db) const {
-        return bin_floor_db_.empty() ? median_db : bin_floor_db_[static_cast<std::size_t>(bin)];
+        return bin_floor_fs2_.empty() ? median_db
+                                      : static_cast<float>(10.0 * std::log10(bin_floor_fs2_[static_cast<std::size_t>(bin)] + 1e-30));
     }
-    std::vector<float> bin_floor_db_;  // set_floor_fs2's, dB re 1 FS^2 per bin; empty for the median
-    std::vector<double> bin_floor_fs2_;
+    std::vector<double> bin_floor_fs2_;  // set_floor_fs2's, FS^2 per bin; empty for the median
     double refined_freq(int bin) const;
     bool is_peak(int i) const;
     void follow_peaks(float floor_db);

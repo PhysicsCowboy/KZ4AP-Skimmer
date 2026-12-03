@@ -561,6 +561,10 @@ void apply_segmental_setting(segmental::SegmentalConfig& config, const std::stri
         config.ceiling = std::stoi(text);
         return;
     }
+    if (name == "unproven_ceiling") {
+        config.unproven_ceiling = std::stoi(text);
+        return;
+    }
     const std::pair<const char*, int*> int_fields[] = {
         {"error_sign_min_dits", &config.error_sign.min_dits},
         {"error_sign_max_dits", &config.error_sign.max_dits},

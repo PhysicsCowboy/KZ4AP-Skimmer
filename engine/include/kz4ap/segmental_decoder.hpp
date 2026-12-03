@@ -99,6 +99,8 @@ public:
     }
     double block_envelope_fs2() const override { return block_envelope_fs2_; }
     double block_noise_fs2() const override { return block_noise_fs2_; }
+    // Each stream's search takes SegmentalConfig::unproven_ceiling while the track is unproven (a variant, cpu-4).
+    void set_track_proven(bool proven) override;
 
     const segmental::SearchStats& stats() const { return streams_.front().search->stats(); }
     // The filter scale whose text goes out, and how many streams still run.
@@ -228,6 +230,7 @@ private:
     double n0_ = 0.0;
     bool started_ = false;
     bool flushed_ = false;
+    bool unproven_ = false;  // set_track_proven
     std::uint64_t next_index_ = 0;
     double first_s_ = 0.0;  // s of stream: the channel's first sample, a replay's included
     double block_envelope_fs2_ = -1.0;  // FS^2: the last block's mean e^2 at the leader's filter (block_envelope_fs2)

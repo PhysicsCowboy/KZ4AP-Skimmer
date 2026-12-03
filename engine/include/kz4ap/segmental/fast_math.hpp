@@ -100,4 +100,23 @@ inline double ln_i0(double x) {
     return x - kHalfLnTwoPi - 0.5 * log(x) + inverse * (0.125 + inverse * (0.0625 + inverse * (25.0 / 384.0)));
 }
 
+#if KZ4AP_FAST_SSE2
+// ln_i0 of two values at once (cpu-4): with both below 32, the table's interpolation lane by lane in ln_i0's operations and order, so
+// each lane is ln_i0's value bit for bit; otherwise (32 or more, or a NaN) ln_i0 itself on each.
+inline __m128d ln_i0_2(__m128d x) {
+    if (_mm_movemask_pd(_mm_cmplt_pd(x, _mm_set1_pd(32.0))) != 3) {
+        alignas(16) double v[2];
+        _mm_store_pd(v, x);
+        return _mm_set_pd(ln_i0(v[1]), ln_i0(v[0]));
+    }
+    const __m128d position = _mm_mul_pd(x, _mm_set1_pd(64.0));
+    const __m128i i = _mm_cvttpd_epi32(position);  // truncation, as the cast
+    const auto i0 = static_cast<unsigned>(_mm_cvtsi128_si32(i));
+    const auto i1 = static_cast<unsigned>(_mm_cvtsi128_si32(_mm_srli_si128(i, 4)));
+    const __m128d a = _mm_set_pd(tables.i0_rest[i1], tables.i0_rest[i0]);
+    const __m128d b = _mm_set_pd(tables.i0_rest[i1 + 1u], tables.i0_rest[i0 + 1u]);
+    return _mm_add_pd(_mm_add_pd(x, a), _mm_mul_pd(_mm_sub_pd(position, _mm_cvtepi32_pd(i)), _mm_sub_pd(b, a)));
+}
+#endif
+
 }  // namespace kz4ap::segmental::fast

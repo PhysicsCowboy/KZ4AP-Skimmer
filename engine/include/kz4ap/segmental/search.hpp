@@ -296,6 +296,9 @@ public:
 
     // Searches every boundary whose evidence has been committed.
     void advance();
+    // From the next boundary on, the ceiling is SegmentalConfig::unproven_ceiling (if above 0 and below the ceiling) while `unproven`,
+    // the configured ceiling otherwise (a variant, cpu-4).
+    void set_unproven(bool unproven);
     // The time of sample m (s): a stream's samples are consecutive unless it was told otherwise.
     void note_sample_time(std::int64_t m, double t_s);
 

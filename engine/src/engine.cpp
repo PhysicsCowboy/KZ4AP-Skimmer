@@ -581,6 +581,8 @@ void Engine::open_channel(const Track& track, int bin) {
     channel.track = track;
     channel.bin = bin;
     channel.decoder = std::move(decoder);
+    // A judged track starts unproven (TrackJudge::proven); an oracle channel is never judged.
+    if (config_.judge_tracks && !oracle_) channel.decoder->set_track_proven(false);
     channel.detector_freq_hz = track.freq_hz;
     channel.replay_waiting = replay_on_;
     channel.detector_snr_db = track.snr_db;
@@ -615,6 +617,10 @@ void Engine::judge_channels(std::uint64_t first_index) {
         if (!evidence) continue;
         const TrackJudge::Verdict verdict = channel.judge.update(*evidence, channel.decoder->published_symbols());
         if (verdict.retire) retiring_.emplace_back(entry->first, verdict);
+        if (!channel.told_proven && channel.judge.proven()) {
+            channel.decoder->set_track_proven(true);
+            channel.told_proven = true;
+        }
     }
     for (const auto& [id, verdict] : retiring_) {
         detector_.retire(id, now_s, verdict.hold_s,

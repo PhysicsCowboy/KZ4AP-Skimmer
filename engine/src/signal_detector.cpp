@@ -121,7 +121,7 @@ DetectorUpdate SignalDetector::process(const SpectrumFrame& frame) {
     const double threshold_power = std::pow(10.0, (static_cast<double>(floor_db) + config_.threshold_db - 1e-3) / 10.0);
     const double threshold_ratio = std::pow(10.0, (config_.threshold_db - 1e-3) / 10.0);
     for (int i = band_first_; i <= band_last_; ++i) {
-        if (bin_floor_db_.empty()) {
+        if (bin_floor_fs2_.empty()) {
             if (average_[static_cast<std::size_t>(i)] + 1e-30 < threshold_power) continue;
         } else {
             const double floor_i = bin_floor_fs2_[static_cast<std::size_t>(i)];
@@ -209,9 +209,6 @@ void SignalDetector::set_floor_fs2(const std::vector<double>& floor_fs2) {
     if (!floor_fs2.empty() && floor_fs2.size() != static_cast<std::size_t>(config_.fft_size))
         throw std::invalid_argument("signal detector: a floor per bin needs fft_size values");
     bin_floor_fs2_ = floor_fs2;
-    bin_floor_db_.resize(floor_fs2.size());
-    for (std::size_t i = 0; i < floor_fs2.size(); ++i)
-        bin_floor_db_[i] = static_cast<float>(10.0 * std::log10(floor_fs2[i] + 1e-30));
 }
 
 void SignalDetector::retire(std::uint32_t id, double now_s, double hold_s, bool first_open) {
