@@ -1271,6 +1271,7 @@ void CallSearch::advance(double now_s) {
     if (second <= last_read_s_) return;
     last_read_s_ = second;
     for (auto& [id, track] : tracks_) read_track(track, false);
+    if (!pending_.empty()) end_holds(last_read_s_ - config_.settle_s, false);
     if (now_s_ - last_prune_s_ >= 30.0) {
         last_prune_s_ = now_s_;
         prune(now_s_);
@@ -1279,6 +1280,12 @@ void CallSearch::advance(double now_s) {
 
 void CallSearch::finish() {
     for (auto& [id, track] : tracks_) read_track(track, true);
+    // The holds still running: each judged on everything read, at the latest reading.
+    if (!pending_.empty()) {
+        double latest = last_read_s_ - config_.settle_s;
+        for (const auto& [base, c] : candidates_) latest = std::max(latest, c.last_s);
+        end_holds(latest, true);
+    }
 }
 
 void CallSearch::read_track(TrackText& t, bool all) {
@@ -1563,6 +1570,7 @@ bool CallSearch::contained(const Occurrence& o, const std::vector<const Candidat
 
 void CallSearch::withdraw_fragments(const Candidate& longer, const Occurrence* touched, double now_s) {
     if (config_.truncation_evidence == 0.0 || config_.pool_places == 0.0) return;
+    if (config_.final_reports != 0.0 && !withdrawal_log_) return;  // nothing leaves: weighed only for the withdrawal log
     std::vector<const Candidate*> by{&longer};
     for (std::size_t n = 3; n < longer.base.size(); ++n) {
         for (std::size_t a = 0; a + n <= longer.base.size(); ++a) {
@@ -1584,7 +1592,7 @@ void CallSearch::withdraw_fragments(const Candidate& longer, const Occurrence* t
             if (!near) continue;
             // Withdrawn only when the containment makes it fail: a fragment that fails for other reasons is the arbitration's.
             const double at = std::min(now_s, f.last_s);
-            if (!stands(f, at) && stands(f, at, false)) withdraw(f);
+            if (!stands(f, at) && stands(f, at, false)) lose(f, longer.base, "fragment", false, now_s, f.freq_hz, 0.0, 0.0);
         }
     }
 }
@@ -1755,7 +1763,7 @@ bool CallSearch::stands(const Candidate& c, double now_s, bool weigh, Support* o
     return false;
 }
 
-bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::vector<Candidate*>* beaten) {
+bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::vector<Beat>* beaten, Beat* holder) {
     const auto limit_for = [](std::size_t n) { return n >= 4 ? 2 : 1; };
     bool held = false;
     const double mine = support(c, freq_hz, now_s, config_.variant_hz).points;
@@ -1797,13 +1805,14 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             // having aged out of the window by now do not count against it.
             if (!band_mine) band_mine = band_points(c, now_s);
             if (band_holds(other, c, *band_mine, now_s)) {
+                if (holder && !held) *holder = Beat{&other, "band", *band_mine, band_points(other, now_s)};
                 held = true;
                 if (!beaten) return true;
                 continue;
             }
             const double t_other = std::min(now_s, other.last_s);
             if (band_holds(c, other, band_points(other, t_other), t_other)) {
-                if (beaten && other.reported) beaten->push_back(&other);
+                if (beaten && other.reported) beaten->push_back(Beat{&other, "band", *band_mine, band_points(other, t_other)});
                 continue;
             }
         }
@@ -1838,25 +1847,29 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
         // For a pair that is also a variant, at no less than the variant's own need (a short pair's or a far variant's ratio).
         const double cut_ratio = variant ? std::max(need, config_.element_ratio) : config_.element_ratio;
         const auto cuts = [&](const Candidate& a, const Candidate& b) { return elements && element_holds(a, b, freq_hz, now_s, cut_ratio); };
-        const auto beats = [&](const Candidate& a, double pa, const Candidate& b, double pb) {
-            if (extends(a, b)) return true;
-            if (extends(b, a)) return false;
-            if (cuts(a, b)) return true;
-            if (cuts(b, a)) return false;
-            if (!variant) return false;
-            if (a.known && !b.known) return listed(pa) >= pb;
-            if (b.known && !a.known) return pa >= listed(pb);
-            if (pa > need * pb) return true;
-            if (pa != pb || d != 1) return false;
+        // Whether a beats b, and by which rule (Withdrawal::rule), or nullptr.
+        const auto beats = [&](const Candidate& a, double pa, const Candidate& b, double pb) -> const char* {
+            if (extends(a, b)) return "extension";
+            if (extends(b, a)) return nullptr;
+            if (cuts(a, b)) return "element";
+            if (cuts(b, a)) return nullptr;
+            if (!variant) return nullptr;
+            if (a.known && !b.known) return listed(pa) >= pb ? "listed" : nullptr;
+            if (b.known && !a.known) return pa >= listed(pb) ? "listed" : nullptr;
+            if (pa > need * pb) return d >= 2 ? (short_pair ? "short" : "far") : (distance > 1 ? "prefix" : "variant");
+            if (pa != pb || d != 1) return nullptr;
             // A tie: the earlier call, unless they begin on one word (within 1 s; heuristic), where the later is what a correction made of it.
-            if (std::abs(a.first_s - b.first_s) <= 1.0) return a.made > b.made;
-            return a.first_s < b.first_s;
+            if (std::abs(a.first_s - b.first_s) <= 1.0) return a.made > b.made ? "tie" : nullptr;
+            return a.first_s < b.first_s ? "tie" : nullptr;
         };
-        if (beats(other, theirs_vs, c, mine_vs)) {
+        const bool covered = mine_vs != mine || theirs_vs != theirs;
+        if (const char* rule = beats(other, theirs_vs, c, mine_vs)) {
+            if (holder && !held) *holder = Beat{&other, std::string(rule) + (covered ? "+covers" : ""), mine_vs, theirs_vs};
             held = true;
             if (!beaten) return true;  // only the answer is wanted
-        } else if (beaten && beats(c, mine_vs, other, theirs_vs)) {
-            if (other.reported) beaten->push_back(&other);
+        } else if (beaten) {
+            if (const char* won = beats(c, mine_vs, other, theirs_vs); won && other.reported)
+                beaten->push_back(Beat{&other, std::string(won) + (covered ? "+covers" : ""), mine_vs, theirs_vs});
         }
     }
     return held;
@@ -1985,8 +1998,12 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     const Support s = support(c, freq_hz, now_s, config_.same_place_hz, true);
     c.best_points = std::max(c.best_points, s.points);
     // Its near variants at this place: which are better supported, and what the weaker add.
-    std::vector<Candidate*> beaten;
-    const bool held = held_at(c, freq_hz, now_s, &beaten);
+    std::vector<Beat> beaten;
+    Beat holder;
+    // Under final_reports nothing leaves: the rivals a call beats, and the one that holds it, are weighed only for the withdrawal log.
+    const bool final_reports = config_.final_reports != 0.0;
+    const bool weigh_losers = !final_reports || static_cast<bool>(withdrawal_log_);
+    const bool held = held_at(c, freq_hz, now_s, weigh_losers ? &beaten : nullptr, weigh_losers ? &holder : nullptr);
     const bool pool = config_.pool_places != 0.0;
     // Whether a call that loses here leaves the list. Pooled: when its points where nothing holds it no longer pass. Else any defeat
     // here takes it off.
@@ -1996,8 +2013,9 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     const auto leaves = [&](Candidate& loser) { return !pool || !stands(loser, std::min(now_s, loser.last_s)); };
     if (held) {
         if (c.reported) {
-            if (leaves(c)) withdraw(c);
-            else update_row(c);
+            if (weigh_losers && leaves(c))
+                lose(c, holder.rival ? holder.rival->base : std::string(), holder.rule, true, now_s, freq_hz, holder.mine, holder.theirs);
+            if (c.reported) update_row(c);
         }
         return;
     }
@@ -2008,13 +2026,120 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
         if (pool ? stands(c, now_s, true, &at_report) : passes(c, s)) {
             // Pooled, the test that reports is the test that withdraws (local points can exceed pooled ones: they keep held occurrences
             // within same_place_hz), so a row does not come and go.
-            report(c, now_s);
-            c.reported_signed = at_report.clean_sender;
+            if (final_reports && c.pending_s < 0.0) {
+                // A hold (hold_*_s): held now, reported when it ends if it passes then (end_holds).
+                HoldEvent why;
+                const double hold = hold_for(c, freq_hz, now_s, why);
+                if (hold > 0.0) {
+                    c.pending_s = now_s;
+                    c.pending_hz = freq_hz;
+                    c.hold_s = hold;
+                    pending_.insert(c.base);
+                    if (hold_log_) {
+                        why.base = c.base;
+                        why.event = "pass";
+                        why.at_s = now_s;
+                        why.hold_s = hold;
+                        hold_log_(why);
+                    }
+                }
+            }
+            if (c.pending_s < 0.0) {
+                report(c, now_s);
+                c.reported_signed = at_report.clean_sender;
+            }
         }
     }
     if (c.reported) {
-        for (Candidate* b : beaten) {
-            if (leaves(*b)) withdraw(*b);
+        for (const Beat& b : beaten) {
+            // The rule by which c beat it; its points and c's as weighed there.
+            if (b.rival->reported && leaves(*b.rival)) lose(*b.rival, c.base, b.rule, false, now_s, freq_hz, b.theirs, b.mine);
+        }
+    }
+}
+
+void CallSearch::lose(Candidate& c, const std::string& rival, const std::string& rule, bool own_reading, double at_s, double freq_hz,
+                      double points, double rival_points) {
+    const bool kept = config_.final_reports != 0.0;
+    if (withdrawal_log_) withdrawal_log_(Withdrawal{c.base, rival, rule, own_reading, kept, at_s, freq_hz, points, rival_points});
+    if (!kept) withdraw(c);
+}
+
+double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, HoldEvent& why) {
+    why.relation = "free";
+    const double free = config_.hold_free_s;
+    const bool any = config_.hold_variant_s > 0.0 || config_.hold_extension_s > 0.0 || config_.hold_element_s > 0.0 || config_.hold_fragment_s > 0.0;
+    if (!any) return free;
+    const double mine = support(c, freq_hz, now_s, config_.variant_hz).points;
+    why.points = mine;
+    const auto limit_for = [](std::size_t n) { return n >= 4 ? 2 : 1; };
+    double best = 0.0;
+    for (Candidate* rival : near_candidates(c, freq_hz)) {
+        const Candidate& o = *rival;
+        if (&o == &c || o.recent.empty() || holds_nothing(o)) continue;
+        // The relation the rules would weigh the two by (held_at's, and truncation_evidence's containment).
+        const char* relation = nullptr;
+        double h = 0.0;
+        if (c.base.starts_with(o.base) || o.base.starts_with(c.base)) {
+            if (config_.prefix_held != 0.0 || config_.extension_ratio > 0.0) relation = "extension", h = config_.hold_extension_s;
+        } else if (o.base.size() > c.base.size() && o.base.find(c.base) != std::string::npos) {
+            if (config_.truncation_evidence != 0.0) relation = "fragment", h = config_.hold_fragment_s;
+        }
+        if (!relation) {
+            const bool short_pair = config_.short_variant_ratio > 0.0 && (one_letter_suffix(c.base) || one_letter_suffix(o.base)) &&
+                                    call_area(c.base) == call_area(o.base);
+            const int limit = short_pair ? 2 : limit_for(std::min(c.base.size(), o.base.size()));
+            if (edit_distance(c.base, o.base, limit) <= limit) {
+                relation = "variant", h = config_.hold_variant_s;
+            } else if (config_.element_ratio > 0.0 && (element_run(c.base, o.base, c.elements, o.elements) ||
+                                                        element_run(o.base, c.base, o.elements, c.elements))) {
+                relation = "element", h = config_.hold_element_s;
+            }
+        }
+        if (!relation || !(h > best)) continue;
+        const double theirs = support(o, freq_hz, now_s, config_.variant_hz).points;
+        if (!(theirs > 0.0) || theirs < config_.hold_rival_share * mine) continue;
+        best = h;
+        why.relation = relation;
+        why.rival = o.base;
+        why.rival_points = theirs;
+    }
+    if (best > free) return best;
+    why.relation = "free";
+    why.rival.clear();
+    why.rival_points = 0.0;
+    return free;
+}
+
+void CallSearch::end_holds(double settled, bool all) {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        const auto ci = candidates_.find(*it);
+        if (ci == candidates_.end()) {
+            it = pending_.erase(it);
+            continue;
+        }
+        Candidate& c = ci->second;
+        if (!all && c.pending_s + c.hold_s > settled) {
+            ++it;
+            continue;
+        }
+        // As the withdrawal tests judge it, at the readings' time now: not held where it passed, and standing where nothing holds it.
+        const double t = std::max(settled, c.pending_s);
+        Support at_report;
+        const bool ok = !held_at(c, c.pending_hz, t, nullptr) && stands(c, t, true, &at_report);
+        if (hold_log_) {
+            HoldEvent e;
+            e.base = c.base;
+            e.event = ok ? "report" : "drop";
+            e.at_s = t;
+            e.hold_s = c.hold_s;
+            hold_log_(e);
+        }
+        c.pending_s = -1.0;
+        it = pending_.erase(it);
+        if (ok) {
+            report(c, t);
+            c.reported_signed = at_report.clean_sender;
         }
     }
 }
@@ -2079,6 +2204,7 @@ void CallSearch::prune(double now_s) {
     for (auto it = candidates_.begin(); it != candidates_.end();) {
         Candidate& c = it->second;
         if (!c.reported && now_s - c.last_s > keep) {
+            pending_.erase(c.base);
             index_remove(c.base);
             carrier_remove(c);
             ungive_spans(c.base);

@@ -604,6 +604,59 @@ struct CallSearchConfig {
     double band_coincide_share = 0.0;
     double band_coincide_hz = 300.0;
     double band_coincide_s = 120.0;
+    // ---- Final reports (final-reports-1). The owner (2026-12-03): "How will you ever retract a call that has already been reported
+    // out on the telnet server?" A report is final; a real call first reported more than 60 s late counts as lost.
+    //
+    // When not 0, a reported call is never taken off the list: a rival that later holds it at its place or beats it at the rival's,
+    // and a longer call reported later that contains it (truncation_evidence), leave it reported (the withdrawal log still says when
+    // and why it would have left). 0: the rule before, a reported call that loses leaves.
+    double final_reports = 0.0;
+    // With final_reports, a call that passes its report test is held this long before it is reported, s of stream (its readings'
+    // time), and reported only if it passes again then, as the withdrawal tests judge it: not held at the place it passed at by a
+    // near variant, and standing on its support where nothing holds it (stands, containment weighed). A call that fails then is
+    // not reported, and is held anew when it next passes. The hold of a call is the largest of the holds below whose relation it
+    // has, at the moment it passes, with a candidate that has points within variant_hz of its place and window_s of now (a rival
+    // whose evidence could later beat it); hold_free_s when it has none. Each 0: no hold. Heuristics (A.12; final-reports-1).
+    double hold_free_s = 0.0;
+    // A near variant by spelling, neither the start of the other (edit distance 1, or 2 where the variant rules weigh two: K1T K1BX).
+    double hold_variant_s = 0.0;
+    // One the start of the other (K5N and K5NXY): the prefix rule, the extension rule, joined_covers.
+    double hold_extension_s = 0.0;
+    // One's Morse elements a run of the other's, not by spelling (W5E in W5WMQ): the element rule.
+    double hold_element_s = 0.0;
+    // The call inside a longer one, not at its start (K0FUX in IK0FUX, N4K in KN4KX): truncation_evidence's containment.
+    double hold_fragment_s = 0.0;
+    // A rival counts for the hold only with at least this share of the call's own points at the place (variant_hz), when above 0.
+    double hold_rival_share = 0.0;
+};
+
+// Why a reported call left the list, or would have under final_reports (CallSearch::set_withdrawal_log).
+struct Withdrawal {
+    std::string base;      // the call taken off
+    std::string rival;     // the call that held it, beat it, or contains it
+    // What decided: variant (one edit), far (two edits, far_variant_ratio), short (short_variant_ratio), prefix (one the start of the
+    // other, no closer by spelling), listed (known_rival_factor), tie, extension (extension_ratio), element (element_ratio), band
+    // (band_variant_ratio), fragment (truncation_evidence); "+covers" when joined_covers changed the points weighed.
+    std::string rule;
+    bool own_reading = false;  // decided at a reading of its own (held there), else at a reading of the rival (beaten there)
+    bool kept = false;         // final_reports: it stays on the list
+    double at_s = 0;           // s, stream time of that reading (its end)
+    double freq_hz = 0;        // Hz, the place
+    double points = 0;         // its points against the rival there, as weighed; a fragment's: 0
+    double rival_points = 0;
+};
+
+// A call passing its report test under final_reports with a hold (CallSearch::set_hold_log): when it passed, the hold it took and the
+// rival that set it, and later whether it was reported when the hold ended.
+struct HoldEvent {
+    std::string base;
+    std::string event;       // "pass": it passed and is held; "report": reported at the hold's end; "drop": failed then
+    double at_s = 0;         // s, stream time (readings' time)
+    double hold_s = 0;       // s, the hold it took
+    std::string relation;    // the rival's relation (variant, extension, element, fragment), or "free"
+    std::string rival;
+    double points = 0;       // its points and the rival's within variant_hz of its place at the pass
+    double rival_points = 0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -685,6 +738,12 @@ public:
     std::uint64_t withdrawn() const { return withdrawn_; }
     // Called for every reading, with its track's frequency, Hz (for looking into a run: kz4ap-calls --readings).
     void set_reading_log(std::function<void(const CallReading&, double)> log) { reading_log_ = std::move(log); }
+    // Called for every withdrawal, and under final_reports for every one that would have been (kz4ap-calls --why).
+    void set_withdrawal_log(std::function<void(const Withdrawal&)> log) { withdrawal_log_ = std::move(log); }
+    // Called at each hold's start and end (kz4ap-calls --holds).
+    void set_hold_log(std::function<void(const HoldEvent&)> log) { hold_log_ = std::move(log); }
+    // Calls passed and held, not yet reported (final_reports' holds).
+    std::size_t pending() const { return pending_.size(); }
     // Every candidate still held, reported or not, as rows (for looking into a run: kz4ap-calls --candidates).
     std::vector<CallRow> candidates() const;
     // The near-variant index's entries, its deletion keys and its ordered bases (for tests: they leave with pruned candidates).
@@ -750,6 +809,16 @@ private:
         // Its Morse elements (element_string) and the carrier buckets it has occurrences in (CallSearchConfig::element_ratio).
         std::string elements;
         std::vector<std::int64_t> carriers;
+        // final_reports' hold: s of stream when it passed and was held (-1: not held), the place, and the hold.
+        double pending_s = -1.0;
+        double pending_hz = 0.0;
+        double hold_s = 0.0;
+    };
+    // A rival a call loses to or beats at a place (held_at): which, by what rule, and the points weighed.
+    struct Beat {
+        Candidate* rival = nullptr;
+        std::string rule;
+        double mine = 0, theirs = 0;
     };
     struct TrackText {
         std::vector<DecodedSymbol> symbols;  // kept: from the context before what has been read
@@ -821,7 +890,16 @@ private:
     void recheck_fragments(double now_s);
     // Whether a better-supported near variant holds the call back at this place (CallSearchConfig::variant_hz); the reported calls
     // it beats here added to beaten, when given (then every rival is weighed, not only up to the first that holds it).
-    bool held_at(const Candidate& candidate, double freq_hz, double now_s, std::vector<Candidate*>* beaten);
+    // holder: the first rival that holds it, with the rule, when given.
+    bool held_at(const Candidate& candidate, double freq_hz, double now_s, std::vector<Beat>* beaten, Beat* holder = nullptr);
+    // A reported call that lost (held at its reading, beaten at the rival's, or failing by containment): logged, and withdrawn
+    // unless final_reports.
+    void lose(Candidate& candidate, const std::string& rival, const std::string& rule, bool own_reading, double at_s, double freq_hz,
+              double points, double rival_points);
+    // final_reports' hold for a call passing now at this place (hold_*_s), with the relation and rival that set it.
+    double hold_for(const Candidate& candidate, double freq_hz, double now_s, HoldEvent& why);
+    // The holds that have run out by the readings' time `settled`: each call reported, or dropped (all: every hold, at the end).
+    void end_holds(double settled, bool all);
     // The points, within variant_hz of this place and window_s of now_s, of the fragment's occurrences that a joined occurrence of
     // the longer call covers (one transmission: they overlap in time within same_place_hz), and of those covering occurrences
     // (CallSearchConfig::joined_covers).
@@ -846,6 +924,9 @@ private:
     CallSearchConfig config_;
     std::shared_ptr<const KnownCalls> known_;
     std::function<void(const CallReading&, double)> reading_log_;
+    std::function<void(const Withdrawal&)> withdrawal_log_;
+    std::function<void(const HoldEvent&)> hold_log_;
+    std::set<std::string> pending_;  // bases held (final_reports' holds), in order so that their end does not depend on the library
     std::map<std::uint32_t, TrackText> tracks_;  // in the order of their ids, so that the order of reading does not depend on the library
     std::unordered_map<std::string, Candidate> candidates_;
     // The candidates near a call, found without a scan of them all (the stage's cost at density): every base with up to two of its
