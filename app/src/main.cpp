@@ -183,6 +183,11 @@ int main(int argc, char* argv[]) {
         QStringLiteral("signed-only"),
         QStringLiteral("The call list shows only the calls sent at least once after DE, CQ or TEST, or before K, KN or AR (the List "
                        "box's Signed calls only); by default it shows every call."));
+    const QCommandLineOption strictness_option(
+        QStringLiteral("strictness"),
+        QStringLiteral("How many repeats a call not on the known-call list needs before it is reported, in points (the Strictness box): "
+                       "1.5 to 5 in steps of 0.5; default: the saved one, else 2. A call heard whole counts 1."),
+        QStringLiteral("points"));
     const QCommandLineOption radio_option(QStringLiteral("radio"), QStringLiteral("Start the SDRplay radio at once."));
     const QCommandLineOption serial_option(
         QStringLiteral("sdrplay-serial"),
@@ -291,7 +296,7 @@ int main(int argc, char* argv[]) {
                        sideband_option, dial_option, fake_audio_option, no_turnover_option, no_word_spaces_option});
     parser.addOptions({decoder_option, speed_option, screenshot_option, screenshot_at_option, report_option,
                        quit_at_end_option, quit_at_option, transport_option, threads_option, decoded_option, calls_option, known_calls_option,
-                       decoder_only_option, signed_only_option, radio_option,
+                       decoder_only_option, signed_only_option, strictness_option, radio_option,
                        serial_option, list_option, center_option, rate_option, gain_option, lna_option, no_settings_option, settings_option});
     parser.process(app);
 
@@ -446,11 +451,19 @@ int main(int argc, char* argv[]) {
     // known=PATH, list=signed) sets them later. --calls is an output, written at the end as the list then stands: the header alone if the
     // run ends in decoder-only mode.
     const bool decoder_only = parser.isSet(decoder_only_option);
-    if (decoder_only && (parser.isSet(known_calls_option) || parser.isSet(signed_only_option)))
-        return usage_error(QStringLiteral("--decoder-only runs no call search: it takes no --known-calls or --signed-only"), quiet);
+    if (decoder_only && (parser.isSet(known_calls_option) || parser.isSet(signed_only_option) || parser.isSet(strictness_option)))
+        return usage_error(QStringLiteral("--decoder-only runs no call search: it takes no --known-calls, --signed-only or --strictness"), quiet);
     if (decoder_only) given.decoder_only = true;
-    if (parser.isSet(known_calls_option) || parser.isSet(signed_only_option)) given.decoder_only = false;
+    if (parser.isSet(known_calls_option) || parser.isSet(signed_only_option) || parser.isSet(strictness_option)) given.decoder_only = false;
     if (parser.isSet(signed_only_option)) given.signed_only = true;
+    if (parser.isSet(strictness_option)) {
+        // Refused off the box's steps, as the radio's boxes refuse what they do not take.
+        bool ok = false;
+        const double points = parser.value(strictness_option).toDouble(&ok);
+        if (!ok || kz4ap::callsign::sanitized_strictness(points) != points)
+            return usage_error(QStringLiteral("the strictness must be 1.5 to 5 points in steps of 0.5, not %1").arg(parser.value(strictness_option)), quiet);
+        given.strictness = points;
+    }
 
     kz4ap::app::Startup startup;
     if (parser.isSet(known_calls_option)) {

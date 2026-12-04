@@ -31,6 +31,7 @@ UserChoices sanitized(UserChoices c) {
     const UserChoices d;
     if (c.known.kind == KnownKind::File && c.known.path.empty()) c.known = {};
     if (c.known.kind != KnownKind::File) c.known.path.clear();
+    c.strictness = callsign::sanitized_strictness(c.strictness);
     if (!(c.speed > 0) || !is_speed(c.speed)) c.speed = d.speed;
     if (!(c.center_khz >= 1.0 && c.center_khz <= 2000000.0)) c.center_khz = d.center_khz;  // the Center box's range, kHz
     if (!is_rate(c.sample_rate_hz)) c.sample_rate_hz = d.sample_rate_hz;
@@ -62,6 +63,7 @@ UserChoices start_choices(const UserChoices& saved, const GivenChoices& given) {
     UserChoices c = saved;
     take(c.decoder_only, given.decoder_only);
     take(c.signed_only, given.signed_only);
+    take(c.strictness, given.strictness);
     take(c.known, given.known);
     take(c.speed, given.speed);
     take(c.radio_serial, given.radio_serial);
@@ -90,6 +92,7 @@ UserChoices choices_to_save(const UserChoices& saved, const UserChoices& start, 
     UserChoices out = now;
     keep_given(out.decoder_only, saved.decoder_only, start.decoder_only, now.decoder_only, given.decoder_only.has_value());
     keep_given(out.signed_only, saved.signed_only, start.signed_only, now.signed_only, given.signed_only.has_value());
+    keep_given(out.strictness, saved.strictness, start.strictness, now.strictness, given.strictness.has_value());
     keep_given(out.known, saved.known, start.known, now.known, given.known.has_value());
     keep_given(out.speed, saved.speed, start.speed, now.speed, given.speed.has_value());
     keep_given(out.radio_serial, saved.radio_serial, start.radio_serial, now.radio_serial, given.radio_serial.has_value());

@@ -54,6 +54,7 @@ UserChoices SettingsStore::read_choices() const {
     const QSettings s(path_, QSettings::IniFormat);
     c.decoder_only = s.value(QStringLiteral("calls/mode")).toString() == QStringLiteral("decoder");
     c.signed_only = s.value(QStringLiteral("calls/list")).toString() == QStringLiteral("signed");
+    c.strictness = read_double(s, QStringLiteral("calls/strictness"), c.strictness);
     const QString known = s.value(QStringLiteral("calls/known")).toString();
     if (known == QStringLiteral("file")) {
         c.known = {KnownKind::File, s.value(QStringLiteral("calls/known_file")).toString().toStdString()};
@@ -100,6 +101,13 @@ void SettingsStore::write_choices(const UserChoices& c) const {
     s.setValue(QStringLiteral("version"), kSettingsVersion);
     s.setValue(QStringLiteral("calls/mode"), c.decoder_only ? QStringLiteral("decoder") : QStringLiteral("skimmer"));
     s.setValue(QStringLiteral("calls/list"), c.signed_only ? QStringLiteral("signed") : QStringLiteral("all"));
+    // Strictness is written only once it differs from the program's default, as the listening width is: a user who never set it
+    // follows the default as it changes (the owner's choice, strictness-1), and a strictness the user chose stays.
+    if (c.strictness != UserChoices{}.strictness) {
+        s.setValue(QStringLiteral("calls/strictness"), QString::number(c.strictness, 'f', 1));
+    } else {
+        s.remove(QStringLiteral("calls/strictness"));
+    }
     switch (c.known.kind) {
         case KnownKind::None: s.setValue(QStringLiteral("calls/known"), QStringLiteral("none")); break;
         case KnownKind::File: s.setValue(QStringLiteral("calls/known"), QStringLiteral("file")); break;

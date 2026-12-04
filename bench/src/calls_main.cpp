@@ -1,8 +1,9 @@
 // kz4ap-calls: the callsign stage over a recording, without the app: the list it reports, as CSV, and the stage's own CPU.
-//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--why WHY.csv] [--holds HOLDS.csv] [--row-events R.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
-//   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--set NAME=VALUE]...
+//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--strictness POINTS] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--why WHY.csv] [--holds HOLDS.csv] [--row-events R.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
+//   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--strictness POINTS] [--set NAME=VALUE]...
 // --log keeps the decoder's events, so that --replay can try the stage's settings in seconds, on the same text.
 // --dset sets the segmental decoder's settings, as kz4ap-bench's --set does; --set is the stage's.
+// --strictness sets the stage's report bars together (callsign::apply_strictness, the app's Strictness box), before any --set that follows it.
 // --shown writes each track's text as shown at the end, raw and with the reported calls read as the calls (one JSON line a track).
 // Receiver audio (a one-channel WAV, or --audio): [--audio] [--audio-channel N] [--passband-hz LO,HI] [--dial-khz KHZ] [--pitch-hz HZ]
 // [--sideband usb|lsb] (audio_options.hpp); without --dial-khz the list's freq_hz are audio tone frequencies and freq_khz is empty.
@@ -60,7 +61,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"variant_s", &c.variant_s},         {"points_framed", &c.points_framed},
         {"points_bare", &c.points_bare},     {"points_known", &c.points_known}, {"points_known_bare", &c.points_known_bare},
         {"stripped_points", &c.stripped_points}, {"joined_points", &c.joined_points}, {"points_named", &c.points_named},
-        {"tiny_points", &c.tiny_points}, {"far_variant_ratio", &c.far_variant_ratio},
+        {"tiny_points", &c.tiny_points}, {"tiny_points_known", &c.tiny_points_known}, {"far_variant_ratio", &c.far_variant_ratio},
         {"prefix_held", &c.prefix_held}, {"known_rival_factor", &c.known_rival_factor},
         {"reread_corrected", &c.reread_corrected}, {"history_s", &c.history_s},
         {"short_variant_ratio", &c.short_variant_ratio},
@@ -127,6 +128,19 @@ Options parse(int argc, char** argv) {
         else if (a == "--threads") o.threads = std::stoi(next());
         else if (a == "--center-khz") o.center_hz = 1000.0 * std::stod(next());
         else if (a == "--mirror") o.mirror = true;
+        else if (a == "--strictness") {
+            // Refused off the app's steps, as the app refuses it (1.5 to 5 points in steps of 0.5).
+            const std::string v = next();
+            std::size_t used = 0;
+            double points = std::nan("");
+            try {
+                points = std::stod(v, &used);
+            } catch (const std::exception&) {
+            }
+            if (used != v.size() || !(sanitized_strictness(points) == points))
+                throw std::runtime_error("--strictness must be 1.5 to 5 points in steps of 0.5, not " + v);
+            apply_strictness(o.config, points);
+        }
         else if (a == "--set") set_value(o.config, next());
         else if (a == "--dset") o.decoder_settings.push_back(next());
         else if (a == "--detector") o.detector_settings.push_back(next());

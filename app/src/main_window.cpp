@@ -224,6 +224,7 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     }
     list_box_->setCurrentIndex(start.signed_only ? 1 : 0);
     set_signed_only(start.signed_only);
+    set_strictness(start.strictness);
     mode_box_->setCurrentIndex(decoder_only_ ? 1 : 0);
     set_decoder_only(decoder_only_);
     restore_layout();
@@ -404,6 +405,20 @@ void MainWindow::build_call_controls() {
                              "sent at least once after DE, CQ or TEST, or before K, KN or AR."));
     connect(list_box_, &QComboBox::currentIndexChanged, this, [this](int index) { set_signed_only(index == 1); });
     skimmer_controls_.push_back(bar->addWidget(list_box_));
+    skimmer_controls_.push_back(bar->addSeparator());
+    skimmer_controls_.push_back(bar->addWidget(new QLabel(tr(" Strictness: "))));
+    strictness_box_ = new QComboBox;
+    for (double p = callsign::kStrictnessMin; p <= callsign::kStrictnessMax + 1e-9; p += callsign::kStrictnessStep) {
+        const QString points = QString::number(p, 'g', 3);
+        strictness_box_->addItem(p == callsign::kStrictnessDefault ? tr("%1 (default)").arg(points) : points, p);
+    }
+    strictness_box_->setToolTip(tr("How many times a call not on the known-call list must be heard before it is reported, in points: "
+                                   "the call read as a whole word counts 1, read with a stray letter taken off or joined from letters "
+                                   "sent apart less. Higher: fewer false calls, but fewer real ones, and later. Calls already reported "
+                                   "stay. A call on the known-call list needs what it did (never more than one not on it)."));
+    connect(strictness_box_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { set_strictness(strictness_box_->itemData(index).toDouble()); });
+    skimmer_controls_.push_back(bar->addWidget(strictness_box_));
     skimmer_controls_.push_back(bar->addSeparator());
     skimmer_controls_.push_back(bar->addWidget(new QLabel(tr(" Known calls: "))));
     QAction* open = bar->addAction(tr("Open list..."));
@@ -742,6 +757,15 @@ void MainWindow::set_signed_only(bool on) {
     }
 }
 
+void MainWindow::set_strictness(double points) {
+    calls_->set_strictness(points);
+    const int index = strictness_box_->findData(calls_->strictness());
+    if (index >= 0 && strictness_box_->currentIndex() != index) {
+        const QSignalBlocker blocker(strictness_box_);
+        strictness_box_->setCurrentIndex(index);
+    }
+}
+
 void MainWindow::show_known_status(const QString& text, bool problem) {
     known_label_->setText(problem ? QStringLiteral("<b>%1</b>").arg(text.toHtmlEscaped()) : text.toHtmlEscaped());
     known_label_->setToolTip(known_path_.isEmpty() ? text : tr("%1\nIn use: %2").arg(text, QDir::toNativeSeparators(known_path_)));
@@ -799,6 +823,7 @@ UserChoices MainWindow::choices_now() const {
     UserChoices c;
     c.decoder_only = decoder_only_;
     c.signed_only = calls_->signed_only();
+    c.strictness = calls_->strictness();
     if (pending_known_) {
         c.known = *pending_known_;
     } else if (missing_known_) {
@@ -1739,6 +1764,14 @@ void MainWindow::run_transport_steps(const StreamStatus& status) {
             mode_box_->setCurrentIndex(action.endsWith(QStringLiteral("decoder")) ? 1 : 0);
         } else if (action == QStringLiteral("list=all") || action == QStringLiteral("list=signed")) {
             list_box_->setCurrentIndex(action.endsWith(QStringLiteral("signed")) ? 1 : 0);
+        } else if (action.startsWith(QStringLiteral("strictness="))) {
+            bool ok = false;
+            const double points = action.mid(11).toDouble(&ok);
+            if (ok && callsign::sanitized_strictness(points) == points) {
+                set_strictness(points);
+            } else {
+                transport_log_ << QStringLiteral("transport: refused %1: the strictness must be 1.5 to 5 points in steps of 0.5").arg(action);
+            }
         } else if (action.startsWith(QStringLiteral("known="))) {
             load_known_calls(action.mid(6), tr("from"));
         } else if (action == QStringLiteral("noknown")) {
@@ -1890,6 +1923,7 @@ void MainWindow::write_report(const StreamStatus& status) {
     // list's model this stream (painting the list is not in it).
     out << "mode: " << (calls_->search() ? "skimmer" : "decoder-only") << "\n";
     out << "call_list: " << (calls_->signed_only() ? "signed" : "all") << "\n";
+    out << "call_strictness_points: " << QString::number(calls_->strictness(), 'f', 1) << "\n";
     out << "known_calls: " << (known_calls_ ? QStringLiteral("%1 from %2").arg(known_calls_->size()).arg(QDir::toNativeSeparators(known_path_)) : QStringLiteral("none")) << "\n";
     if (const callsign::CallSearch* calls = calls_->search()) {
         const std::vector<callsign::CallRow>& rows = calls->calls();

@@ -14,7 +14,9 @@ CallListModel::CallListModel(QObject* parent)
 void CallListModel::start(std::shared_ptr<const callsign::KnownCalls> known, std::optional<double> center_hz) {
     beginResetModel();
     known_ = std::move(known);
-    search_ = std::make_unique<callsign::CallSearch>(callsign::CallSearchConfig{}, known_);
+    callsign::CallSearchConfig config;
+    callsign::apply_strictness(config, strictness_);
+    search_ = std::make_unique<callsign::CallSearch>(config, known_);
     seen_version_ = search_->version();
     shown_.clear();
     shown_bases_.clear();
@@ -35,6 +37,11 @@ void CallListModel::stop() {
 void CallListModel::set_known(std::shared_ptr<const callsign::KnownCalls> known) {
     known_ = std::move(known);
     if (search_) search_->set_known(known_);
+}
+
+void CallListModel::set_strictness(double points) {
+    strictness_ = callsign::sanitized_strictness(points);
+    if (search_) search_->set_strictness(strictness_);
 }
 
 void CallListModel::set_signed_only(bool on) {

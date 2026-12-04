@@ -31,6 +31,7 @@ TEST(SettingsStore, ChoicesAndLayoutComeBackAsWritten) {
     UserChoices c;
     c.decoder_only = true;
     c.signed_only = true;
+    c.strictness = 3.5;
     c.known = {KnownKind::File, QDir(dir.path()).filePath(QStringLiteral("my calls é.scp")).toStdString()};
     c.speed = std::numeric_limits<double>::infinity();
     c.radio_serial = "224002AB12";
@@ -117,6 +118,30 @@ TEST(SettingsStore, AListeningWidthLeftAtTheDefaultFollowsTheDefault) {
     c.listen_width_hz = 200.0;  // back to the default: the key goes
     store.write_choices(c);
     EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("listen/width_hz")));
+}
+
+// Strictness likewise (strictness-1): left at the program's default it writes no key, so the run follows the default as the owner
+// sets it; a strictness the user chose stays, and one edited by hand off the steps of 0.5 points reads as the nearest step.
+TEST(SettingsStore, AStrictnessLeftAtTheDefaultFollowsTheDefault) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const SettingsStore store(dir.filePath(QStringLiteral("settings.ini")));
+    UserChoices c;
+    EXPECT_DOUBLE_EQ(c.strictness, kz4ap::callsign::kStrictnessDefault);
+    store.write_choices(c);
+    EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("calls/strictness")));
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, kz4ap::callsign::kStrictnessDefault);
+    c.strictness = 3.0;  // chosen
+    store.write_choices(c);
+    EXPECT_EQ(QSettings(store.path(), QSettings::IniFormat).value(QStringLiteral("calls/strictness")).toString(), QStringLiteral("3.0"));
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, 3.0);
+    c.strictness = kz4ap::callsign::kStrictnessDefault;  // back to the default: the key goes
+    store.write_choices(c);
+    EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("calls/strictness")));
+    QSettings(store.path(), QSettings::IniFormat).setValue(QStringLiteral("calls/strictness"), QStringLiteral("3.3"));
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, 3.5);
+    QSettings(store.path(), QSettings::IniFormat).setValue(QStringLiteral("calls/strictness"), QStringLiteral("strict"));
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, kz4ap::callsign::kStrictnessDefault);
 }
 
 TEST(SettingsStore, NoPathReadsTheDefaultsAndWritesNothing) {

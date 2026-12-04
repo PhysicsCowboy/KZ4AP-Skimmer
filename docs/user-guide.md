@@ -77,6 +77,16 @@ more digits (W100AW), words of CW with a call's form (DJ5NN), 1x1 calls
 appears about 10 s after the reading that qualifies it. The rules and their
 values are in [signal-processing.md](signal-processing.md), section 11.
 
+**Strictness** sets how many readings a call not on the known-call list
+needs, in points: a whole word read as the call is 1 point, a reading with a
+stray letter taken off or with its letters joined from pieces less (0.5 and
+0.75). The default, 2, is the two readings above; 1.5 to 5 in steps of 0.5
+(`--strictness POINTS`). A stricter setting reports fewer false calls, but
+also fewer real ones, and later. Calls already reported stay when it is raised.
+The less common forms still need their own counts when those are higher, and
+a call on the known-call list needs what it needed, never more than a call not
+on it.
+
 ## Listening
 
 Tick **Listen** to hear the signal the text pane follows through the
@@ -344,6 +354,7 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--speed X` | Stream seconds per second of wall clock, or `max`. |
 | `--threads N` | Threads for the channels (default: half the machine's). |
 | `--decoder-only`, `--signed-only` | As the Mode and List boxes. Not together. |
+| `--strictness POINTS` | As the Strictness box: 1.5 to 5 points in steps of 0.5 (not with `--decoder-only`). |
 | `--known-calls FILE` | A known-call list (not with `--decoder-only`). |
 | `--calls FILE` | Write the call list as CSV when the stream ends. |
 | `--quit-at-end` | Quit when the stream ends. |
@@ -366,7 +377,9 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 
 When the program quits it saves, in `%LOCALAPPDATA%\kz4ap-skimmer\settings.ini`
 on Windows (`~/.config/kz4ap-skimmer/settings.ini` on Linux; `--help` prints
-the path): the Mode, the List filter, the known-call list (your file's path, or
+the path): the Mode, the List filter, the Strictness (choosing the default saves
+nothing, so that you follow the program's default, even a later one, until you
+choose another), the known-call list (your file's path, or
 the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
 floor and range, Listen and its pitch, filter and volume, the plain decoder's
