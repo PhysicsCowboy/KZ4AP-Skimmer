@@ -580,6 +580,17 @@ struct CallSearchConfig {
     // Word spaces (7 dits each, the dit the shorter word's duration over its length in dits): the longest pause between the two copies
     // for pair_copies, one over; 0 no bound. A heuristic, cq_max_gap_spaces's 10 reused (ReadOptions::pair_max_gap_spaces).
     double pair_max_gap_spaces = 10.0;
+    // ---- Busts of a call heard elsewhere on the band (false-calls-1). Each a setting; at 0 the rule before.
+    //
+    // When not 0, an unlisted call one edit from another call (edit distance 1: a letter changed, added or dropped) is held at every
+    // place when the other's points over the band within window_s of now reach band_variant_ratio times its own there, and at least
+    // band_variant_min_points: a station heard many times as V and a few times as C, one edit away, is one station misread (a
+    // station searching and pouncing is read at each runner's frequency, so its busts lie anywhere in the band, beyond variant_hz).
+    // band_variant_mode 1: any one edit; 2: a changed character only (same length). A noisy-channel choice with the band's
+    // well-read calls as the dictionary (A.12).
+    double band_variant_ratio = 0.0;
+    double band_variant_min_points = 4.0;
+    double band_variant_mode = 1.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).

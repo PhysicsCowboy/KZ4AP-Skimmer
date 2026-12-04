@@ -1781,6 +1781,24 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
         const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
                                                           [](const Occurrence& a, const Occurrence& b) { return a.end_s < b.end_s; });
         if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
+        // A call one edit from a call read far more often over the band (CallSearchConfig::band_variant_ratio): decided here, at any
+        // distance in frequency; a pair neither side of which wins so goes on to the rules at this place.
+        if (config_.band_variant_ratio > 0.0 && distance == 1 && (config_.band_variant_mode != 2.0 || c.base.size() == other.base.size())) {
+            const double inf = std::numeric_limits<double>::infinity();
+            const double band_mine = support(c, freq_hz, now_s, inf).points, band_theirs = support(other, freq_hz, now_s, inf).points;
+            const auto band = [&](const Candidate& a, double pa, const Candidate& b, double pb) {
+                return !b.known && pa >= config_.band_variant_min_points && pa >= config_.band_variant_ratio * pb;
+            };
+            if (band(other, band_theirs, c, band_mine)) {
+                held = true;
+                if (!beaten) return true;
+                continue;
+            }
+            if (band(c, band_mine, other, band_theirs)) {
+                if (beaten && other.reported) beaten->push_back(&other);
+                continue;
+            }
+        }
         const double theirs = support(other, freq_hz, now_s, config_.variant_hz).points;
         if (theirs <= 0) continue;
         const int d = prefix ? 1 : distance;
