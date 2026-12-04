@@ -4830,10 +4830,10 @@ TEST(FinalReports1, AFragmentReportedFirstStays) {
     }
 }
 
-// A hold for a call with a near variant read at its place when it passes: K1ABS read twice against K1ABC's once passes at 10.8 s
-// (readings' time) and is held 30 s (a pair one edit apart with no element relation: C -.-. and S ...); K1ABC read three times more in that time holds it when the hold ends, so it is never shown,
-// and K1ABC (held 30 s in its turn, K1ABS being its rival) is shown once its hold ends. Nothing is withdrawn. Without the hold
-// both are shown.
+// A hold for a call with a near variant read at its place when it passes (a pair one edit apart with no element relation: C -.-.
+// and S ...): K1ABS read twice against K1ABC's once passes at 10.8 s (readings' time) and is held 30 s; K1ABC read three times more
+// in that time holds it when the hold ends, so it is never shown, and K1ABC (held 30 s in its turn, K1ABS being its rival) is shown
+// once its hold ends. Nothing is withdrawn. Without the hold both are shown.
 TEST(FinalReports1, AHeldCallBeatenDuringItsHoldIsNeverShown) {
     for (const double hold : {0.0, 30.0}) {
         Stage s(final_config(hold));
