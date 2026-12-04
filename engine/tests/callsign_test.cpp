@@ -4680,3 +4680,76 @@ TEST(FalseCalls1, BandVariantDefaults) {
     EXPECT_EQ(c.band_variant_min_points, 4.0);
     EXPECT_EQ(c.band_variant_places, 8.0);
 }
+
+namespace {
+// W1WEF named at `places` places, `per` times each, from t; returns the next time. Track ids from `id0`.
+double sp_readings(Stage& s, const std::string& call, int places, int per, double t, std::uint32_t id0) {
+    for (int p = 0; p < places; ++p) {
+        const double f = 1000.0 * (p + 1);
+        s.born(id0 + static_cast<std::uint32_t>(p), f);
+        for (int i = 0; i < per; ++i, t += 20.0) {
+            s.text(id0 + static_cast<std::uint32_t>(p), f, call + " 5NN ", t);
+            s.search.advance(t + 15.0);
+        }
+    }
+    return t;
+}
+
+double bust_readings(Stage& s, std::uint32_t id, double f, const std::string& call, int n, double t) {
+    s.born(id, f);
+    for (int i = 0; i < n; ++i, t += 20.0) {
+        s.text(id, f, "TU " + call + " 5NN ", t);
+        s.search.advance(t + 15.0);
+    }
+    return t;
+}
+}  // namespace
+
+TEST(FalseCalls1, BandCoincidenceWantsTheStationReadBeside) {
+    CallSearchConfig config = band_config(15.0);
+    config.band_coincide_share = 0.34;
+    // M1WEF read twice 20 kHz from every W1WEF reading: not held when the rule wants W1WEF read beside it.
+    {
+        Stage s(config);
+        double t = sp_readings(s, "W1WEF", 15, 2, 0.0, 1);
+        t = bust_readings(s, 99, 21000.0, "M1WEF", 2, t);
+        s.search.advance(t + 60.0);
+        EXPECT_NE(s.row("M1WEF"), nullptr);
+    }
+    // Read 100 Hz from W1WEF's last place, within 120 s of its last reading there: held.
+    {
+        Stage s(config);
+        double t = sp_readings(s, "W1WEF", 15, 2, 0.0, 1);
+        t = bust_readings(s, 99, 15100.0, "M1WEF", 2, t);
+        s.search.advance(t + 60.0);
+        EXPECT_EQ(s.row("M1WEF"), nullptr);
+    }
+}
+
+TEST(FalseCalls1, BandRuleWithdrawsAReportedCallAtItsNextReadingAndReportsItAgain) {
+    // M1WEF read twice first (reported: W1WEF not yet heard), then W1WEF 30 times at 15 places, then M1WEF once more: held at that
+    // reading (30 >= 15 x 2? no: 3 points need 45), so W1WEF read 50 times: 50 >= 45, withdrawn.
+    Stage s(band_config(15.0));
+    double t = bust_readings(s, 99, 21000.0, "M1WEF", 2, 0.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+    t = sp_readings(s, "W1WEF", 25, 2, t, 1);
+    t = bust_readings(s, 98, 22000.0, "M1WEF", 1, t);
+    s.search.advance(t + 30.0);
+    EXPECT_EQ(s.row("M1WEF"), nullptr);
+    // Read five more times, W1WEF silent: 8 points against W1WEF's 50, under 15:1, so reported again.
+    t = bust_readings(s, 97, 23000.0, "M1WEF", 5, t + 30.0);
+    s.search.advance(t + 30.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+}
+
+TEST(FalseCalls1, BandRuleJudgesABeatenCallAtItsLastReading) {
+    // M1WEF read twice and reported; 200 s later W1WEF is heard 60 times at 15 places. Each W1WEF reading beats M1WEF only on the
+    // points before M1WEF's last reading (none then), so M1WEF, its readings aging out, is not withdrawn (the WK0B case).
+    Stage s(band_config(15.0));
+    double t = bust_readings(s, 99, 21000.0, "M1WEF", 2, 0.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+    t = sp_readings(s, "W1WEF", 15, 4, t + 200.0, 1);
+    s.search.advance(t + 60.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+    EXPECT_NE(s.row("W1WEF"), nullptr);
+}
