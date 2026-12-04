@@ -149,11 +149,6 @@ bool one_letter_suffix(std::string_view base) { return base.size() >= 2 && is_le
 
 bool sender_after(std::string_view w) { return any_of_word(w, {"DE", "CQ", "TEST", "QRZ", "CQCQ", "TESTTEST", "POTA", "SOTA", "DX", "UP"}); }
 bool sender_before(std::string_view w) { return any_of_word(w, {"K", "KN", "<KN>", "<AR>", "<SK>", "AR", "SK", "TEST", "QRZ", "CQ", "UP", "<KA>"}); }
-// A word that follows CQ in a call for contacts (CQ CQ, CQ DE, CQ TEST, CQ CWT, CQ DX, CQ POTA): a CQ glued onto the call before it is
-// cut off only before one of these (ReadOptions::cq_glue).
-bool cq_follower(std::string_view w) {
-    return any_of_word(w, {"CQ", "CQCQ", "DE", "TEST", "QRZ", "DX", "POTA", "SOTA"}) || is_cq_event_word(w);
-}
 bool named_before(std::string_view w) { return any_of_word(w, {"DE", "5NN", "ENN", "599", "UR", "NR", "RST", "GM", "GA", "GE", "GN", "FB", "TNX", "TKS", "R", "SRI", "AGN"}); }
 bool stray_start(char c) { return c == 'E' || c == 'T' || c == 'I'; }
 bool stray_end(char c) { return c == 'E' || c == 'T' || c == 'K'; }
@@ -932,9 +927,13 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         const bool ends_in_cq = w.size() >= 5 && w.ends_with("CQ") && parse_call(w.substr(0, w.size() - 2));
         const bool ends_in_de = w.size() >= 5 && w.ends_with("DE") && parse_call(w.substr(0, w.size() - 2)) && i + 1 < words.size() && words[i + 1].text != w && parse_call(words[i + 1].text);
         const bool ends_in_word = ends_in_cq || ends_in_de;
-        // ReadOptions::cq_glue: a word ending in CQ that is a call whole (W2LCQ) is read whole as well as cut, unless the word after it,
-        // past stray E, T, I, is one that follows a CQ (cq_follower: K1A CQ CWT, VE3MW CQ TEST).
-        const bool cq_both = ends_in_cq && options.cq_glue != 0 && parse_call(w) && !cq_follower(after(i + 1));
+        // ReadOptions::cq_glue: a word ending in CQ that is a call whole (W2LCQ) is read whole as well as cut, both readings for the
+        // stage's evidence to choose between. A heuristic (cq-glue-1). Provenance: main's decodes of the 33 real logs held 46 such words
+        // in 32 (recording, word) groups; the whole was a real station in 5 (16 readings), the front in 3 (4), neither in 24; with the
+        // whole read too, the reported whole's occurrences hold a front read nowhere on its own (truncation_evidence). Limitation: the
+        // readings are made once, when the word is read, and their role and marks come from the words around it then (as role_of's);
+        // a later correction of the following words does not revisit them.
+        const bool cq_both = ends_in_cq && options.cq_glue != 0 && parse_call(w);
         if ((!ends_in_word || cq_both) && parse_call(w)) {
             const bool twice = (i > 0 && words[i - 1].text == w) || (i + 1 < words.size() && words[i + 1].text == w);
             const std::size_t before_emit = out.size();
