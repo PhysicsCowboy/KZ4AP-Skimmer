@@ -1783,7 +1783,16 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
         if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
         // A call one edit from a call read far more often over the band (CallSearchConfig::band_variant_ratio): decided here, at any
         // distance in frequency; a pair neither side of which wins so goes on to the rules at this place.
-        if (config_.band_variant_ratio > 0.0 && distance == 1 && (config_.band_variant_mode != 2.0 || c.base.size() == other.base.size())) {
+        const auto band_channel = [&] {
+            if (config_.band_variant_mode == 2.0) return c.base.size() == other.base.size();
+            if (config_.band_variant_mode != 3.0) return true;
+            // 3: one Morse element (or letter gap) apart, or the one a start of the other (a lost or added tail).
+            if (c.base.starts_with(other.base) || other.base.starts_with(c.base)) return true;
+            const std::string ec = c.elements.empty() ? element_string(c.base) : c.elements;
+            const std::string eo = other.elements.empty() ? element_string(other.base) : other.elements;
+            return edit_distance(ec, eo, 1) <= 1;
+        };
+        if (config_.band_variant_ratio > 0.0 && distance == 1 && band_channel()) {
             const double inf = std::numeric_limits<double>::infinity();
             const double band_mine = support(c, freq_hz, now_s, inf).points, band_theirs = support(other, freq_hz, now_s, inf).points;
             const auto band = [&](const Candidate& a, double pa, const Candidate& b, double pb) {

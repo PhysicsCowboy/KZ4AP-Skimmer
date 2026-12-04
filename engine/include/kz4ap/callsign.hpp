@@ -586,7 +586,8 @@ struct CallSearchConfig {
     // place when the other's points over the band within window_s of now reach band_variant_ratio times its own there, and at least
     // band_variant_min_points: a station heard many times as V and a few times as C, one edit away, is one station misread (a
     // station searching and pouncing is read at each runner's frequency, so its busts lie anywhere in the band, beyond variant_hz).
-    // band_variant_mode 1: any one edit; 2: a changed character only (same length). A noisy-channel choice with the band's
+    // band_variant_mode 1: any one edit; 2: a changed character only (same length); 3: one Morse element or letter gap apart
+    // (edit distance over element_string), or one call a start of the other. A noisy-channel choice with the band's
     // well-read calls as the dictionary (A.12).
     double band_variant_ratio = 0.0;
     double band_variant_min_points = 4.0;
