@@ -4830,9 +4830,9 @@ TEST(FinalReports1, AFragmentReportedFirstStays) {
     }
 }
 
-// A hold for a call with a near variant read at its place when it passes: IK0HBT read twice against IK0HBN's once passes at 10.9 s
-// (readings' time) and is held 30 s; IK0HBN read three times more in that time holds it when the hold ends, so it is never shown,
-// and IK0HBN (held 30 s in its turn, IK0HBT being its rival) is shown once its hold ends. Nothing is withdrawn. Without the hold
+// A hold for a call with a near variant read at its place when it passes: K1ABS read twice against K1ABC's once passes at 10.8 s
+// (readings' time) and is held 30 s (a pair one edit apart with no element relation: C -.-. and S ...); K1ABC read three times more in that time holds it when the hold ends, so it is never shown,
+// and K1ABC (held 30 s in its turn, K1ABS being its rival) is shown once its hold ends. Nothing is withdrawn. Without the hold
 // both are shown.
 TEST(FinalReports1, AHeldCallBeatenDuringItsHoldIsNeverShown) {
     for (const double hold : {0.0, 30.0}) {
@@ -4840,33 +4840,33 @@ TEST(FinalReports1, AHeldCallBeatenDuringItsHoldIsNeverShown) {
         std::vector<HoldEvent> log;
         s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
         s.born(1, 1000.0);
-        s.text(1, 1000.0, "DE IK0HBN ", 0.0);
-        s.text(1, 1000.0, "DE IK0HBT ", 5.0);
-        s.text(1, 1000.0, "DE IK0HBT ", 10.0);
+        s.text(1, 1000.0, "DE K1ABC ", 0.0);
+        s.text(1, 1000.0, "DE K1ABS ", 5.0);
+        s.text(1, 1000.0, "DE K1ABS ", 10.0);
         for (double t = 1.0; t <= 25.0; t += 1.0) s.search.advance(t);
-        EXPECT_EQ(s.row("IK0HBT") != nullptr, hold == 0.0) << hold;
-        for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE IK0HBN ", 20.0 + 10.0 * i);
+        EXPECT_EQ(s.row("K1ABS") != nullptr, hold == 0.0) << hold;
+        for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE K1ABC ", 20.0 + 10.0 * i);
         for (double t = 26.0; t <= 120.0; t += 1.0) s.search.advance(t);
-        EXPECT_NE(s.row("IK0HBN"), nullptr) << hold;
-        EXPECT_EQ(s.row("IK0HBT") != nullptr, hold == 0.0) << hold;
+        EXPECT_NE(s.row("K1ABC"), nullptr) << hold;
+        EXPECT_EQ(s.row("K1ABS") != nullptr, hold == 0.0) << hold;
         EXPECT_EQ(s.search.withdrawn(), 0u);
         EXPECT_EQ(s.search.pending(), 0u);
         if (hold > 0.0) {
-            // In order: IK0HBT passes (10.9 s), IK0HBN passes (20.9 s: a tie at 2 points goes to the earlier call), IK0HBT's hold
-            // ends with IK0HBN at 4 points against its 2 (dropped), IK0HBN's ends (reported).
+            // In order: K1ABS passes (10.8 s), K1ABC passes (20.8 s: a tie at 2 points goes to the earlier call), K1ABS's hold
+            // ends with K1ABC at 4 points against its 2 (dropped), K1ABC's ends (reported).
             ASSERT_EQ(log.size(), 4u);
-            EXPECT_EQ(log[0].base, "IK0HBT");
+            EXPECT_EQ(log[0].base, "K1ABS");
             EXPECT_EQ(log[0].event, "pass");
             EXPECT_EQ(log[0].relation, "variant");
-            EXPECT_EQ(log[0].rival, "IK0HBN");
+            EXPECT_EQ(log[0].rival, "K1ABC");
             EXPECT_DOUBLE_EQ(log[0].hold_s, 30.0);
-            EXPECT_EQ(log[1].base, "IK0HBN");
+            EXPECT_EQ(log[1].base, "K1ABC");
             EXPECT_EQ(log[1].event, "pass");
-            EXPECT_EQ(log[2].base, "IK0HBT");
+            EXPECT_EQ(log[2].base, "K1ABS");
             EXPECT_EQ(log[2].event, "drop");
-            EXPECT_EQ(log[3].base, "IK0HBN");
+            EXPECT_EQ(log[3].base, "K1ABC");
             EXPECT_EQ(log[3].event, "report");
-            EXPECT_GE(s.row("IK0HBN")->reported_s, log[1].at_s + 30.0);
+            EXPECT_GE(s.row("K1ABC")->reported_s, log[1].at_s + 30.0);
         } else {
             EXPECT_TRUE(log.empty());
         }
@@ -4917,18 +4917,18 @@ TEST(FinalReports1, ADroppedCallIsHeldAnewWhenItNextPasses) {
     std::vector<HoldEvent> log;
     s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
     s.born(1, 1000.0);
-    s.text(1, 1000.0, "DE IK0HBN ", 0.0);
-    s.text(1, 1000.0, "DE IK0HBT ", 5.0);
-    s.text(1, 1000.0, "DE IK0HBT ", 10.0);
-    s.text(1, 1000.0, "DE IK0HBN ", 20.0);
-    s.text(1, 1000.0, "DE IK0HBN ", 30.0);  // IK0HBN 3 against 2 when the hold ends: dropped
+    s.text(1, 1000.0, "DE K1ABC ", 0.0);
+    s.text(1, 1000.0, "DE K1ABS ", 5.0);
+    s.text(1, 1000.0, "DE K1ABS ", 10.0);
+    s.text(1, 1000.0, "DE K1ABC ", 20.0);
+    s.text(1, 1000.0, "DE K1ABC ", 30.0);  // K1ABC 3 against 2 when the hold ends: dropped
     for (double t = 1.0; t <= 60.0; t += 1.0) s.search.advance(t);
-    EXPECT_EQ(s.row("IK0HBT"), nullptr);
-    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE IK0HBT ", 60.0 + 5.0 * i);  // 5 against 3: passes again
+    EXPECT_EQ(s.row("K1ABS"), nullptr);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE K1ABS ", 60.0 + 5.0 * i);  // 5 against 3: passes again
     for (double t = 61.0; t <= 140.0; t += 1.0) s.search.advance(t);
-    ASSERT_NE(s.row("IK0HBT"), nullptr);
+    ASSERT_NE(s.row("K1ABS"), nullptr);
     int passes = 0;
-    for (const HoldEvent& h : log) passes += h.base == "IK0HBT" && h.event == "pass";
+    for (const HoldEvent& h : log) passes += h.base == "K1ABS" && h.event == "pass";
     EXPECT_EQ(passes, 2);
     EXPECT_EQ(s.search.withdrawn(), 0u);
 }
