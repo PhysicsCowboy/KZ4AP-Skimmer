@@ -57,6 +57,12 @@ measured anything. Any that prove trivially met or out of reach go back to the o
   - A floor only. RBN spots come from CW Skimmers, and only from stations calling CQ, so a confirmed call can show that
     we read what CW Skimmer reads, never more (owner, 2026-11-24).
   - In total, confirmed calls at least CW Skimmer's. On each recording, at least 90% of its count.
+  - **Compared at matched strictness (owner, 2026-12-04).** CW Skimmer reports fewer calls, some later, with fewer false;
+    matching its false calls may need a stricter report bar than ours. So every D1a test is made at a strictness setting
+    of ours (the call stage's report bar, a setting in the app) at which our false calls are at most CW Skimmer's; at
+    that setting our confirmed calls must be at least CW Skimmer's, and our first reports no later (median of ours minus
+    CW Skimmer's first spot, on the calls both report, at most 0 s). Every call ever shown counts. The app's default
+    strictness is the owner's choice, made from the measured settings.
   - **False calls (the owner, 2026-11-27, replacing a count of likely-false calls).** The first test counted
     likely-false calls: unconfirmed, and either a US-form call the FCC database says was never issued or one edit from
     a call the RBN spotted that day. It failed (ours 518, CW Skimmer's 217), but most such calls belong to stations the
