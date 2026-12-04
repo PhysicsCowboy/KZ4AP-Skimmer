@@ -929,15 +929,12 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         const bool lone_keyword = is_keyword(w);
         bool direct = lone_keyword;
         // A call's form that ends in CQ, or in DE before another call, is that word glued on: N3XUCQ, K7I DE only with a call behind it.
-        const bool cq_cut = w.size() >= 5 && w.ends_with("CQ") && parse_call(w.substr(0, w.size() - 2));
-        // ReadOptions::cq_glue at 2 or 3: a word that is a call whole (W2LCQ) is cut only when the word after it, past stray E, T, I,
-        // is one that follows a CQ (cq_follower: K1A CQ CWT, VE3MW CQ TEST); at 3 it is then read both ways.
-        const bool cq_whole = cq_cut && options.cq_glue >= 2 && parse_call(w) && !cq_follower(after(i + 1));
-        const bool ends_in_cq = cq_cut && !(cq_whole && options.cq_glue == 2);
+        const bool ends_in_cq = w.size() >= 5 && w.ends_with("CQ") && parse_call(w.substr(0, w.size() - 2));
         const bool ends_in_de = w.size() >= 5 && w.ends_with("DE") && parse_call(w.substr(0, w.size() - 2)) && i + 1 < words.size() && words[i + 1].text != w && parse_call(words[i + 1].text);
         const bool ends_in_word = ends_in_cq || ends_in_de;
-        // ReadOptions::cq_glue: at 1 a word ending in CQ is read whole as well as cut; at 3 so is one that cq_whole keeps.
-        const bool cq_both = ends_in_cq && !ends_in_de && (options.cq_glue == 1 || (options.cq_glue == 3 && cq_whole));
+        // ReadOptions::cq_glue: a word ending in CQ that is a call whole (W2LCQ) is read whole as well as cut, unless the word after it,
+        // past stray E, T, I, is one that follows a CQ (cq_follower: K1A CQ CWT, VE3MW CQ TEST).
+        const bool cq_both = ends_in_cq && options.cq_glue != 0 && parse_call(w) && !cq_follower(after(i + 1));
         if ((!ends_in_word || cq_both) && parse_call(w)) {
             const bool twice = (i > 0 && words[i - 1].text == w) || (i + 1 < words.size() && words[i + 1].text == w);
             const std::size_t before_emit = out.size();
