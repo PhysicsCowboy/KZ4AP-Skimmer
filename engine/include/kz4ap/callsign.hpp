@@ -582,28 +582,22 @@ struct CallSearchConfig {
     double pair_max_gap_spaces = 10.0;
     // ---- Busts of a call heard elsewhere on the band (false-calls-1). Each a setting; at 0 the rule before.
     //
-    // When not 0, an unlisted call one edit from another call (edit distance 1: a letter changed, added or dropped) is held at every
-    // place when the other's points over the band within window_s of now reach band_variant_ratio times its own there, and at least
-    // band_variant_min_points: a station heard many times as V and a few times as C, one edit away, is one station misread (a
-    // station searching and pouncing is read at each runner's frequency, so its busts lie anywhere in the band, beyond variant_hz).
-    // band_variant_mode 1: any one edit; 2: a changed character only (same length); 3: one Morse element or letter gap apart
-    // (edit distance over element_string), or one call a start of the other. A noisy-channel choice with the band's
-    // well-read calls as the dictionary (A.12).
-    double band_variant_ratio = 0.0;
+    // When not 0, an unlisted call C one character edit from another call V (edit distance 1) that is also one Morse element or
+    // letter gap from it (edit distance 1 over element_string: W1WEF read M1WEF, the W's dot lost), or that V starts or is started by
+    // (a lost or added tail: N6CHU read N6CH), is held at every place when V's points over the band within window_s of now reach
+    // band_variant_ratio times C's there, and at least band_variant_min_points, and V is read at band_variant_places places or more
+    // (same_place_hz-wide buckets of its occurrences' frequencies in window_s). A station searching and pouncing is read at each
+    // runner's frequency, so its busts lie anywhere in the band, beyond variant_hz, where the rules at a place never meet it; a
+    // runner's busts lie at its own place, where they do, and a call one edit from a runner heard elsewhere is as often another
+    // station (K8RL beside K7RL). A noisy-channel choice with the band's well-read calls as the dictionary: the busts of V expected
+    // over the band are e n_V, e the chance one reading of V reads C, so C read at most n_V / ratio times is no evidence of a second
+    // station (A.12). The values are heuristics chosen on D1a (false-calls-1): ratio 15 of 3, 5, 7, 10, 15, 20, 30 (the net value of
+    // the decision log's criterion: 6.5, 9.5, 4.5 at 10, 15, 20), 8 places of 0, 4, 8 (0 lost K8RL, K5KV and other runners'
+    // neighbors and delayed K0FX 282 s behind K0RX's CQs), the element relation over any one character edit (which lost N3AM, N2YC,
+    // S53K beside N3AD, N2YO, S53R); min_points 4 never bound.
+    double band_variant_ratio = 15.0;
     double band_variant_min_points = 4.0;
-    double band_variant_mode = 1.0;
-    // When not 0, two near variants (edit distance 1) tied on their points at a place are told apart by their points over the band
-    // within window_s, the better-read call winning; equal there too, the rule before (the earlier first reading).
-    double band_variant_tie = 0.0;
-    // When not 0, the band rule holds a call only for a rival that is reported (has passed its own bar). Mode 4 is mode 3 without
-    // the starts (one Morse element or letter gap apart only).
-    double band_variant_reported = 0.0;
-    // When above 0, the band rule holds a call only for a rival read at least this many places (same_place_hz-wide buckets) within
-    // window_s: a station searching and pouncing, whose busts can lie anywhere; a runner's busts lie at its place.
-    double band_variant_places = 0.0;
-    // When above 0, the ratio the band rule needs when the rival is also read on this carrier (within truncation_hz, in window_s):
-    // one transmission path read both ways, local evidence besides the band's.
-    double band_carrier_ratio = 0.0;
+    double band_variant_places = 8.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).

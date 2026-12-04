@@ -1781,33 +1781,22 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
         const auto [oldest, newest] = std::minmax_element(other.recent.begin(), other.recent.end(),
                                                           [](const Occurrence& a, const Occurrence& b) { return a.end_s < b.end_s; });
         if (newest->end_s < now_s - config_.variant_s || oldest->end_s > now_s + config_.variant_s) continue;
-        // A call one edit from a call read far more often over the band (CallSearchConfig::band_variant_ratio): decided here, at any
-        // distance in frequency; a pair neither side of which wins so goes on to the rules at this place.
-        const auto band_channel = [&] {
-            if (config_.band_variant_mode == 2.0) return c.base.size() == other.base.size();
-            if (config_.band_variant_mode != 3.0 && config_.band_variant_mode != 4.0) return true;
-            // 3: one Morse element (or letter gap) apart, or the one a start of the other (a lost or added tail).
-            if (config_.band_variant_mode == 3.0 && (c.base.starts_with(other.base) || other.base.starts_with(c.base))) return true;
+        // A call one edit from a call read far more often over the band, by a searching and pouncing station (CallSearchConfig::
+        // band_variant_ratio): decided here, at any distance in frequency; a pair neither side of which wins so goes on to the rules at
+        // this place. The pair: one character edit, and one Morse element or letter gap apart, or the one a start of the other.
+        const auto band_pair = [&] {
+            if (c.base.starts_with(other.base) || other.base.starts_with(c.base)) return true;
             const std::string ec = c.elements.empty() ? element_string(c.base) : c.elements;
             const std::string eo = other.elements.empty() ? element_string(other.base) : other.elements;
             return edit_distance(ec, eo, 1) <= 1;
         };
-        if (config_.band_variant_ratio > 0.0 && distance == 1 && band_channel()) {
+        if (config_.band_variant_ratio > 0.0 && distance == 1 && band_pair()) {
             const double inf = std::numeric_limits<double>::infinity();
             const double band_mine = support(c, freq_hz, now_s, inf).points, band_theirs = support(other, freq_hz, now_s, inf).points;
             const auto band = [&](const Candidate& a, double pa, const Candidate& b, double pb) {
-                // On this carrier too (CallSearchConfig::band_carrier_ratio): the rival read within truncation_hz of the place.
-                double ratio = config_.band_variant_ratio;
-                if (config_.band_carrier_ratio > 0.0 &&
-                    std::any_of(a.recent.begin(), a.recent.end(), [&](const Occurrence& o) {
-                        return std::abs(o.freq_hz - freq_hz) <= config_.truncation_hz && std::abs(now_s - o.end_s) <= config_.window_s;
-                    }))
-                    ratio = std::min(ratio, config_.band_carrier_ratio);
-                if (b.known || (config_.band_variant_reported != 0.0 && !a.reported) || pa < config_.band_variant_min_points || pa < ratio * pb)
-                    return false;
-                if (config_.band_variant_places <= 0.0) return true;
-                // A station heard at several places (searching and pouncing): its busts can lie anywhere in the band; a runner's lie at
-                // its own place, where the rules at a place weigh them. Places: same_place_hz-wide buckets of its occurrences' frequencies.
+                if (b.known || pa < config_.band_variant_min_points || pa < config_.band_variant_ratio * pb) return false;
+                // Heard at several places: its busts can lie anywhere in the band; a runner's lie at its own place, where the rules at a
+                // place weigh them. Places: same_place_hz-wide buckets of its occurrences' frequencies in the window.
                 std::vector<std::int64_t> places;
                 for (const Occurrence& o : a.recent) {
                     if (std::abs(now_s - o.end_s) > config_.window_s) continue;
@@ -1867,12 +1856,6 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             if (b.known && !a.known) return pa >= listed(pb);
             if (pa > need * pb) return true;
             if (pa != pb || d != 1) return false;
-            // A tie decided by the points over the band, when they differ (CallSearchConfig::band_variant_tie).
-            if (config_.band_variant_tie != 0.0) {
-                const double inf = std::numeric_limits<double>::infinity();
-                const double ba = support(a, freq_hz, now_s, inf).points, bb = support(b, freq_hz, now_s, inf).points;
-                if (ba != bb) return ba > bb;
-            }
             // A tie: the earlier call, unless they begin on one word (within 1 s; heuristic), where the later is what a correction made of it.
             if (std::abs(a.first_s - b.first_s) <= 1.0) return a.made > b.made;
             return a.first_s < b.first_s;
