@@ -412,10 +412,10 @@ void MainWindow::build_call_controls() {
         const QString points = QString::number(p, 'g', 3);
         strictness_box_->addItem(p == callsign::kStrictnessDefault ? tr("%1 (default)").arg(points) : points, p);
     }
-    strictness_box_->setToolTip(tr("How many repeats a call not on the known-call list must be heard before it is reported: a call heard "
-                                   "whole counts 1, one read with a letter missing or its letters spaced apart less. Higher: fewer false "
-                                   "calls, but fewer real ones, and later. Calls already listed stay. The known-call list's own bars do "
-                                   "not change."));
+    strictness_box_->setToolTip(tr("How many times a call not on the known-call list must be heard before it is reported, in points: "
+                                   "the call read as a whole word counts 1, read with a stray letter taken off or joined from letters "
+                                   "sent apart less. Higher: fewer false calls, but fewer real ones, and later. Calls already listed "
+                                   "stay listed. A call on the known-call list needs what it did."));
     connect(strictness_box_, &QComboBox::currentIndexChanged, this,
             [this](int index) { set_strictness(strictness_box_->itemData(index).toDouble()); });
     skimmer_controls_.push_back(bar->addWidget(strictness_box_));
