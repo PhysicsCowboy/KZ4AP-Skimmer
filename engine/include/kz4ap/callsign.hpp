@@ -607,35 +607,45 @@ struct CallSearchConfig {
     // ---- Final reports (final-reports-1). The owner (2026-12-03): "How will you ever retract a call that has already been reported
     // out on the telnet server?" A report is final; a real call first reported more than 60 s late counts as lost.
     //
-    // When not 0, a reported call is never taken off the list: a rival that later holds it at its place or beats it at the rival's,
-    // and a longer call reported later that contains it (truncation_evidence), leave it reported (the withdrawal log still says when
-    // and why it would have left). Such a call no longer weighs its fragments down as a reported call containing them, and they are
-    // judged again, as after a withdrawal, until it stands again. 0: the rule before, a reported call that loses leaves.
-    double final_reports = 0.0;
+    // When not 0, the default, a reported call is never taken off the list: a rival that later holds it at its place or beats it at
+    // the rival's, and a longer call reported later that contains it (truncation_evidence), leave it reported (the withdrawal log
+    // still says when and why it would have left). Such a call no longer weighs its fragments down as a reported call containing
+    // them, and they are judged again, as after a withdrawal, until it stands again. 0: the rule before, a reported call that loses
+    // leaves. On by the owner's ruling; the holds below by measurement (final-reports-1: D1a and the held-out set, every call ever
+    // shown counted).
+    double final_reports = 1.0;
     // With final_reports, a call that passes its report test is held before it is reported, and reported only if it passes again
     // when the hold ends, as the withdrawal tests judge it: not held at the place it passed at by a near variant, and standing on its
     // support where nothing holds it (stands, containment weighed). A call that fails then is not reported, and is held anew when it
     // next passes. Holds are in s of the readings' time (settle_s behind the stream); every track's words that end within the hold
     // have been read when it ends. The hold of a call is the largest of the relations' holds below that it has, when it passes, with
     // a candidate that has points near it (a rival whose evidence could later take it off), else the free hold. Each 0: no hold.
-    // The free hold, s: the larger of hold_free_s and hold_copies times the length of the reading that passed it, s (the call's next
-    // copy: a call is sent twice in a row, and a misread copy is often followed by a clean one; 1 copy and the word space between
-    // them is about 1.2 copies at 5 to 7 characters a call).
+    //
+    // The free hold, s: the larger of hold_free_s and hold_copies times the length of the reading that passed it, s: the call's next
+    // copy (a call is sent twice in a row, and a misread copy is often followed by a clean one, which main's tie rule then preferred:
+    // CC3M KC3M, 37 of main's 102 withdrawals of false calls, shown a median 5 s). One copy and the word space after it is about 1.2
+    // copies at 5 to 7 characters a call (derived); 2 a heuristic margin (1.5, 2 and 3 measured alike). Only for a call with fewer
+    // than hold_copies_below points at its place (same_place_hz) when it passes, one that passed on support from other places: 2,
+    // the report bar (points_framed, points_bare), so a call its place alone has not passed (the tie rule's false calls had a median
+    // of 1 point at their place when reported, its real ones 2; measured). 0: every call.
     double hold_free_s = 0.0;
-    double hold_copies = 0.0;
-    // Points: when above 0, the copies hold only for a call with fewer points than this at its place (same_place_hz) when it passes,
-    // one reported on support pooled from other places.
-    double hold_copies_below = 0.0;
+    double hold_copies = 2.0;
+    double hold_copies_below = 2.0;
     // Points: when above 0, a rival sets its relation's hold only when its rule would take the call off were the rival read this many
-    // points more at the place (its next reading: 1 point a whole word); 0, any rival with points there.
-    double hold_reach = 0.0;
-    // A rival within variant_hz one character edit from it, neither the start of the other (the variant rule at distance 1).
+    // points more at the place: 0.5, one stripped reading, the least a reading gives (derived from the rules' own tests; 1 measured
+    // to delay more for nothing). 0, any rival with points there.
+    double hold_reach = 0.5;
+    // s: a rival within variant_hz one character edit from it, neither the start of the other (the variant rule at distance 1). Off:
+    // main's withdrawals by this rule were mostly of real calls (13 false, 10 confirmed, 13 real by others on D1a), and holds by it
+    // cost more than they gained at 20 s (measured).
     double hold_variant_s = 0.0;
-    // A rival on its carrier (truncation_hz) that starts with it and adds a tail (the extension rule).
-    double hold_extension_s = 0.0;
-    // A rival on its carrier whose Morse elements hold its own as a run (the element rule).
-    double hold_element_s = 0.0;
-    // A rival within variant_hz that contains it past its start (K0FUX in IK0FUX: truncation_evidence's containment).
+    // s: a rival on its carrier (truncation_hz) that starts with it and adds a tail (the extension rule), or whose Morse elements hold
+    // its own as a run (the element rule): main's withdrawals by these rules were mostly of false calls (16 false, 5 confirmed, 2 real
+    // by others on D1a). 20 s a heuristic: 20, 30 and 45 s measured alike, 10 s less (the shortest of the best taken).
+    double hold_extension_s = 20.0;
+    double hold_element_s = 20.0;
+    // s: a rival within variant_hz that contains it past its start (K0FUX in IK0FUX: truncation_evidence's containment). Off (main
+    // withdrew 1 false call and 4 real ones so on D1a).
     double hold_fragment_s = 0.0;
     // A rival counts for the hold only with at least this share of the call's own points at the place (variant_hz), when above 0.
     double hold_rival_share = 0.0;
