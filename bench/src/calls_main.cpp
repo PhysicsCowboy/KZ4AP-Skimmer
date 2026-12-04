@@ -91,6 +91,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"band_variant_ratio", &c.band_variant_ratio}, {"band_variant_min_points", &c.band_variant_min_points},
         {"band_variant_mode", &c.band_variant_mode}, {"band_variant_tie", &c.band_variant_tie},
         {"band_variant_reported", &c.band_variant_reported}, {"band_variant_places", &c.band_variant_places},
+        {"band_carrier_ratio", &c.band_carrier_ratio},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},

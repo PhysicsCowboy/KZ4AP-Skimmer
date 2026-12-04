@@ -1796,8 +1796,14 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             const double inf = std::numeric_limits<double>::infinity();
             const double band_mine = support(c, freq_hz, now_s, inf).points, band_theirs = support(other, freq_hz, now_s, inf).points;
             const auto band = [&](const Candidate& a, double pa, const Candidate& b, double pb) {
-                if (b.known || (config_.band_variant_reported != 0.0 && !a.reported) || pa < config_.band_variant_min_points ||
-                    pa < config_.band_variant_ratio * pb)
+                // On this carrier too (CallSearchConfig::band_carrier_ratio): the rival read within truncation_hz of the place.
+                double ratio = config_.band_variant_ratio;
+                if (config_.band_carrier_ratio > 0.0 &&
+                    std::any_of(a.recent.begin(), a.recent.end(), [&](const Occurrence& o) {
+                        return std::abs(o.freq_hz - freq_hz) <= config_.truncation_hz && std::abs(now_s - o.end_s) <= config_.window_s;
+                    }))
+                    ratio = std::min(ratio, config_.band_carrier_ratio);
+                if (b.known || (config_.band_variant_reported != 0.0 && !a.reported) || pa < config_.band_variant_min_points || pa < ratio * pb)
                     return false;
                 if (config_.band_variant_places <= 0.0) return true;
                 // A station heard at several places (searching and pouncing): its busts can lie anywhere in the band; a runner's lie at

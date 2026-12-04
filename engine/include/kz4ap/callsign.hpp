@@ -601,6 +601,9 @@ struct CallSearchConfig {
     // When above 0, the band rule holds a call only for a rival read at least this many places (same_place_hz-wide buckets) within
     // window_s: a station searching and pouncing, whose busts can lie anywhere; a runner's busts lie at its place.
     double band_variant_places = 0.0;
+    // When above 0, the ratio the band rule needs when the rival is also read on this carrier (within truncation_hz, in window_s):
+    // one transmission path read both ways, local evidence besides the band's.
+    double band_carrier_ratio = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
