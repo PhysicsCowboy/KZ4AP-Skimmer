@@ -595,6 +595,9 @@ struct CallSearchConfig {
     // When not 0, two near variants (edit distance 1) tied on their points at a place are told apart by their points over the band
     // within window_s, the better-read call winning; equal there too, the rule before (the earlier first reading).
     double band_variant_tie = 0.0;
+    // When not 0, the band rule holds a call only for a rival that is reported (has passed its own bar). Mode 4 is mode 3 without
+    // the starts (one Morse element or letter gap apart only).
+    double band_variant_reported = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
