@@ -1,8 +1,9 @@
 // kz4ap-calls: the callsign stage over a recording, without the app: the list it reports, as CSV, and the stage's own CPU.
-//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--why WHY.csv] [--holds HOLDS.csv] [--row-events R.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
-//   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--set NAME=VALUE]...
+//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--strictness POINTS] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--why WHY.csv] [--holds HOLDS.csv] [--row-events R.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
+//   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--strictness POINTS] [--set NAME=VALUE]...
 // --log keeps the decoder's events, so that --replay can try the stage's settings in seconds, on the same text.
 // --dset sets the segmental decoder's settings, as kz4ap-bench's --set does; --set is the stage's.
+// --strictness sets the stage's report bars together (callsign::apply_strictness, the app's Strictness box), before any --set that follows it.
 // --shown writes each track's text as shown at the end, raw and with the reported calls read as the calls (one JSON line a track).
 // Receiver audio (a one-channel WAV, or --audio): [--audio] [--audio-channel N] [--passband-hz LO,HI] [--dial-khz KHZ] [--pitch-hz HZ]
 // [--sideband usb|lsb] (audio_options.hpp); without --dial-khz the list's freq_hz are audio tone frequencies and freq_khz is empty.
@@ -127,6 +128,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--threads") o.threads = std::stoi(next());
         else if (a == "--center-khz") o.center_hz = 1000.0 * std::stod(next());
         else if (a == "--mirror") o.mirror = true;
+        else if (a == "--strictness") apply_strictness(o.config, std::stod(next()));
         else if (a == "--set") set_value(o.config, next());
         else if (a == "--dset") o.decoder_settings.push_back(next());
         else if (a == "--detector") o.detector_settings.push_back(next());

@@ -1209,6 +1209,23 @@ KnownCalls KnownCalls::read_file(const std::string& path) {
 
 CallSearch::CallSearch(CallSearchConfig config, std::shared_ptr<const KnownCalls> known) : config_(config), known_(std::move(known)) {}
 
+double sanitized_strictness(double points) {
+    if (!std::isfinite(points)) return kStrictnessDefault;
+    const double clamped = std::clamp(points, kStrictnessMin, kStrictnessMax);
+    return kStrictnessMin + std::round((clamped - kStrictnessMin) / kStrictnessStep) * kStrictnessStep;
+}
+
+void apply_strictness(CallSearchConfig& config, double points) {
+    const double bar = sanitized_strictness(points);
+    config.points_framed = bar;
+    config.points_bare = bar;
+    config.points_named = bar;
+    config.tiny_points = bar;
+    config.hold_copies_below = bar;
+}
+
+void CallSearch::set_strictness(double points) { apply_strictness(config_, points); }
+
 void CallSearch::set_known(std::shared_ptr<const KnownCalls> known) {
     known_ = std::move(known);
     for (auto& [base, c] : candidates_) {

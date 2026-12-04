@@ -417,6 +417,60 @@ TEST(CallSearch, OnceIsNotEnoughTwiceFramedIs) {
     EXPECT_EQ(s.row("K1ABC")->count, 3u);
 }
 
+// Strictness (strictness-1): one number sets the general report bars together; the default leaves the configuration as it is.
+TEST(CallSearch, StrictnessSetsTheGeneralBarsTogether) {
+    const CallSearchConfig d;
+    CallSearchConfig c;
+    apply_strictness(c, kStrictnessDefault);
+    EXPECT_DOUBLE_EQ(c.points_framed, d.points_framed);
+    EXPECT_DOUBLE_EQ(c.points_bare, d.points_bare);
+    EXPECT_DOUBLE_EQ(c.points_named, d.points_named);
+    EXPECT_DOUBLE_EQ(c.tiny_points, d.tiny_points);
+    EXPECT_DOUBLE_EQ(c.hold_copies_below, d.hold_copies_below);
+    EXPECT_DOUBLE_EQ(strictness_of(d), kStrictnessDefault);
+    apply_strictness(c, 3.5);
+    for (const double v : {c.points_framed, c.points_bare, c.points_named, c.tiny_points, c.hold_copies_below}) EXPECT_DOUBLE_EQ(v, 3.5);
+    EXPECT_DOUBLE_EQ(c.points_known, d.points_known);  // a listed call's bars stay
+    EXPECT_DOUBLE_EQ(c.points_known_bare, d.points_known_bare);
+    EXPECT_DOUBLE_EQ(c.short_points, d.short_points);  // and the forms' own
+    EXPECT_DOUBLE_EQ(sanitized_strictness(2.7), 2.5);
+    EXPECT_DOUBLE_EQ(sanitized_strictness(2.8), 3.0);
+    EXPECT_DOUBLE_EQ(sanitized_strictness(0.0), kStrictnessMin);
+    EXPECT_DOUBLE_EQ(sanitized_strictness(99.0), kStrictnessMax);
+    EXPECT_DOUBLE_EQ(sanitized_strictness(std::nan("")), kStrictnessDefault);
+}
+
+// At strictness 3 a call framed twice is not reported, three times it is; a strictness set while the stage runs counts from the next
+// reading on.
+TEST(CallSearch, StrictnessThreeNeedsAThirdCopyAndCanBeChangedWhileRunning) {
+    CallSearchConfig config;
+    apply_strictness(config, 3.0);
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "CQ DE K1ABC ", 0.0);
+    s.text(1, 1000.0, "CQ DE K1ABC ", 40.0);
+    s.search.advance(100.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.text(1, 1000.0, "CQ DE K1ABC ", 110.0);
+    s.search.advance(200.0);
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+
+    Stage t(config);
+    t.born(1, 1000.0);
+    t.text(1, 1000.0, "CQ DE K2ABC ", 0.0);
+    t.search.advance(30.0);
+    t.search.set_strictness(5.0);
+    EXPECT_DOUBLE_EQ(t.search.strictness(), 5.0);
+    t.text(1, 1000.0, "CQ DE K2ABC ", 40.0);
+    t.text(1, 1000.0, "CQ DE K2ABC ", 80.0);
+    t.search.advance(150.0);
+    EXPECT_EQ(t.row("K2ABC"), nullptr);  // 3 points, the bar 5
+    t.search.set_strictness(2.0);
+    t.text(1, 1000.0, "CQ DE K2ABC ", 160.0);
+    t.search.advance(250.0);
+    EXPECT_NE(t.row("K2ABC"), nullptr);
+}
+
 TEST(CallSearch, BareNeedsTwoAndAFarPlaceAddsOnlyWhenPooled) {
     // pool_places: one call is one station; read once at 1 kHz and once at 9 kHz, it has two independent readings. Off (call-1 to rob-1),
     // points add only within same_place_hz.

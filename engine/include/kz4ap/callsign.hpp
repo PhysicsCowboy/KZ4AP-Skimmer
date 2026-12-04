@@ -659,6 +659,28 @@ struct CallSearchConfig {
     double hold_rival_share = 0.0;
 };
 
+// ---- Strictness (strictness-1; the owner's ruling of 2026-12-04: D1a parity is judged at matched strictness, and strictness is an
+// app setting whose default is his choice)
+//
+// One number, in points: the report bar an unlisted call must reach, as repeats heard (a whole word 1 point, a stripped reading
+// stripped_points, a joined one joined_points). It sets the general bars together: points_framed, points_bare, points_named and
+// tiny_points, and hold_copies_below, which is "the report bar" by its definition (a call with fewer points than the bar at its own
+// place is held for its next copy). Every other setting stays: the bars of the special forms (short_points, unusual_points and the
+// like) apply on top of it, and so at a strictness at or above theirs they no longer bind; a listed call's bars (points_known,
+// points_known_bare) do not change, since the list is evidence of its own. kStrictnessDefault leaves the configuration as it is.
+// Heuristic: one bar for framed and bare calls alike, as the defaults have it; the measured curve is in the decision log.
+inline constexpr double kStrictnessDefault = 2.0;
+inline constexpr double kStrictnessMin = 1.5;
+inline constexpr double kStrictnessMax = 5.0;
+inline constexpr double kStrictnessStep = 0.5;
+// The value clamped to [kStrictnessMin, kStrictnessMax] and rounded to the nearest kStrictnessStep; a value that is not finite
+// gives kStrictnessDefault.
+double sanitized_strictness(double points);
+// Sets config's general report bars to `points` (sanitized_strictness), as described above.
+void apply_strictness(CallSearchConfig& config, double points);
+// The strictness a configuration has: its points_framed (apply_strictness sets the bars together).
+inline double strictness_of(const CallSearchConfig& config) { return config.points_framed; }
+
 // Why a reported call left the list, or would have under final_reports (CallSearch::set_withdrawal_log).
 struct Withdrawal {
     std::string base;      // the call taken off
@@ -750,6 +772,10 @@ public:
     // form's setting at 1, CallSearchConfig::unusual_form and the like) refused before is not read again.
     void set_known(std::shared_ptr<const KnownCalls> known);
     const std::shared_ptr<const KnownCalls>& known() const { return known_; }
+    // A new strictness (apply_strictness) from now on: each call is tested against the new bars at its next test. What has been
+    // reported stays reported (final_reports); a call held is judged at its hold's end by the new bars.
+    void set_strictness(double points);
+    double strictness() const { return strictness_of(config_); }
 
     void apply(const TrackEvent& event);
     void apply(const DecodedTextEvent& event);

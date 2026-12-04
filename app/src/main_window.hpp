@@ -167,6 +167,7 @@ private:
     // Decoder-only mode on or off: the stage goes or comes (a new one, reading the tracks born from then on), with its controls and list.
     void set_decoder_only(bool on);
     void set_signed_only(bool on);
+    void set_strictness(double points);
     // A known-call list from a file, or the reason it was refused (also in the controls' status). False if refused, as in decoder-only mode.
     bool load_known_calls(const QString& path, const QString& how);
     // kind: where the list came from, for the settings (KnownKind::None with a null list).
@@ -281,6 +282,7 @@ private:
     KnownCallDownloader* downloader_ = nullptr;  // made on the first download, never before
     QComboBox* mode_box_ = nullptr;
     QComboBox* list_box_ = nullptr;
+    QComboBox* strictness_box_ = nullptr;
     QLabel* known_label_ = nullptr;
     QAction* known_download_ = nullptr;
     std::vector<QAction*> skimmer_controls_;  // the toolbar's call controls, hidden in decoder-only mode

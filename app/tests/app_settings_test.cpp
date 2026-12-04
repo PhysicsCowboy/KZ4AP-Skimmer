@@ -179,6 +179,30 @@ TEST(AppSettings, ListeningChoicesFollowTheSameRules) {
     EXPECT_DOUBLE_EQ(sanitized(c).listen_pitch_hz, 300.0);
 }
 
+// Strictness (strictness-1): given for a run, saved only if changed in it; out of range or off the 0.5-point steps, the nearest step
+// in range.
+TEST(AppSettings, StrictnessFollowsTheSameRules) {
+    UserChoices saved;
+    saved.strictness = 3.0;
+    GivenChoices given;
+    given.strictness = 4.0;
+    const UserChoices start = start_choices(saved, given);
+    EXPECT_DOUBLE_EQ(start.strictness, 4.0);
+    UserChoices now = start;
+    EXPECT_DOUBLE_EQ(choices_to_save(saved, start, now, given).strictness, 3.0);  // given, unchanged: the saved value
+    now.strictness = 2.5;
+    EXPECT_DOUBLE_EQ(choices_to_save(saved, start, now, given).strictness, 2.5);  // changed in the run
+    UserChoices c;
+    c.strictness = 9.0;
+    EXPECT_DOUBLE_EQ(sanitized(c).strictness, kz4ap::callsign::kStrictnessMax);
+    c.strictness = 0.0;
+    EXPECT_DOUBLE_EQ(sanitized(c).strictness, kz4ap::callsign::kStrictnessMin);
+    c.strictness = 2.7;
+    EXPECT_DOUBLE_EQ(sanitized(c).strictness, 2.5);
+    c.strictness = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_DOUBLE_EQ(sanitized(c).strictness, kz4ap::callsign::kStrictnessDefault);
+}
+
 // The spot server's choices: off, port 7300 and no call by default; given on the command line for a run, saved only if changed in it;
 // a port outside 1 to 65535 back to the default, the call as its lines carry it.
 TEST(AppSettings, SpotServerChoicesFollowTheSameRules) {

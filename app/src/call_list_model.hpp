@@ -34,6 +34,10 @@ public:
     callsign::CallSearch* search() { return search_.get(); }
     // A new known-call list, or none, for the stage running (CallSearch::set_known); the next start takes it too.
     void set_known(std::shared_ptr<const callsign::KnownCalls> known);
+    // The stage's strictness (callsign::apply_strictness), points: for the stage running from now on (CallSearch::set_strictness: what has
+    // been reported stays), and for the next start.
+    void set_strictness(double points);
+    double strictness() const { return strictness_; }
     // Every call (the default, as CW Skimmer lists them), or only the signed ones (callsign::is_signed).
     void set_signed_only(bool on);
     bool signed_only() const { return signed_only_; }
@@ -65,6 +69,7 @@ private:
     std::vector<std::size_t> shown_;  // indices into search_->calls() of the rows shown, in order
     std::vector<std::string> shown_bases_;  // their calls (CallRow::base), as laid out
     bool signed_only_ = false;
+    double strictness_ = callsign::kStrictnessDefault;
     std::uint64_t seen_version_ = 0;
     std::optional<double> center_hz_;
     double now_s_ = 0;

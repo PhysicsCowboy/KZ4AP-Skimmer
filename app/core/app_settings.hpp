@@ -4,6 +4,8 @@
 // changes that control during the run.
 #pragma once
 
+#include "kz4ap/callsign.hpp"
+
 #include <optional>
 #include <string>
 
@@ -24,6 +26,9 @@ struct UserChoices {
     // Calls toolbar.
     bool decoder_only = false;  // Mode: Decoder only
     bool signed_only = false;   // List: Signed calls only
+    // Strictness: the report bar an unlisted call must reach, in points (repeats heard; callsign::apply_strictness), 1.5 to 5 in
+    // steps of 0.5. Its default is the program's (callsign::kStrictnessDefault), the owner's choice.
+    double strictness = callsign::kStrictnessDefault;
     KnownChoice known;
     // Transport: stream seconds per second of wall clock, 1, 2, 5, 10, or kAsFastAsPossible (Max; infinity).
     double speed = 1.0;
@@ -78,6 +83,7 @@ struct UserChoices {
 struct GivenChoices {
     std::optional<bool> decoder_only;
     std::optional<bool> signed_only;
+    std::optional<double> strictness;
     std::optional<KnownChoice> known;
     std::optional<double> speed;
     std::optional<std::string> radio_serial;
