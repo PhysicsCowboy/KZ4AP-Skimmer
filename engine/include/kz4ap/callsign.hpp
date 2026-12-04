@@ -263,8 +263,10 @@ struct ReadOptions {
     // short copy on both sides of it, none for a longer copy with a sign-off glued on.
     int pair_copies = 0;
     double pair_max_gap_spaces = 10.0;
-    // A word of a call's form that ends in CQ, its front a call too (W2LCQ: W2L CQ), is cut there at 0 (N3XUCQ). At 1 it is also read
-    // whole, both readings for the stage to choose between (CallSearchConfig::cq_glue).
+    // A word that ends in CQ, its front a call (N3XUCQ: N3XU CQ; W2LCQ: W2L CQ), is cut there at 0. At 1 a word that is a call whole
+    // (W2LCQ) is also read whole, both readings for the stage to choose between. At 2 such a word is cut only when the word after it,
+    // past stray E, T, I, is one that follows a CQ (CQ, CQCQ, DE, TEST, QRZ, DX, POTA, SOTA or an event word: K1A CQ CWT), else read
+    // whole only; at 3, in that case, both ways (CallSearchConfig::cq_glue).
     int cq_glue = 0;
 };
 
