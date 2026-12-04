@@ -611,20 +611,24 @@ struct CallSearchConfig {
     // and a longer call reported later that contains it (truncation_evidence), leave it reported (the withdrawal log still says when
     // and why it would have left). 0: the rule before, a reported call that loses leaves.
     double final_reports = 0.0;
-    // With final_reports, a call that passes its report test is held this long before it is reported, s of stream (its readings'
-    // time), and reported only if it passes again then, as the withdrawal tests judge it: not held at the place it passed at by a
-    // near variant, and standing on its support where nothing holds it (stands, containment weighed). A call that fails then is
-    // not reported, and is held anew when it next passes. The hold of a call is the largest of the holds below whose relation it
-    // has, at the moment it passes, with a candidate that has points within variant_hz of its place and window_s of now (a rival
-    // whose evidence could later beat it); hold_free_s when it has none. Each 0: no hold. Heuristics (A.12; final-reports-1).
+    // With final_reports, a call that passes its report test is held before it is reported, and reported only if it passes again
+    // when the hold ends, as the withdrawal tests judge it: not held at the place it passed at by a near variant, and standing on its
+    // support where nothing holds it (stands, containment weighed). A call that fails then is not reported, and is held anew when it
+    // next passes. Holds are in s of the readings' time (settle_s behind the stream); every track's words that end within the hold
+    // have been read when it ends. The hold of a call is the largest of the relations' holds below that it has, when it passes, with
+    // a candidate that has points near it (a rival whose evidence could later take it off), else the free hold. Each 0: no hold.
+    // The free hold, s: the larger of hold_free_s and hold_copies times the length of the reading that passed it, s (the call's next
+    // copy: a call is sent twice in a row, and a misread copy is often followed by a clean one; 1 copy and the word space between
+    // them is about 1.2 copies at 5 to 7 characters a call).
     double hold_free_s = 0.0;
-    // A near variant by spelling, neither the start of the other (edit distance 1, or 2 where the variant rules weigh two: K1T K1BX).
+    double hold_copies = 0.0;
+    // A rival within variant_hz one character edit from it, neither the start of the other (the variant rule at distance 1).
     double hold_variant_s = 0.0;
-    // One the start of the other (K5N and K5NXY): the prefix rule, the extension rule, joined_covers.
+    // A rival on its carrier (truncation_hz) that starts with it (the extension rule; the prefix rule there).
     double hold_extension_s = 0.0;
-    // One's Morse elements a run of the other's, not by spelling (W5E in W5WMQ): the element rule.
+    // A rival on its carrier whose Morse elements hold its own as a run (the element rule).
     double hold_element_s = 0.0;
-    // The call inside a longer one, not at its start (K0FUX in IK0FUX, N4K in KN4KX): truncation_evidence's containment.
+    // A rival within variant_hz that contains it past its start (K0FUX in IK0FUX: truncation_evidence's containment).
     double hold_fragment_s = 0.0;
     // A rival counts for the hold only with at least this share of the call's own points at the place (variant_hz), when above 0.
     double hold_rival_share = 0.0;
@@ -926,6 +930,7 @@ private:
     std::function<void(const CallReading&, double)> reading_log_;
     std::function<void(const Withdrawal&)> withdrawal_log_;
     std::function<void(const HoldEvent&)> hold_log_;
+    double reading_s_ = 0.0;  // s: the length of the reading being weighed (hold_copies)
     std::set<std::string> pending_;  // bases held (final_reports' holds), in order so that their end does not depend on the library
     std::map<std::uint32_t, TrackText> tracks_;  // in the order of their ids, so that the order of reading does not depend on the library
     std::unordered_map<std::string, Candidate> candidates_;

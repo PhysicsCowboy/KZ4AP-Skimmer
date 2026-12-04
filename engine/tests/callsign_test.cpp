@@ -4753,3 +4753,180 @@ TEST(FalseCalls1, BandRuleJudgesABeatenCallAtItsLastReading) {
     EXPECT_NE(s.row("M1WEF"), nullptr);
     EXPECT_NE(s.row("W1WEF"), nullptr);
 }
+
+// ---- Final reports (final-reports-1): a report is final; a call is held before its first report instead of withdrawn after it.
+
+namespace {
+CallSearchConfig final_config(double hold_variant_s = 0.0, double hold_free_s = 0.0) {
+    CallSearchConfig config;
+    config.final_reports = 1.0;
+    config.hold_variant_s = hold_variant_s;
+    config.hold_free_s = hold_free_s;
+    return config;
+}
+}  // namespace
+
+// AMisreadingLosesToItsBetterRival's case: by default IK0HBT leaves when IK0HBN beats it at IK0HBN's reading, and the withdrawal
+// log says so (rule variant, decided at the rival's reading); under final_reports it stays, the log saying each time it would have.
+TEST(FinalReports1, AReportedCallStaysAndTheLogSaysWhy) {
+    for (const double final_reports : {0.0, 1.0}) {
+        CallSearchConfig config;
+        config.final_reports = final_reports;
+        Stage s(config);
+        std::vector<Withdrawal> log;
+        s.search.set_withdrawal_log([&](const Withdrawal& w) { log.push_back(w); });
+        s.born(1, 1000.0);
+        for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE IK0HBT ", 10.0 * i);
+        s.search.advance(40.0);
+        ASSERT_NE(s.row("IK0HBT"), nullptr);
+        for (int i = 0; i < 5; ++i) s.text(1, 1000.0, "DE IK0HBN ", 50.0 + 10.0 * i);
+        s.search.advance(120.0);
+        EXPECT_NE(s.row("IK0HBN"), nullptr) << final_reports;
+        ASSERT_FALSE(log.empty()) << final_reports;
+        for (const Withdrawal& w : log) {
+            EXPECT_EQ(w.base, "IK0HBT");
+            EXPECT_EQ(w.rival, "IK0HBN");
+            EXPECT_EQ(w.rule, "variant");
+            EXPECT_FALSE(w.own_reading);
+            EXPECT_EQ(w.kept, final_reports != 0.0);
+            EXPECT_DOUBLE_EQ(w.freq_hz, 1000.0);
+            EXPECT_GT(w.rival_points, w.points);
+        }
+        if (final_reports != 0.0) {
+            EXPECT_NE(s.row("IK0HBT"), nullptr);  // shown, and kept
+            EXPECT_EQ(s.search.withdrawn(), 0u);
+            EXPECT_EQ(s.search.calls().size(), 2u);
+        } else {
+            EXPECT_EQ(s.row("IK0HBT"), nullptr);
+            EXPECT_EQ(s.search.withdrawn(), 1u);
+            EXPECT_EQ(log.size(), 1u);
+        }
+    }
+}
+
+// A fragment reported first (AFragmentReportedFirstLeavesWhenItsLongerCallIsReported's N4K): by default it leaves when KN4KX is
+// reported on its carrier (the log's rule fragment); under final_reports it stays.
+TEST(FinalReports1, AFragmentReportedFirstStays) {
+    for (const double final_reports : {0.0, 1.0}) {
+        CallSearchConfig config;
+        config.final_reports = final_reports;
+        Stage s(config);
+        std::vector<Withdrawal> log;
+        s.search.set_withdrawal_log([&](const Withdrawal& w) { log.push_back(w); });
+        s.born(1, 1000.0);
+        s.born(2, 1000.0);
+        for (int i = 0; i < 4; ++i) s.text(2, 1000.0, "TU N4K ", 20.0 * i);
+        s.search.advance(100.0);
+        ASSERT_NE(s.row("N4K"), nullptr);
+        s.text(1, 1000.0, "CQ DE KN4KX KN4KX K ", 110.0);
+        s.search.advance(160.0);
+        EXPECT_NE(s.row("KN4KX"), nullptr);
+        EXPECT_EQ(s.row("N4K") != nullptr, final_reports != 0.0) << final_reports;
+        ASSERT_FALSE(log.empty());
+        EXPECT_EQ(log.front().base, "N4K");
+        EXPECT_EQ(log.front().rival, "KN4KX");
+        EXPECT_EQ(log.front().rule, "fragment");
+    }
+}
+
+// A hold for a call with a near variant read at its place when it passes: IK0HBT read twice against IK0HBN's once passes at 10.9 s
+// (readings' time) and is held 30 s; IK0HBN read three times more in that time holds it when the hold ends, so it is never shown,
+// and IK0HBN (held 30 s in its turn, IK0HBT being its rival) is shown once its hold ends. Nothing is withdrawn. Without the hold
+// both are shown.
+TEST(FinalReports1, AHeldCallBeatenDuringItsHoldIsNeverShown) {
+    for (const double hold : {0.0, 30.0}) {
+        Stage s(final_config(hold));
+        std::vector<HoldEvent> log;
+        s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE IK0HBN ", 0.0);
+        s.text(1, 1000.0, "DE IK0HBT ", 5.0);
+        s.text(1, 1000.0, "DE IK0HBT ", 10.0);
+        for (double t = 1.0; t <= 25.0; t += 1.0) s.search.advance(t);
+        EXPECT_EQ(s.row("IK0HBT") != nullptr, hold == 0.0) << hold;
+        for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE IK0HBN ", 20.0 + 10.0 * i);
+        for (double t = 26.0; t <= 120.0; t += 1.0) s.search.advance(t);
+        EXPECT_NE(s.row("IK0HBN"), nullptr) << hold;
+        EXPECT_EQ(s.row("IK0HBT") != nullptr, hold == 0.0) << hold;
+        EXPECT_EQ(s.search.withdrawn(), 0u);
+        EXPECT_EQ(s.search.pending(), 0u);
+        if (hold > 0.0) {
+            // In order: IK0HBT passes (10.9 s), IK0HBN passes (20.9 s: a tie at 2 points goes to the earlier call), IK0HBT's hold
+            // ends with IK0HBN at 4 points against its 2 (dropped), IK0HBN's ends (reported).
+            ASSERT_EQ(log.size(), 4u);
+            EXPECT_EQ(log[0].base, "IK0HBT");
+            EXPECT_EQ(log[0].event, "pass");
+            EXPECT_EQ(log[0].relation, "variant");
+            EXPECT_EQ(log[0].rival, "IK0HBN");
+            EXPECT_DOUBLE_EQ(log[0].hold_s, 30.0);
+            EXPECT_EQ(log[1].base, "IK0HBN");
+            EXPECT_EQ(log[1].event, "pass");
+            EXPECT_EQ(log[2].base, "IK0HBT");
+            EXPECT_EQ(log[2].event, "drop");
+            EXPECT_EQ(log[3].base, "IK0HBN");
+            EXPECT_EQ(log[3].event, "report");
+            EXPECT_GE(s.row("IK0HBN")->reported_s, log[1].at_s + 30.0);
+        } else {
+            EXPECT_TRUE(log.empty());
+        }
+    }
+}
+
+// A call with no rival takes no relation's hold (hold_variant_s), only hold_free_s: K1ABC passes at 10.9 s and, with a free hold of
+// 20 s, is shown when the readings' time reaches 30.9 s (the stream's 41 s, settle_s 10 s behind it), reported at 31 s.
+TEST(FinalReports1, TheFreeHoldDelaysTheFirstReportByItsLength) {
+    {
+        Stage s(final_config(30.0, 0.0));
+        s.born(1, 1000.0);
+        for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
+        s.search.advance(21.0);
+        ASSERT_NE(s.row("K1ABC"), nullptr);
+        EXPECT_NEAR(s.row("K1ABC")->reported_s, 10.9, 1e-9);
+    }
+    Stage s(final_config(0.0, 20.0));
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
+    s.search.advance(21.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    EXPECT_EQ(s.search.pending(), 1u);
+    s.search.advance(40.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.search.advance(41.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_DOUBLE_EQ(s.row("K1ABC")->reported_s, 31.0);
+    EXPECT_EQ(s.search.pending(), 0u);
+}
+
+// The holds still running when the stream ends are judged on everything read.
+TEST(FinalReports1, HoldsStillRunningAtTheEndAreJudged) {
+    Stage s(final_config(0.0, 60.0));
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
+    s.search.advance(30.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.search.finish();
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_EQ(s.search.pending(), 0u);
+}
+
+// A held call that fails when its hold ends is held anew when it next passes, and reported when that hold ends.
+TEST(FinalReports1, ADroppedCallIsHeldAnewWhenItNextPasses) {
+    Stage s(final_config(30.0));
+    std::vector<HoldEvent> log;
+    s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE IK0HBN ", 0.0);
+    s.text(1, 1000.0, "DE IK0HBT ", 5.0);
+    s.text(1, 1000.0, "DE IK0HBT ", 10.0);
+    s.text(1, 1000.0, "DE IK0HBN ", 20.0);
+    s.text(1, 1000.0, "DE IK0HBN ", 30.0);  // IK0HBN 3 against 2 when the hold ends: dropped
+    for (double t = 1.0; t <= 60.0; t += 1.0) s.search.advance(t);
+    EXPECT_EQ(s.row("IK0HBT"), nullptr);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE IK0HBT ", 60.0 + 5.0 * i);  // 5 against 3: passes again
+    for (double t = 61.0; t <= 140.0; t += 1.0) s.search.advance(t);
+    ASSERT_NE(s.row("IK0HBT"), nullptr);
+    int passes = 0;
+    for (const HoldEvent& h : log) passes += h.base == "IK0HBT" && h.event == "pass";
+    EXPECT_EQ(passes, 2);
+    EXPECT_EQ(s.search.withdrawn(), 0u);
+}

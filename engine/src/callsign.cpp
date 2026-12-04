@@ -1482,7 +1482,9 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             o.word = o.word || in_word;
             c.covers = c.covers || !r.covers.empty();
             const bool was_reported = c.reported;
+            reading_s_ = r.end_s - r.start_s;
             evaluate(c, freq_hz, r.end_s);
+            reading_s_ = 0.0;
             after_reading(c, was_reported ? &o : nullptr, r.end_s);
             return;
         }
@@ -1506,7 +1508,9 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     ++c.forms[r.full];
     c.last_s = std::max(c.last_s, r.end_s);
     const bool was_reported = c.reported;
+    reading_s_ = r.end_s - r.start_s;
     evaluate(c, freq_hz, r.end_s);
+    reading_s_ = 0.0;
     after_reading(c, was_reported ? &c.recent.back() : nullptr, r.end_s);
 }
 
@@ -2066,38 +2070,36 @@ void CallSearch::lose(Candidate& c, const std::string& rival, const std::string&
 }
 
 double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, HoldEvent& why) {
+    // The free hold: hold_free_s, or hold_copies copies of the reading that passed it, whichever is longer.
+    const double free = std::max(config_.hold_free_s, config_.hold_copies * reading_s_);
     why.relation = "free";
-    const double free = config_.hold_free_s;
     const bool any = config_.hold_variant_s > 0.0 || config_.hold_extension_s > 0.0 || config_.hold_element_s > 0.0 || config_.hold_fragment_s > 0.0;
     if (!any) return free;
     const double mine = support(c, freq_hz, now_s, config_.variant_hz).points;
     why.points = mine;
-    const auto limit_for = [](std::size_t n) { return n >= 4 ? 2 : 1; };
     double best = 0.0;
     for (Candidate* rival : near_candidates(c, freq_hz)) {
         const Candidate& o = *rival;
         if (&o == &c || o.recent.empty() || holds_nothing(o)) continue;
-        // The relation the rules would weigh the two by (held_at's, and truncation_evidence's containment).
+        // The relation by which the rules could later take c off for o: o extending c on c's carrier (the extension rule, and the
+        // prefix rule there), c inside o past its start (truncation_evidence), c's elements a run of o's on its carrier (the element
+        // rule), or one character edit with neither the start of the other (the variant rule at distance 1). None for c extending
+        // o, nor for two edits: the prefix and far-variant rules' withdrawals were mostly of real calls (A.12; final-reports-1).
         const char* relation = nullptr;
-        double h = 0.0;
-        if (c.base.starts_with(o.base) || o.base.starts_with(c.base)) {
-            if (config_.prefix_held != 0.0 || config_.extension_ratio > 0.0) relation = "extension", h = config_.hold_extension_s;
+        double h = 0.0, within_hz = config_.variant_hz;
+        if (o.base.size() > c.base.size() && o.base.starts_with(c.base)) {
+            relation = "extension", h = config_.hold_extension_s, within_hz = config_.truncation_hz;
+        } else if (c.base.starts_with(o.base)) {
+            continue;
         } else if (o.base.size() > c.base.size() && o.base.find(c.base) != std::string::npos) {
             if (config_.truncation_evidence != 0.0) relation = "fragment", h = config_.hold_fragment_s;
-        }
-        if (!relation) {
-            const bool short_pair = config_.short_variant_ratio > 0.0 && (one_letter_suffix(c.base) || one_letter_suffix(o.base)) &&
-                                    call_area(c.base) == call_area(o.base);
-            const int limit = short_pair ? 2 : limit_for(std::min(c.base.size(), o.base.size()));
-            if (edit_distance(c.base, o.base, limit) <= limit) {
-                relation = "variant", h = config_.hold_variant_s;
-            } else if (config_.element_ratio > 0.0 && (element_run(c.base, o.base, c.elements, o.elements) ||
-                                                        element_run(o.base, c.base, o.elements, c.elements))) {
-                relation = "element", h = config_.hold_element_s;
-            }
+        } else if (config_.element_ratio > 0.0 && element_run(c.base, o.base, c.elements, o.elements)) {
+            relation = "element", h = config_.hold_element_s, within_hz = config_.truncation_hz;
+        } else if (edit_distance(c.base, o.base, 1) <= 1) {
+            relation = "variant", h = config_.hold_variant_s;
         }
         if (!relation || !(h > best)) continue;
-        const double theirs = support(o, freq_hz, now_s, config_.variant_hz).points;
+        const double theirs = support(o, freq_hz, now_s, within_hz).points;
         if (!(theirs > 0.0) || theirs < config_.hold_rival_share * mine) continue;
         best = h;
         why.relation = relation;
