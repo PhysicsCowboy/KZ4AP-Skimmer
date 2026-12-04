@@ -592,7 +592,7 @@ struct CallSearchConfig {
     // station (K8RL beside K7RL). A noisy-channel choice with the band's well-read calls as the dictionary: the busts of V expected
     // over the band are e n_V, e the chance one reading of V reads C, so C read at most n_V / ratio times is no evidence of a second
     // station (A.12). The values are heuristics chosen on D1a (false-calls-1): ratio 15 of 3, 5, 7, 10, 15, 20, 30 (the net value of
-    // the decision log's criterion: 6.5, 9.5, 4.5 at 10, 15, 20), 8 places of 0, 4, 8 (0 lost K8RL, K5KV and other runners'
+    // the decision log's criterion, delays counted: 5.0, 8.0, 3.5 at 10, 15, 20), 8 places of 0, 4, 8 (0 lost K8RL, K5KV and other runners'
     // neighbors and delayed K0FX 282 s behind K0RX's CQs), the element relation over any one character edit (which lost N3AM, N2YC,
     // S53K beside N3AD, N2YO, S53R); min_points 4 never bound.
     double band_variant_ratio = 15.0;
