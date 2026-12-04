@@ -1840,6 +1840,12 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             if (b.known && !a.known) return pa >= listed(pb);
             if (pa > need * pb) return true;
             if (pa != pb || d != 1) return false;
+            // A tie decided by the points over the band, when they differ (CallSearchConfig::band_variant_tie).
+            if (config_.band_variant_tie != 0.0) {
+                const double inf = std::numeric_limits<double>::infinity();
+                const double ba = support(a, freq_hz, now_s, inf).points, bb = support(b, freq_hz, now_s, inf).points;
+                if (ba != bb) return ba > bb;
+            }
             // A tie: the earlier call, unless they begin on one word (within 1 s; heuristic), where the later is what a correction made of it.
             if (std::abs(a.first_s - b.first_s) <= 1.0) return a.made > b.made;
             return a.first_s < b.first_s;
