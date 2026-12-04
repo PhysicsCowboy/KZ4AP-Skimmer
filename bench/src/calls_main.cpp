@@ -93,7 +93,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"band_coincide_hz", &c.band_coincide_hz}, {"band_coincide_s", &c.band_coincide_s},
         {"final_reports", &c.final_reports}, {"hold_free_s", &c.hold_free_s}, {"hold_variant_s", &c.hold_variant_s},
         {"hold_extension_s", &c.hold_extension_s}, {"hold_element_s", &c.hold_element_s}, {"hold_fragment_s", &c.hold_fragment_s},
-        {"hold_rival_share", &c.hold_rival_share}, {"hold_copies", &c.hold_copies},
+        {"hold_rival_share", &c.hold_rival_share}, {"hold_copies", &c.hold_copies}, {"hold_copies_below", &c.hold_copies_below}, {"hold_reach", &c.hold_reach},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},

@@ -622,9 +622,15 @@ struct CallSearchConfig {
     // them is about 1.2 copies at 5 to 7 characters a call).
     double hold_free_s = 0.0;
     double hold_copies = 0.0;
+    // Points: when above 0, the copies hold only for a call with fewer points than this at its place (same_place_hz) when it passes,
+    // one reported on support pooled from other places.
+    double hold_copies_below = 0.0;
+    // Points: when above 0, a rival sets its relation's hold only when its rule would take the call off were the rival read this many
+    // points more at the place (its next reading: 1 point a whole word); 0, any rival with points there.
+    double hold_reach = 0.0;
     // A rival within variant_hz one character edit from it, neither the start of the other (the variant rule at distance 1).
     double hold_variant_s = 0.0;
-    // A rival on its carrier (truncation_hz) that starts with it (the extension rule; the prefix rule there).
+    // A rival on its carrier (truncation_hz) that starts with it and adds a tail (the extension rule).
     double hold_extension_s = 0.0;
     // A rival on its carrier whose Morse elements hold its own as a run (the element rule).
     double hold_element_s = 0.0;
