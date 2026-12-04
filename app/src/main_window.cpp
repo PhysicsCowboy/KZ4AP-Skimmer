@@ -414,8 +414,8 @@ void MainWindow::build_call_controls() {
     }
     strictness_box_->setToolTip(tr("How many times a call not on the known-call list must be heard before it is reported, in points: "
                                    "the call read as a whole word counts 1, read with a stray letter taken off or joined from letters "
-                                   "sent apart less. Higher: fewer false calls, but fewer real ones, and later. Calls already listed "
-                                   "stay listed. A call on the known-call list needs what it did."));
+                                   "sent apart less. Higher: fewer false calls, but fewer real ones, and later. Calls already reported "
+                                   "stay. A call on the known-call list needs what it did (never more than one not on it)."));
     connect(strictness_box_, &QComboBox::currentIndexChanged, this,
             [this](int index) { set_strictness(strictness_box_->itemData(index).toDouble()); });
     skimmer_controls_.push_back(bar->addWidget(strictness_box_));
@@ -1765,7 +1765,13 @@ void MainWindow::run_transport_steps(const StreamStatus& status) {
         } else if (action == QStringLiteral("list=all") || action == QStringLiteral("list=signed")) {
             list_box_->setCurrentIndex(action.endsWith(QStringLiteral("signed")) ? 1 : 0);
         } else if (action.startsWith(QStringLiteral("strictness="))) {
-            set_strictness(action.mid(11).toDouble());
+            bool ok = false;
+            const double points = action.mid(11).toDouble(&ok);
+            if (ok && callsign::sanitized_strictness(points) == points) {
+                set_strictness(points);
+            } else {
+                transport_log_ << QStringLiteral("transport: refused %1: the strictness must be 1.5 to 5 points in steps of 0.5").arg(action);
+            }
         } else if (action.startsWith(QStringLiteral("known="))) {
             load_known_calls(action.mid(6), tr("from"));
         } else if (action == QStringLiteral("noknown")) {

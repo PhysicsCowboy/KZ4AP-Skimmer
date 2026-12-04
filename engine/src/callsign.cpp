@@ -1222,6 +1222,10 @@ void apply_strictness(CallSearchConfig& config, double points) {
     config.points_named = bar;
     config.tiny_points = bar;
     config.hold_copies_below = bar;
+    // A listed call's bars stay, but none above an unlisted call's (S below the default).
+    const CallSearchConfig defaults;
+    config.points_known_bare = std::min(defaults.points_known_bare, bar);
+    config.tiny_points_known = std::min(defaults.tiny_points_known, bar);
 }
 
 void CallSearch::set_strictness(double points) { apply_strictness(config_, points); }
@@ -1687,7 +1691,7 @@ bool CallSearch::passes(const Candidate& c, const Support& s) const {
     }
     // With truncation_all, an unlisted call's every bar on the points truncation weighs (containers: none, they are its points).
     const double counted = !c.known && config_.truncation_all != 0.0 && config_.truncation_evidence != 0.0 ? s.truncation_points : points;
-    if (only_tiny_pieces(c.base)) return counted >= config_.tiny_points;
+    if (only_tiny_pieces(c.base)) return counted >= (c.known ? config_.tiny_points_known : config_.tiny_points);
     if (s.named && counted >= config_.points_named) return true;
     if (c.known) return points >= (s.framed ? config_.points_known : config_.points_known_bare);
     if (s.framed) return counted >= config_.points_framed;

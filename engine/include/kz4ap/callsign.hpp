@@ -331,8 +331,10 @@ struct CallSearchConfig {
     // four 2017 recordings 18 confirmed calls for 110 the RBN did not confirm (appendix A.12). Standard practice (CW Skimmer's Normal level,
     // secondhand through the RBN's 2021 post), checked by measurement.
     double points_named = 2.0;
-    // Whole words a call of tiny pieces (only_tiny_pieces) needs, listed or not; 0 leaves it unread. Heuristic, chosen by measurement.
+    // Whole words a call of tiny pieces (only_tiny_pieces) needs, unlisted (tiny_points) and listed (tiny_points_known; the two were one
+    // setting before strictness-1, which sets the unlisted one); tiny_points 0 leaves it unread. Heuristic, chosen by measurement.
     double tiny_points = 2.0;
+    double tiny_points_known = 2.0;
     // Two letters' difference holds a call back only against a rival with more than this many times its points. Heuristic, chosen by measurement.
     double far_variant_ratio = 2.0;
     // A call that is the start of another, or starts with it, whatever their distance (K5N and K5NXY, KX9F and KX9FK), is a near variant at
@@ -666,8 +668,10 @@ struct CallSearchConfig {
 // stripped_points, a joined one joined_points). It sets the general bars together: points_framed, points_bare, points_named and
 // tiny_points, and hold_copies_below, which is "the report bar" by its definition (a call with fewer points than the bar at its own
 // place is held for its next copy). Every other setting stays: the bars of the special forms (short_points, unusual_points and the
-// like) apply on top of it, and so at a strictness at or above theirs they no longer bind; a listed call's bars (points_known,
-// points_known_bare) do not change, since the list is evidence of its own. kStrictnessDefault leaves the configuration as it is.
+// like) apply on top of it, and so at a strictness at or above theirs they no longer bind. A listed call's bars (points_known,
+// points_known_bare, tiny_points_known) do not change, since the list is evidence of its own, except that none is left above S: below
+// the default a listed call never needs more than an unlisted one (points_known_bare and tiny_points_known become the smaller of their
+// defaults and S). kStrictnessDefault leaves the configuration as it is.
 // Heuristic: one bar for framed and bare calls alike, as the defaults have it; the measured curve is in the decision log.
 inline constexpr double kStrictnessDefault = 2.0;
 inline constexpr double kStrictnessMin = 1.5;

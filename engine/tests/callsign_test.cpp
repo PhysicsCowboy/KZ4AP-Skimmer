@@ -432,7 +432,15 @@ TEST(CallSearch, StrictnessSetsTheGeneralBarsTogether) {
     for (const double v : {c.points_framed, c.points_bare, c.points_named, c.tiny_points, c.hold_copies_below}) EXPECT_DOUBLE_EQ(v, 3.5);
     EXPECT_DOUBLE_EQ(c.points_known, d.points_known);  // a listed call's bars stay
     EXPECT_DOUBLE_EQ(c.points_known_bare, d.points_known_bare);
+    EXPECT_DOUBLE_EQ(c.tiny_points_known, d.tiny_points_known);
     EXPECT_DOUBLE_EQ(c.short_points, d.short_points);  // and the forms' own
+    apply_strictness(c, 1.5);  // below the default, none of a listed call's bars is above an unlisted call's
+    EXPECT_DOUBLE_EQ(c.points_known_bare, 1.5);
+    EXPECT_DOUBLE_EQ(c.tiny_points_known, 1.5);
+    EXPECT_DOUBLE_EQ(c.points_known, d.points_known);
+    apply_strictness(c, kStrictnessDefault);
+    EXPECT_DOUBLE_EQ(c.points_known_bare, d.points_known_bare);
+    EXPECT_DOUBLE_EQ(c.tiny_points_known, d.tiny_points_known);
     EXPECT_DOUBLE_EQ(sanitized_strictness(2.7), 2.5);
     EXPECT_DOUBLE_EQ(sanitized_strictness(2.8), 3.0);
     EXPECT_DOUBLE_EQ(sanitized_strictness(0.0), kStrictnessMin);
@@ -469,6 +477,51 @@ TEST(CallSearch, StrictnessThreeNeedsAThirdCopyAndCanBeChangedWhileRunning) {
     t.text(1, 1000.0, "CQ DE K2ABC ", 160.0);
     t.search.advance(250.0);
     EXPECT_NE(t.row("K2ABC"), nullptr);
+}
+
+// A listed call of tiny pieces (only_tiny_pieces: AA5US) needs what it needed at any strictness; unlisted, it needs the strictness
+// (review of strictness-1).
+TEST(CallSearch, StrictnessLeavesAListedTinyCallsBar) {
+    const auto run = [](double strictness, bool listed) {
+        CallSearchConfig config;
+        apply_strictness(config, strictness);
+        std::shared_ptr<KnownCalls> known;
+        if (listed) {
+            known = std::make_shared<KnownCalls>();
+            known->add("AA5US");
+        }
+        auto s = std::make_unique<Stage>(config, known);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "CQ DE AA5US AA5US K ", 0.0);
+        s->text(1, 1000.0, "CQ DE AA5US AA5US K ", 40.0);
+        s->search.advance(150.0);
+        return s->row("AA5US") != nullptr;
+    };
+    EXPECT_TRUE(run(2.0, true));
+    EXPECT_TRUE(run(5.0, true));
+    EXPECT_FALSE(run(5.0, false));
+}
+
+// Below the default, a listed bare call needs no more than an unlisted one (points_known_bare at most the strictness): the
+// reviewer's probe, a whole word and a stripped reading (1.5 points), reported at strictness 1.5 listed or not.
+TEST(CallSearch, StrictnessBelowTheDefaultAsksNoMoreOfAListedBareCall) {
+    const auto run = [](bool listed) {
+        CallSearchConfig config;
+        apply_strictness(config, 1.5);
+        std::shared_ptr<KnownCalls> known;
+        if (listed) {
+            known = std::make_shared<KnownCalls>();
+            known->add("K1ABC");
+        }
+        auto s = std::make_unique<Stage>(config, known);
+        s->born(1, 1000.0);
+        s->text(1, 1000.0, "E K1ABC T ", 0.0);
+        s->text(1, 1000.0, "E K1ABCE T ", 40.0);
+        s->search.advance(150.0);
+        return s->row("K1ABC") != nullptr;
+    };
+    EXPECT_TRUE(run(false));
+    EXPECT_TRUE(run(true));
 }
 
 TEST(CallSearch, BareNeedsTwoAndAFarPlaceAddsOnlyWhenPooled) {

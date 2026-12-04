@@ -61,7 +61,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"variant_s", &c.variant_s},         {"points_framed", &c.points_framed},
         {"points_bare", &c.points_bare},     {"points_known", &c.points_known}, {"points_known_bare", &c.points_known_bare},
         {"stripped_points", &c.stripped_points}, {"joined_points", &c.joined_points}, {"points_named", &c.points_named},
-        {"tiny_points", &c.tiny_points}, {"far_variant_ratio", &c.far_variant_ratio},
+        {"tiny_points", &c.tiny_points}, {"tiny_points_known", &c.tiny_points_known}, {"far_variant_ratio", &c.far_variant_ratio},
         {"prefix_held", &c.prefix_held}, {"known_rival_factor", &c.known_rival_factor},
         {"reread_corrected", &c.reread_corrected}, {"history_s", &c.history_s},
         {"short_variant_ratio", &c.short_variant_ratio},
@@ -128,7 +128,19 @@ Options parse(int argc, char** argv) {
         else if (a == "--threads") o.threads = std::stoi(next());
         else if (a == "--center-khz") o.center_hz = 1000.0 * std::stod(next());
         else if (a == "--mirror") o.mirror = true;
-        else if (a == "--strictness") apply_strictness(o.config, std::stod(next()));
+        else if (a == "--strictness") {
+            // Refused off the app's steps, as the app refuses it (1.5 to 5 points in steps of 0.5).
+            const std::string v = next();
+            std::size_t used = 0;
+            double points = std::nan("");
+            try {
+                points = std::stod(v, &used);
+            } catch (const std::exception&) {
+            }
+            if (used != v.size() || !(sanitized_strictness(points) == points))
+                throw std::runtime_error("--strictness must be 1.5 to 5 points in steps of 0.5, not " + v);
+            apply_strictness(o.config, points);
+        }
         else if (a == "--set") set_value(o.config, next());
         else if (a == "--dset") o.decoder_settings.push_back(next());
         else if (a == "--detector") o.detector_settings.push_back(next());

@@ -82,9 +82,10 @@ needs, in points: a whole word read as the call is 1 point, a reading with a
 stray letter taken off or with its letters joined from pieces less (0.5 and
 0.75). The default, 2, is the two readings above; 1.5 to 5 in steps of 0.5
 (`--strictness POINTS`). A stricter setting reports fewer false calls, but
-also fewer real ones, and later. Calls already listed stay when it is raised.
+also fewer real ones, and later. Calls already reported stay when it is raised.
 The less common forms still need their own counts when those are higher, and
-a call on the known-call list needs what it needed.
+a call on the known-call list needs what it needed, never more than a call not
+on it.
 
 ## Listening
 
@@ -376,8 +377,9 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 
 When the program quits it saves, in `%LOCALAPPDATA%\kz4ap-skimmer\settings.ini`
 on Windows (`~/.config/kz4ap-skimmer/settings.ini` on Linux; `--help` prints
-the path): the Mode, the List filter, the Strictness (once changed from the
-default, so that a run follows the program's default until you choose one), the known-call list (your file's path, or
+the path): the Mode, the List filter, the Strictness (choosing the default saves
+nothing, so that you follow the program's default, even a later one, until you
+choose another), the known-call list (your file's path, or
 the downloaded copy, read from disk only), the Speed, the radio's serial,
 center, rate, IF gain reduction and LNA state, the waterfall's auto floor,
 floor and range, Listen and its pitch, filter and volume, the plain decoder's
