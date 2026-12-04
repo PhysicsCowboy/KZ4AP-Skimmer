@@ -69,7 +69,11 @@ measured anything. Any that prove trivially met or out of reach go back to the o
     RBN never spots because they do not call CQ. The test now has two parts.
     - **Calls heard calling CQ: the RBN judges.** Among the calls each program heard calling CQ (CW Skimmer: any spot
       tagged CQ; ours: a CQ flag being added to the call list, branch `cq-flag-1`, reported with its definition and
-      each program's count of confirmed CQ calls), our RBN-unconfirmed calls are at most CW Skimmer's. The RBN is built
+      each program's count of confirmed CQ calls), our RBN-unconfirmed calls are at most CW Skimmer's. **Replaced (owner,
+      2026-12-04):** our CQ calls judged false (RBN, then DeepCW, FCC and the other judges) are at most CW Skimmer's.
+      The RBN-unconfirmed count also counted real stations whose CQ tag CW Skimmer did not give (at 5 points, 10 of our
+      13 were judged real, 6 of them reported by CW Skimmer without a CQ tag), and CW Skimmer's own count is small by
+      construction, since the RBN is built from CW Skimmers' CQ spots. The RBN is built
       from CW Skimmers' CQ spots, so it is close to complete here: of CW Skimmer's 688 CQ-tagged no-list calls on these
       recordings, 683 are confirmed (scratch count, 2026-11-27).
     - **The rest: the owner's ear, in batches (the owner's ruling on my proposal, 2026-11-27).** For the calls not heard calling CQ, the owner
