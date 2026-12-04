@@ -4632,8 +4632,8 @@ TEST(FalseCalls1, BandVariantHoldsABustOfAStationHeardAllOverTheBand) {
     // W1WEF named twice at each of 15 places (30 points), M1WEF read twice far from all of them (the W's dot lost: one element):
     // with the rule off it is reported (no rival within variant_hz); by default (ratio 15, 8 places) held, as 30 >= 15 x 2.
     EXPECT_NE(band_run(band_config(0.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
-    EXPECT_EQ(band_run(CallSearchConfig{}, "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
-    EXPECT_NE(band_run(CallSearchConfig{}, "W1WEF", "M1WEF", 15, 2, 2)->row("W1WEF"), nullptr);
+    EXPECT_EQ(band_run(band_config(15.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
+    EXPECT_NE(band_run(band_config(15.0), "W1WEF", "M1WEF", 15, 2, 2)->row("W1WEF"), nullptr);
     // Not at ratio 20 (30 < 40), nor with W1WEF heard at fewer places than band_variant_places.
     EXPECT_NE(band_run(band_config(20.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
     EXPECT_NE(band_run(band_config(15.0, 16.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
@@ -4642,21 +4642,21 @@ TEST(FalseCalls1, BandVariantHoldsABustOfAStationHeardAllOverTheBand) {
 TEST(FalseCalls1, BandVariantSparesARunnersNeighbor) {
     // K7RL calls CQ 40 times at one place; K8RL, one edit and one element away, is read twice elsewhere: a runner's busts lie at its
     // place, so the default (8 places) leaves K8RL alone; with no places requirement it is held.
-    EXPECT_NE(band_run(CallSearchConfig{}, "K7RL", "K8RL", 1, 40, 2, true)->row("K8RL"), nullptr);
+    EXPECT_NE(band_run(band_config(15.0), "K7RL", "K8RL", 1, 40, 2, true)->row("K8RL"), nullptr);
     EXPECT_EQ(band_run(band_config(15.0, 0.0), "K7RL", "K8RL", 1, 40, 2, true)->row("K8RL"), nullptr);
 }
 
 TEST(FalseCalls1, BandVariantWantsOneMorseElementOrATail) {
     // N3AD and N3AM: one character apart, but D (-..) and M (--) two elements: not related, N3AM stays.
-    EXPECT_NE(band_run(CallSearchConfig{}, "N3AD", "N3AM", 15, 2, 2)->row("N3AM"), nullptr);
+    EXPECT_NE(band_run(band_config(15.0), "N3AD", "N3AM", 15, 2, 2)->row("N3AM"), nullptr);
     // A start of the other (a lost tail) is related.
-    EXPECT_EQ(band_run(CallSearchConfig{}, "N6CHU", "N6CH", 15, 2, 2)->row("N6CH"), nullptr);
+    EXPECT_EQ(band_run(band_config(15.0), "N6CHU", "N6CH", 15, 2, 2)->row("N6CH"), nullptr);
 }
 
 TEST(FalseCalls1, BandVariantSparesAListedCall) {
     auto known = std::make_shared<KnownCalls>();
     known->add("M1WEF");
-    auto s = std::make_unique<Stage>(CallSearchConfig{}, known);
+    auto s = std::make_unique<Stage>(band_config(15.0), known);
     double t = 0.0;
     for (int p = 0; p < 15; ++p) {
         s->born(static_cast<std::uint32_t>(p + 1), 1000.0 * (p + 1));
@@ -4674,9 +4674,9 @@ TEST(FalseCalls1, BandVariantSparesAListedCall) {
     EXPECT_NE(s->row("M1WEF"), nullptr);
 }
 
-TEST(FalseCalls1, BandVariantDefaults) {
+TEST(FalseCalls1, BandVariantDefaultsOff) {
     const CallSearchConfig c;
-    EXPECT_EQ(c.band_variant_ratio, 15.0);
+    EXPECT_EQ(c.band_variant_ratio, 0.0);  // off: not measured under the owner's rulings (reports final, a late call lost)
     EXPECT_EQ(c.band_variant_min_points, 4.0);
     EXPECT_EQ(c.band_variant_places, 8.0);
 }

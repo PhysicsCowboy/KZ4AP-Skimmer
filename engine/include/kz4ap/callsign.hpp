@@ -595,7 +595,7 @@ struct CallSearchConfig {
     // the decision log's criterion, delays counted: 5.0, 8.0, 3.5 at 10, 15, 20), 8 places of 0, 4, 8 (0 lost K8RL, K5KV and other runners'
     // neighbors and delayed K0FX 282 s behind K0RX's CQs), the element relation over any one character edit (which lost N3AM, N2YC,
     // S53K beside N3AD, N2YO, S53R); min_points 4 never bound.
-    double band_variant_ratio = 15.0;
+    double band_variant_ratio = 0.0;  // off (2026-12-03): see the decision log; 15 was the value chosen before the owner's rulings
     double band_variant_min_points = 4.0;
     double band_variant_places = 8.0;
     // When above 0, the band rule holds C only when V was read beside C: at least this share of C's occurrences in the window (and at
