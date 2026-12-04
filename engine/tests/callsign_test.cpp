@@ -4767,7 +4767,7 @@ CallSearchConfig final_config(double hold_variant_s = 0.0, double hold_free_s = 
 }  // namespace
 
 // AMisreadingLosesToItsBetterRival's case: by default IK0HBT leaves when IK0HBN beats it at IK0HBN's reading, and the withdrawal
-// log says so (rule variant, decided at the rival's reading); under final_reports it stays, the log saying each time it would have.
+// log says so (rule variant, decided at the rival's reading); under final_reports it stays, the log saying when it would have left.
 TEST(FinalReports1, AReportedCallStaysAndTheLogSaysWhy) {
     for (const double final_reports : {0.0, 1.0}) {
         CallSearchConfig config;
@@ -4929,4 +4929,26 @@ TEST(FinalReports1, ADroppedCallIsHeldAnewWhenItNextPasses) {
     for (const HoldEvent& h : log) passes += h.base == "IK0HBT" && h.event == "pass";
     EXPECT_EQ(passes, 2);
     EXPECT_EQ(s.search.withdrawn(), 0u);
+}
+
+// A reported call that loses under final_reports stays on the list but no longer weighs its fragments down: KN4KX, reported, holds
+// N4K's four bare readings on its carrier to 2 points (contained_weight) against the 1x1's bar of 3; KM4KX read four times on that
+// carrier beats KN4KX; N4K, judged again, is reported, as after main's withdrawal of KN4KX.
+TEST(FinalReports1, ALostCallNoLongerHoldsItsFragmentsDown) {
+    for (const double final_reports : {0.0, 1.0}) {
+        CallSearchConfig config;
+        config.final_reports = final_reports;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "CQ DE KN4KX KN4KX K ", 0.0);
+        for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "TU N4K ", 20.0 + 20.0 * i);
+        s.search.advance(110.0);
+        ASSERT_NE(s.row("KN4KX"), nullptr) << final_reports;
+        EXPECT_EQ(s.row("N4K"), nullptr) << final_reports;
+        for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "DE KM4KX ", 120.0 + 10.0 * i);
+        s.search.advance(200.0);
+        EXPECT_NE(s.row("KM4KX"), nullptr) << final_reports;
+        EXPECT_EQ(s.row("KN4KX") != nullptr, final_reports != 0.0) << final_reports;
+        EXPECT_NE(s.row("N4K"), nullptr) << final_reports;
+    }
 }

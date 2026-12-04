@@ -1555,7 +1555,7 @@ std::vector<const CallSearch::Candidate*> CallSearch::containers(const Candidate
         if (row.base.size() <= c.base.size()) continue;
         if (form ? row.base.find(c.base) == std::string::npos : !(row.base.starts_with(c.base) || row.base.ends_with(c.base))) continue;
         const auto it = candidates_.find(row.base);
-        if (it != candidates_.end()) out.push_back(&it->second);
+        if (it != candidates_.end() && !it->second.defeated) out.push_back(&it->second);
     }
     return out;
 }
@@ -1574,14 +1574,13 @@ bool CallSearch::contained(const Occurrence& o, const std::vector<const Candidat
 
 void CallSearch::withdraw_fragments(const Candidate& longer, const Occurrence* touched, double now_s) {
     if (config_.truncation_evidence == 0.0 || config_.pool_places == 0.0) return;
-    if (config_.final_reports != 0.0 && !withdrawal_log_) return;  // nothing leaves: weighed only for the withdrawal log
     std::vector<const Candidate*> by{&longer};
     for (std::size_t n = 3; n < longer.base.size(); ++n) {
         for (std::size_t a = 0; a + n <= longer.base.size(); ++a) {
             const auto it = candidates_.find(longer.base.substr(a, n));
             if (it == candidates_.end()) continue;
             Candidate& f = it->second;
-            if (!f.reported || containers(f).empty()) continue;
+            if (!f.reported || f.defeated || containers(f).empty()) continue;
             // Only a fragment the longer call's occurrence lies beside: an occurrence of the fragment it contains.
             bool near = false;
             for (const Occurrence& o : f.recent) {
@@ -1606,7 +1605,7 @@ void CallSearch::recheck_fragments(double now_s) {
         const std::string base = recheck_.back();
         recheck_.pop_back();
         const auto container = candidates_.find(base);
-        if (container == candidates_.end() || container->second.reported) continue;
+        if (container == candidates_.end() || (container->second.reported && !container->second.defeated)) continue;
         const std::vector<const Candidate*> by{&container->second};
         for (std::size_t n = 3; n < base.size(); ++n) {
             for (std::size_t a = 0; a + n <= base.size(); ++a) {
@@ -2004,10 +2003,9 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     // Its near variants at this place: which are better supported, and what the weaker add.
     std::vector<Beat> beaten;
     Beat holder;
-    // Under final_reports nothing leaves: the rivals a call beats, and the one that holds it, are weighed only for the withdrawal log.
+    // Under final_reports nothing leaves, but a call that loses is marked so (lose).
     const bool final_reports = config_.final_reports != 0.0;
-    const bool weigh_losers = !final_reports || static_cast<bool>(withdrawal_log_);
-    const bool held = held_at(c, freq_hz, now_s, weigh_losers ? &beaten : nullptr, weigh_losers ? &holder : nullptr);
+    const bool held = held_at(c, freq_hz, now_s, &beaten, &holder);
     const bool pool = config_.pool_places != 0.0;
     // Whether a call that loses here leaves the list. Pooled: when its points where nothing holds it no longer pass. Else any defeat
     // here takes it off.
@@ -2017,13 +2015,15 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     const auto leaves = [&](Candidate& loser) { return !pool || !stands(loser, std::min(now_s, loser.last_s)); };
     if (held) {
         if (c.reported) {
-            if (weigh_losers && leaves(c))
+            if (!c.defeated && leaves(c))
                 lose(c, holder.rival ? holder.rival->base : std::string(), holder.rule, true, now_s, freq_hz, holder.mine, holder.theirs);
             if (c.reported) update_row(c);
         }
         return;
     }
     if (c.reported) {
+        // Kept as lost (final_reports): no longer, once it stands again where nothing holds it.
+        if (c.defeated && stands(c, now_s)) c.defeated = false;
         update_row(c);
     } else {
         Support at_report = s;
@@ -2057,7 +2057,7 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     if (c.reported) {
         for (const Beat& b : beaten) {
             // The rule by which c beat it; its points and c's as weighed there.
-            if (b.rival->reported && leaves(*b.rival)) lose(*b.rival, c.base, b.rule, false, now_s, freq_hz, b.theirs, b.mine);
+            if (b.rival->reported && !b.rival->defeated && leaves(*b.rival)) lose(*b.rival, c.base, b.rule, false, now_s, freq_hz, b.theirs, b.mine);
         }
     }
 }
@@ -2066,7 +2066,13 @@ void CallSearch::lose(Candidate& c, const std::string& rival, const std::string&
                       double points, double rival_points) {
     const bool kept = config_.final_reports != 0.0;
     if (withdrawal_log_) withdrawal_log_(Withdrawal{c.base, rival, rule, own_reading, kept, at_s, freq_hz, points, rival_points});
-    if (!kept) withdraw(c);
+    if (!kept) {
+        withdraw(c);
+    } else if (!c.defeated) {
+        // Kept on the list, as lost: it no longer weighs its fragments down (containers), which are judged again, as after a withdrawal.
+        c.defeated = true;
+        if (config_.truncation_evidence != 0.0) recheck_.push_back(c.base);
+    }
 }
 
 double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, HoldEvent& why) {

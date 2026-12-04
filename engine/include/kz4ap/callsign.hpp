@@ -609,7 +609,8 @@ struct CallSearchConfig {
     //
     // When not 0, a reported call is never taken off the list: a rival that later holds it at its place or beats it at the rival's,
     // and a longer call reported later that contains it (truncation_evidence), leave it reported (the withdrawal log still says when
-    // and why it would have left). 0: the rule before, a reported call that loses leaves.
+    // and why it would have left). Such a call no longer weighs its fragments down as a reported call containing them, and they are
+    // judged again, as after a withdrawal, until it stands again. 0: the rule before, a reported call that loses leaves.
     double final_reports = 0.0;
     // With final_reports, a call that passes its report test is held before it is reported, and reported only if it passes again
     // when the hold ends, as the withdrawal tests judge it: not held at the place it passed at by a near variant, and standing on its
@@ -823,6 +824,9 @@ private:
         double pending_s = -1.0;
         double pending_hz = 0.0;
         double hold_s = 0.0;
+        // final_reports: reported, and since lost to a rival or a containing call (CallSearch::lose): kept on the list, but no longer
+        // counted as a reported call that contains a fragment (containers), until it stands again.
+        bool defeated = false;
     };
     // A rival a call loses to or beats at a place (held_at): which, by what rule, and the points weighed.
     struct Beat {
