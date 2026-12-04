@@ -106,6 +106,7 @@ CallSearchConfig withdrawing(CallSearchConfig config = {}) {
     config.hold_copies_below = 0.0;
     config.hold_reach = 0.0;
     config.hold_rival_share = 0.0;
+    config.hold_carrier_points = 0.0;
     return config;
 }
 
@@ -5008,7 +5009,8 @@ TEST(FinalReports1, TheDefaults) {
     EXPECT_EQ(c.hold_free_s, 0.0);
     EXPECT_EQ(c.hold_copies, 2.0);
     EXPECT_EQ(c.hold_copies_below, 2.0);
-    EXPECT_EQ(c.hold_reach, 0.5);
+    EXPECT_EQ(c.hold_reach, 1.0);
+    EXPECT_EQ(c.hold_carrier_points, 0.0);
     EXPECT_EQ(c.hold_variant_s, 0.0);
     EXPECT_EQ(c.hold_extension_s, 20.0);
     EXPECT_EQ(c.hold_element_s, 20.0);

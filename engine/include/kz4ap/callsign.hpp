@@ -632,11 +632,13 @@ struct CallSearchConfig {
     double hold_copies = 2.0;
     double hold_copies_below = 2.0;
     // Points: when above 0, a rival sets its relation's hold only when its rule would take the call off were the rival read this many
-    // points more at the place: 0.5, one stripped reading, the least a reading gives (derived from the rules' own tests; 1 measured
-    // to delay more for nothing). 0, any rival with points there.
-    double hold_reach = 0.5;
+    // points more at the place, by the rule's own test exactly (the carrier rules' ratio to the call's own points included): 1, one
+    // whole-word reading, the rival's next (the form derived from the rules' tests; the value measured: 1 and 1.5 alike on D1a, the
+    // smaller taken, 0.5 and 2 less; final-reports-1 after its review). 0, any rival with points there.
+    double hold_reach = 1.0;
     // Points: when above 0, the carrier relations' holds (extension, element) are set by a longer call with at least this many points
     // on the carrier (truncation_hz, window_s), whatever its ratio to the call's own points: a heuristic in place of the rules' test.
+    // Off: 1 measured a little worse than the exact test on D1a (V +8.0 against +8.5), 1.5 and 2 less.
     double hold_carrier_points = 0.0;
     // s: a rival within variant_hz one character edit from it, neither the start of the other (the variant rule at distance 1). Off:
     // main's withdrawals by this rule were mostly of real calls (13 false, 10 confirmed, 13 real by others on D1a), and holds by it
