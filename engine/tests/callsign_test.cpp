@@ -5229,8 +5229,7 @@ TEST(CqGlue1, ACallEndingInCqIsReadWholeAsWellAsCut) {
 TEST(CqGlue1, TheStageShowsTheWholeCallAndNotItsFront) {
     // W2LCQ's CQ as on 40 m (2026-11-18): the whole call and its front reach the stage alike, from the same words; once the whole call
     // is reported, the front's readings lie inside its occurrences (truncation_evidence) and the front, read nowhere on its own, is not
-    // reported. A runner's CQ run onto his last QSO's call (WE5P, read on its own as well): both reach the stage, the call is shown and
-    // the glued whole is not.
+    // reported.
     const CallSearchConfig defaults;
     EXPECT_EQ(defaults.cq_glue, 1.0);
     EXPECT_EQ(ReadOptions{}.cq_glue, 0);
@@ -5242,17 +5241,30 @@ TEST(CqGlue1, TheStageShowsTheWholeCallAndNotItsFront) {
         s.search.set_reading_log([&](const CallReading& r, double) { ++seen[r.base]; });
         s.born(1, 1000.0);
         for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "CQ CQ DE W2LCQ W2LCQ K ", 20.0 * i);
-        s.born(2, 3000.0);
-        for (int i = 0; i < 3; ++i) s.text(2, 3000.0, "TU WE5PCQ CWT N1LN N1LN ", 20.0 * i);
-        if (std::getenv("CQ1_ALONE") == nullptr) s.born(3, 3200.0);
-        if (std::getenv("CQ1_ALONE") == nullptr) s.text(3, 3200.0, "N1LN DE WE5P WE5P K ", 70.0);
         s.search.advance(200.0);
-        EXPECT_GT(seen["W2L"], 0) << on;  // the front reaches the stage either way
-        EXPECT_EQ(seen["W2LCQ"] > 0, on != 0.0) << on;
-        EXPECT_EQ(seen["WE5PCQ"] > 0, on != 0.0) << on;
+        EXPECT_EQ(seen["W2L"], 6) << on;  // the front reaches the stage either way, each word once
+        EXPECT_EQ(seen["W2LCQ"], on != 0.0 ? 6 : 0) << on;
         EXPECT_EQ(s.row("W2LCQ") != nullptr, on != 0.0) << on;
         EXPECT_EQ(s.row("W2L") != nullptr, on == 0.0) << on;
-        EXPECT_EQ(s.row("WE5PCQ"), nullptr) << on;
-        EXPECT_NE(s.row("WE5P"), nullptr) << on;
+    }
+}
+
+TEST(CqGlue1, AGlueReadOnlyGluedShowsTheWholeAKnownCost) {
+    // The rule's known cost (the review of cq-glue-1): a runner's CQ run onto his last QSO's call, read only so, three times, gives the
+    // glued whole the same readings as its front, and the whole is shown in place of the call (WE5PCQ for WE5P). On the 33 real logs
+    // no such glue repeated enough to be shown; off, the call is shown.
+    for (const double on : {0.0, 1.0}) {
+        CallSearchConfig config;
+        config.cq_glue = on;
+        Stage s(config);
+        std::map<std::string, int> seen;
+        s.search.set_reading_log([&](const CallReading& r, double) { ++seen[r.base]; });
+        s.born(1, 3000.0);
+        for (int i = 0; i < 3; ++i) s.text(1, 3000.0, "TU WE5PCQ CWT N1LN N1LN ", 20.0 * i);
+        s.search.advance(200.0);
+        EXPECT_EQ(seen["WE5P"], 3) << on;
+        EXPECT_EQ(seen["WE5PCQ"], on != 0.0 ? 3 : 0) << on;
+        EXPECT_EQ(s.row("WE5PCQ") != nullptr, on != 0.0) << on;
+        EXPECT_EQ(s.row("WE5P") != nullptr, on == 0.0) << on;
     }
 }
