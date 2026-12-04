@@ -927,7 +927,9 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         const bool ends_in_cq = w.size() >= 5 && w.ends_with("CQ") && parse_call(w.substr(0, w.size() - 2));
         const bool ends_in_de = w.size() >= 5 && w.ends_with("DE") && parse_call(w.substr(0, w.size() - 2)) && i + 1 < words.size() && words[i + 1].text != w && parse_call(words[i + 1].text);
         const bool ends_in_word = ends_in_cq || ends_in_de;
-        if (!ends_in_word && parse_call(w)) {
+        // ReadOptions::cq_glue: at 1 a word ending in CQ is read whole as well as cut.
+        const bool cq_both = ends_in_cq && !ends_in_de && options.cq_glue == 1;
+        if ((!ends_in_word || cq_both) && parse_call(w)) {
             const bool twice = (i > 0 && words[i - 1].text == w) || (i + 1 < words.size() && words[i + 1].text == w);
             const std::size_t before_emit = out.size();
             emit(w, Reading::Whole, i, i + 1, role_of(w, i, i + 1), twice);
@@ -935,7 +937,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 out.back().qso_frame = frame_of(w, i, i + 1);
                 mark(out.back(), cq_of(w, i, i + 1));
             }
-            direct = true;
+            direct = !cq_both;
             // A longer copy of it right beside it, past stray E, T, I (ReadOptions::pair_copies): one call sent twice, this copy short.
             // The word is also read as that call at its own times, a stripped reading; its role and marks those of the two copies' run.
             if (options.pair_copies != 0 && out.size() > before_emit) {
@@ -1340,6 +1342,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_event = static_cast<int>(config_.cq_event_signed);
     options.cq_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
     options.cq_after_call = static_cast<int>(config_.cq_after_call);
+    options.cq_glue = static_cast<int>(config_.cq_glue);
     options.join_longest = static_cast<int>(config_.join_longest);
     options.pair_copies = config_.pair_copies == 0.0 ? 0 : (config_.extension_tiny_tail != 0.0 ? 2 : 1);
     options.pair_max_gap_spaces = std::max(0.0, config_.pair_max_gap_spaces);

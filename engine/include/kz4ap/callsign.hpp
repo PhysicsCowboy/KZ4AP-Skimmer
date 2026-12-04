@@ -263,6 +263,9 @@ struct ReadOptions {
     // short copy on both sides of it, none for a longer copy with a sign-off glued on.
     int pair_copies = 0;
     double pair_max_gap_spaces = 10.0;
+    // A word of a call's form that ends in CQ, its front a call too (W2LCQ: W2L CQ), is cut there at 0 (N3XUCQ). At 1 it is also read
+    // whole, both readings for the stage to choose between (CallSearchConfig::cq_glue).
+    int cq_glue = 0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -541,6 +544,8 @@ struct CallSearchConfig {
     double merged_split = 1.0;
     // ReadOptions::cq_after_call; on by measurement (A.12).
     double cq_after_call = 1.0;
+    // ReadOptions::cq_glue (cq-glue-1).
+    double cq_glue = 0.0;
     // ---- Busts at the level of Morse elements (calls-elem-1; the owner's ear on clip set A: elements lost in a fade at one letter).
     // Each a setting; at 0 the rule before.
     //
