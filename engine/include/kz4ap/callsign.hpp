@@ -598,6 +598,9 @@ struct CallSearchConfig {
     // When not 0, the band rule holds a call only for a rival that is reported (has passed its own bar). Mode 4 is mode 3 without
     // the starts (one Morse element or letter gap apart only).
     double band_variant_reported = 0.0;
+    // When above 0, the band rule holds a call only for a rival read at least this many places (same_place_hz-wide buckets) within
+    // window_s: a station searching and pouncing, whose busts can lie anywhere; a runner's busts lie at its place.
+    double band_variant_places = 0.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).

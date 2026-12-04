@@ -1796,7 +1796,19 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             const double inf = std::numeric_limits<double>::infinity();
             const double band_mine = support(c, freq_hz, now_s, inf).points, band_theirs = support(other, freq_hz, now_s, inf).points;
             const auto band = [&](const Candidate& a, double pa, const Candidate& b, double pb) {
-                return !b.known && (config_.band_variant_reported == 0.0 || a.reported) && pa >= config_.band_variant_min_points && pa >= config_.band_variant_ratio * pb;
+                if (b.known || (config_.band_variant_reported != 0.0 && !a.reported) || pa < config_.band_variant_min_points ||
+                    pa < config_.band_variant_ratio * pb)
+                    return false;
+                if (config_.band_variant_places <= 0.0) return true;
+                // A station heard at several places (searching and pouncing): its busts can lie anywhere in the band; a runner's lie at
+                // its own place, where the rules at a place weigh them. Places: same_place_hz-wide buckets of its occurrences' frequencies.
+                std::vector<std::int64_t> places;
+                for (const Occurrence& o : a.recent) {
+                    if (std::abs(now_s - o.end_s) > config_.window_s) continue;
+                    const auto k = static_cast<std::int64_t>(std::floor(o.freq_hz / config_.same_place_hz));
+                    if (std::find(places.begin(), places.end(), k) == places.end()) places.push_back(k);
+                }
+                return static_cast<double>(places.size()) >= config_.band_variant_places;
             };
             if (band(other, band_theirs, c, band_mine)) {
                 held = true;
