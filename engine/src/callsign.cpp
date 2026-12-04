@@ -2112,7 +2112,9 @@ double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, Ho
         bool near = false;
         // The carrier rules' test (extension_holds, element_holds) with the longer call's points raised by reach: its own points
         // computed from reach under the rules' bar, so that the test is theirs exactly.
+        // With hold_carrier_points above 0, a heuristic in its place: the longer call has that many points on the carrier.
         const auto carrier_near = [&](double longer, double own, double ratio) {
+            if (config_.hold_carrier_points > 0.0) return longer >= config_.hold_carrier_points;
             return reach > 0.0 ? longer + reach >= config_.covers_own_points && longer + reach >= ratio * own : longer > 0.0;
         };
         const double from = std::max(0.0, config_.covers_own_points - reach);
