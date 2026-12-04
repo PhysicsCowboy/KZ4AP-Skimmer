@@ -231,24 +231,20 @@ int main(int argc, char** argv) {
         std::ofstream why;
         if (!o.why.empty()) {
             why.open(o.why);
-            why << "base,rival,rule,own_reading,kept,at_s,stream_s,freq_hz,points,rival_points
-";
+            why << "base,rival,rule,own_reading,kept,at_s,stream_s,freq_hz,points,rival_points\n";
             stage.set_withdrawal_log([&](const Withdrawal& w) {
                 why << w.base << ',' << w.rival << ',' << w.rule << ',' << (w.own_reading ? 1 : 0) << ',' << (w.kept ? 1 : 0) << ',' << w.at_s << ','
-                    << stream_s << ',' << w.freq_hz << ',' << w.points << ',' << w.rival_points << '
-';
+                    << stream_s << ',' << w.freq_hz << ',' << w.points << ',' << w.rival_points << '\n';
             });
         }
         // --holds: final_reports' holds, each start and end.
         std::ofstream holds;
         if (!o.holds.empty()) {
             holds.open(o.holds);
-            holds << "base,event,at_s,stream_s,hold_s,relation,rival,points,rival_points
-";
+            holds << "base,event,at_s,stream_s,hold_s,relation,rival,points,rival_points\n";
             stage.set_hold_log([&](const HoldEvent& h) {
                 holds << h.base << ',' << h.event << ',' << h.at_s << ',' << stream_s << ',' << h.hold_s << ',' << h.relation << ',' << h.rival << ','
-                      << h.points << ',' << h.rival_points << '
-';
+                      << h.points << ',' << h.rival_points << '\n';
             });
         }
         std::optional<double> center_hz = o.center_hz;
