@@ -4727,17 +4727,17 @@ TEST(FalseCalls1, BandCoincidenceWantsTheStationReadBeside) {
 }
 
 TEST(FalseCalls1, BandRuleWithdrawsAReportedCallAtItsNextReadingAndReportsItAgain) {
-    // M1WEF read twice first (reported: W1WEF not yet heard), then W1WEF 30 times at 15 places, then M1WEF once more: held at that
-    // reading (30 >= 15 x 2? no: 3 points need 45), so W1WEF read 50 times: 50 >= 45, withdrawn.
+    // M1WEF read twice first (reported: W1WEF not yet heard), then W1WEF twice at each of 25 places (50 points), then M1WEF once
+    // more: at that reading its 3 points need 45 of W1WEF's, which has 50: held, and withdrawn.
     Stage s(band_config(15.0));
-    double t = bust_readings(s, 99, 21000.0, "M1WEF", 2, 0.0);
+    double t = bust_readings(s, 99, 41000.0, "M1WEF", 2, 0.0);
     EXPECT_NE(s.row("M1WEF"), nullptr);
     t = sp_readings(s, "W1WEF", 25, 2, t, 1);
-    t = bust_readings(s, 98, 22000.0, "M1WEF", 1, t);
+    t = bust_readings(s, 98, 42000.0, "M1WEF", 1, t);
     s.search.advance(t + 30.0);
     EXPECT_EQ(s.row("M1WEF"), nullptr);
     // Read five more times, W1WEF silent: 8 points against W1WEF's 50, under 15:1, so reported again.
-    t = bust_readings(s, 97, 23000.0, "M1WEF", 5, t + 30.0);
+    t = bust_readings(s, 97, 43000.0, "M1WEF", 5, t + 30.0);
     s.search.advance(t + 30.0);
     EXPECT_NE(s.row("M1WEF"), nullptr);
 }
