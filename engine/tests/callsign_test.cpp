@@ -4767,7 +4767,8 @@ CallSearchConfig final_config(double hold_variant_s = 0.0, double hold_free_s = 
 }  // namespace
 
 // AMisreadingLosesToItsBetterRival's case: by default IK0HBT leaves when IK0HBN beats it at IK0HBN's reading, and the withdrawal
-// log says so (rule variant, decided at the rival's reading); under final_reports it stays, the log saying when it would have left.
+// log says so (rule element: T's dash is a run of N's elements; decided at the rival's reading, on the carrier); under final_reports
+// it stays, the log saying when it would have left.
 TEST(FinalReports1, AReportedCallStaysAndTheLogSaysWhy) {
     for (const double final_reports : {0.0, 1.0}) {
         CallSearchConfig config;
@@ -4786,12 +4787,13 @@ TEST(FinalReports1, AReportedCallStaysAndTheLogSaysWhy) {
         for (const Withdrawal& w : log) {
             EXPECT_EQ(w.base, "IK0HBT");
             EXPECT_EQ(w.rival, "IK0HBN");
-            EXPECT_EQ(w.rule, "variant");
+            EXPECT_EQ(w.rule, "element");
             EXPECT_FALSE(w.own_reading);
             EXPECT_EQ(w.kept, final_reports != 0.0);
             EXPECT_DOUBLE_EQ(w.freq_hz, 1000.0);
-            EXPECT_GT(w.rival_points, w.points);
+            EXPECT_GE(w.rival_points, w.points);
         }
+        EXPECT_EQ(log.size(), 1u);  // once: a call kept as lost is not weighed again
         if (final_reports != 0.0) {
             EXPECT_NE(s.row("IK0HBT"), nullptr);  // shown, and kept
             EXPECT_EQ(s.search.withdrawn(), 0u);
@@ -4799,7 +4801,6 @@ TEST(FinalReports1, AReportedCallStaysAndTheLogSaysWhy) {
         } else {
             EXPECT_EQ(s.row("IK0HBT"), nullptr);
             EXPECT_EQ(s.search.withdrawn(), 1u);
-            EXPECT_EQ(log.size(), 1u);
         }
     }
 }
@@ -4872,8 +4873,9 @@ TEST(FinalReports1, AHeldCallBeatenDuringItsHoldIsNeverShown) {
     }
 }
 
-// A call with no rival takes no relation's hold (hold_variant_s), only hold_free_s: K1ABC passes at 10.9 s and, with a free hold of
-// 20 s, is shown when the readings' time reaches 30.9 s (the stream's 41 s, settle_s 10 s behind it), reported at 31 s.
+// A call with no rival takes no relation's hold (hold_variant_s), only hold_free_s: K1ABC passes at 10.8 s (its second reading's end)
+// and, with a free hold of 20 s, is shown when the readings' time reaches 30.8 s (the stream's 41 s, settle_s 10 s behind it), reported
+// at 31 s.
 TEST(FinalReports1, TheFreeHoldDelaysTheFirstReportByItsLength) {
     {
         Stage s(final_config(30.0, 0.0));
@@ -4881,7 +4883,7 @@ TEST(FinalReports1, TheFreeHoldDelaysTheFirstReportByItsLength) {
         for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
         s.search.advance(21.0);
         ASSERT_NE(s.row("K1ABC"), nullptr);
-        EXPECT_NEAR(s.row("K1ABC")->reported_s, 10.9, 1e-9);
+        EXPECT_NEAR(s.row("K1ABC")->reported_s, 10.8, 1e-9);
     }
     Stage s(final_config(0.0, 20.0));
     s.born(1, 1000.0);
@@ -4950,5 +4952,36 @@ TEST(FinalReports1, ALostCallNoLongerHoldsItsFragmentsDown) {
         EXPECT_NE(s.row("KM4KX"), nullptr) << final_reports;
         EXPECT_EQ(s.row("KN4KX") != nullptr, final_reports != 0.0) << final_reports;
         EXPECT_NE(s.row("N4K"), nullptr) << final_reports;
+    }
+}
+
+// The copies hold: a call passing with fewer than hold_copies_below points at its place (support pooled from elsewhere) is held
+// hold_copies times the length of the reading that passed it; one passing on two readings at its place is not. K1ABC read once at
+// 3 000 Hz and once at 1 000 Hz (pooled: 2 points; 1 at its place) is held 2 x 0.5 s, its reading 100.3 to 100.8 s, past 100.8 s;
+// read twice at one place, it is reported at once.
+TEST(FinalReports1, TheCopiesHoldIsForACallPassingOnSupportFromElsewhere) {
+    CallSearchConfig config = final_config();
+    config.hold_copies = 2.0;
+    config.hold_copies_below = 2.0;
+    {
+        Stage s(config);
+        s.born(1, 3000.0);
+        s.born(2, 1000.0);
+        s.text(1, 3000.0, "DE K1ABC ", 0.0);
+        s.text(2, 1000.0, "DE K1ABC ", 100.0);
+        s.search.advance(111.0);
+        EXPECT_EQ(s.row("K1ABC"), nullptr);
+        EXPECT_EQ(s.search.pending(), 1u);
+        s.search.advance(112.0);  // the readings. time 102 s, past 101.8 s
+        ASSERT_NE(s.row("K1ABC"), nullptr);
+    }
+    {
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE K1ABC ", 0.0);
+        s.text(1, 1000.0, "DE K1ABC ", 100.0);
+        s.search.advance(111.0);
+        EXPECT_NE(s.row("K1ABC"), nullptr);
+        EXPECT_EQ(s.search.pending(), 0u);
     }
 }

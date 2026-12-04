@@ -2094,7 +2094,7 @@ double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, Ho
         if (&o == &c || o.recent.empty() || holds_nothing(o)) continue;
         // The relation by which the rules could later take c off for o: o extending c on c's carrier (the extension rule), c's
         // elements a run of o's on its carrier (the element rule), one character edit with neither the start of the other (the variant
-        // rule at distance 1), c inside o past its start (truncation_evidence). None for c extending o, for o extending c by points
+        // rule at distance 1), c inside o past its start (truncation_evidence). None for o a piece of c, for o extending c by points
         // (the prefix rule) or for two edits: those withdrawals were mostly of real calls (A.12; final-reports-1).
         // With hold_reach above 0, o counts only when that rule would take c off were o read hold_reach points more here: its own
         // test, with o's points raised (a reading is 1 point whole, 0.75 joined, 0.5 stripped).
@@ -2109,8 +2109,8 @@ double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, Ho
                 relation = "extension", h = config_.hold_extension_s, theirs = longer;
                 near = reach > 0.0 ? longer + reach >= config_.covers_own_points && longer + reach >= ratio * own : longer > 0.0;
             }
-        } else if (c.base.starts_with(o.base)) {
-            continue;
+        } else if (c.base.find(o.base) != std::string::npos) {
+            continue;  // o a piece of c (its stripped reading, a truncation): the rules weigh that for the longer
         } else if (config_.element_ratio > 0.0 && !c.known && element_run(c.base, o.base, c.elements, o.elements)) {
             const auto [longer, own] = carrier_points(o, c, freq_hz, now_s, false);
             relation = "element", h = config_.hold_element_s, theirs = longer;
