@@ -5231,8 +5231,9 @@ TEST(CqGlue1, ACallEndingInCqIsReadWholeTooUnlessWhatFollowsFollowsACq) {
 }
 
 TEST(CqGlue1, TheStageShowsTheWholeCallAndNotItsFront) {
-    // W2LCQ's CQ as on 40 m (2026-11-18): the whole call and its front read alike, from the same words; the extension rule holds the
-    // front, which no reading has on its own. A runner's CQ run onto his last QSO's call stays the glued call's.
+    // W2LCQ's CQ as on 40 m (2026-11-18): the whole call and its front read alike, from the same words; once the whole call is
+    // reported, the front's readings lie inside its occurrences (truncation_evidence) and the front, read nowhere on its own, is not
+    // reported. A runner's CQ run onto his last QSO's call stays the glued call's.
     const CallSearchConfig defaults;
     EXPECT_EQ(defaults.cq_glue, 1.0);
     EXPECT_EQ(ReadOptions{}.cq_glue, 0);
