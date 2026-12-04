@@ -93,6 +93,23 @@ public:
     CallSearch search;
 };
 
+// The stage as it was before final-reports-1: a reported call that loses leaves the list (final_reports 0), and no call is held before
+// its first report. The tests of the arbitration's withdrawals set it.
+CallSearchConfig withdrawing(CallSearchConfig config = {}) {
+    config.final_reports = 0.0;
+    config.hold_free_s = 0.0;
+    config.hold_copies = 0.0;
+    config.hold_variant_s = 0.0;
+    config.hold_extension_s = 0.0;
+    config.hold_element_s = 0.0;
+    config.hold_fragment_s = 0.0;
+    config.hold_copies_below = 0.0;
+    config.hold_reach = 0.0;
+    config.hold_rival_share = 0.0;
+    config.hold_carrier_points = 0.0;
+    return config;
+}
+
 }  // namespace
 
 TEST(CallGrammar, RegularCalls) {
@@ -497,7 +514,7 @@ TEST(CallSearch, APooledReadingWhereABetterVariantHoldsItDoesNotCount) {
 TEST(CallSearch, APooledCallBeatenAtOnePlaceStaysIfItPassesElsewhere) {
     // KC2LRC-2's N5ZC: named once on N5ZO's track (one edit away, read 25 times there), signing three times 5 kHz away. Before rob-1
     // the local defeat withdrew it, N5ZO's best being above its own; pooled, its readings away from N5ZO keep it.
-    Stage s;
+    Stage s(withdrawing());
     s.born(1, 1000.0);
     s.text(1, 1000.0, "CQ N5ZO N5ZO K CQ N5ZO N5ZO K ", 0.0);
     s.born(2, 6000.0);
@@ -508,7 +525,7 @@ TEST(CallSearch, APooledCallBeatenAtOnePlaceStaysIfItPassesElsewhere) {
     s.search.advance(100.0);
     EXPECT_NE(s.row("N5ZO"), nullptr);
     EXPECT_NE(s.row("N5ZC"), nullptr);
-    CallSearchConfig local;
+    CallSearchConfig local = withdrawing();
     local.pool_places = 0.0;
     Stage old(local);
     old.born(1, 1000.0);
@@ -633,7 +650,7 @@ TEST(CallSearch, APartnersCallIsNotGivenTheSendersTrack) {
 }
 
 TEST(CallSearch, AMisreadingLosesToItsBetterRival) {
-    Stage s;
+    Stage s(withdrawing());
     s.born(1, 1000.0);
     for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE IK0HBT ", 10.0 * i);
     s.search.advance(40.0);
@@ -665,7 +682,7 @@ TEST(CallSearch, AReportedCallDoesNotLeaveWhenItsReadingsAgeOutBeforeARivalComes
 // A rival whose readings come within window_s (1 800 s) of the loser's last reading withdraws it; past that, it does not.
 TEST(CallSearch, ARivalWithdrawsAReportedCallOnlyWithinTheWindowOfItsLastReading) {
     for (const double after : {1700.0, 1900.0}) {
-        Stage s;
+        Stage s(withdrawing());
         s.born(1, 1000.0);
         for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "DE WK0B ", 10.0 * i);
         s.search.advance(60.0);
@@ -782,7 +799,7 @@ DecodedTextEvent correction(std::uint32_t id, double freq_hz, std::size_t from_i
 }
 
 TEST(CallSearch, ACorrectionOfTextAlreadyReadIsReadAgain) {
-    Stage s;
+    Stage s(withdrawing());
     s.born(1, 1000.0);
     s.text(1, 1000.0, "OL1TM OL1TM TU ", 100.0);
     s.search.advance(130.0);
@@ -978,30 +995,30 @@ TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefi
         s.search.advance(t + 20.0);
         return s.row("K1T") != nullptr;
     };
-    EXPECT_FALSE(run(CallSearchConfig{}, "K1BX", 7));
-    CallSearchConfig off;
+    EXPECT_FALSE(run(withdrawing(), "K1BX", 7));
+    CallSearchConfig off = withdrawing();
     off.short_variant_ratio = 0.0;
     off.element_ratio = 0.0;  // with the element rule, no longer a variant, the pair is the rule's: K1BX's 7 hold K1T's 3
     EXPECT_TRUE(run(off, "K1BX", 7));
     off.element_ratio = 1.0;
     EXPECT_FALSE(run(off, "K1BX", 7));
-    EXPECT_TRUE(run(CallSearchConfig{}, "K2BX", 7));
-    EXPECT_TRUE(run(CallSearchConfig{}, "K1BX", 5));
+    EXPECT_TRUE(run(withdrawing(), "K2BX", 7));
+    EXPECT_TRUE(run(withdrawing(), "K1BX", 5));
     // The pair's own ratio, not far_variant_ratio: at 3 the rival's 7 points do not reach 3 x 3, at 2 they pass 2 x 3.
-    CallSearchConfig three;
+    CallSearchConfig three = withdrawing();
     three.short_variant_ratio = 3.0;
     three.far_variant_ratio = 2.0;
     EXPECT_TRUE(run(three, "K1BX", 7));
-    CallSearchConfig two;
+    CallSearchConfig two = withdrawing();
     two.short_variant_ratio = 2.0;
     two.far_variant_ratio = 3.0;
     EXPECT_FALSE(run(two, "K1BX", 7));
     // More than two edits apart (K1T and K1BXY, three) is no pair. (K1BXYZ, four, has no US form since call-form-1.) The element rule
     // alone holds K1T there (an 11-element cut), at 1:1.
-    CallSearchConfig no_elements;
+    CallSearchConfig no_elements = withdrawing();
     no_elements.element_ratio = 0.0;
     EXPECT_TRUE(run(no_elements, "K1BXY", 7));
-    EXPECT_FALSE(run(CallSearchConfig{}, "K1BXY", 3));
+    EXPECT_FALSE(run(withdrawing(), "K1BXY", 3));
 }
 
 TEST(Readings, AMaidenheadLocatorGivesNoCall) {
@@ -1193,7 +1210,7 @@ TEST(CallSearch, ALocalDefeatWithdrawsOnlyWhenNotPooled) {
     // call stays (APooledCallBeatenAtOnePlaceStaysIfItPassesElsewhere); with pool_places 0 any local defeat withdraws it
     // (withdraw_own_place, the rule for that case, removed: call-prune-2).
     const auto run = [](double pool) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.pool_places = pool;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -1214,7 +1231,7 @@ TEST(CallSearch, ALocalDefeatWithdrawsOnlyWhenNotPooled) {
 }
 
 TEST(CallSearch, ALocalDefeatStillWithdrawsAMisreadingThatStandsNowhereElse) {
-    Stage s;
+    Stage s(withdrawing());
     s.born(1, 1000.0);
     s.text(1, 1000.0, "DE W9XYY DE W9XYY K ", 0.0);
     s.search.advance(15.0);
@@ -1228,7 +1245,7 @@ TEST(CallSearch, ALocalDefeatStillWithdrawsAMisreadingThatStandsNowhereElse) {
 TEST(CallSearch, TracksAreReadInTheOrderOfTheirIds) {
     // Review 5: the same events gave 1 call on one platform and 2 on another, by the hash table's order. A tie at distance 1 on one word
     // goes to the later candidate, so here the track read last wins: the highest id, on every platform.
-    Stage s;
+    Stage s(withdrawing());
     for (std::uint32_t id = 1; id <= 9; ++id) s.born(id, 1000.0 + 10.0 * id);
     for (std::uint32_t id = 1; id <= 9; ++id) s.text(id, 1000.0 + 10.0 * id, id == 9 ? "DE W9XYZ W9XYZ K " : "DE W9XYY W9XYY K ", 0.0);
     s.search.advance(20.0);
@@ -1252,7 +1269,7 @@ TEST(CallSearch, ItWorksWithoutAList) {
 TEST(CallSearch, ABetterRivalOutweighsAKnownCallOnlyByFar) {
     auto known = std::make_shared<KnownCalls>();
     known->add("K1ABD");
-    Stage s(CallSearchConfig{}, known);
+    Stage s(withdrawing(), known);
     s.born(1, 1000.0);
     for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
     s.text(1, 1000.0, "DE K1ABD ", 30.0);
@@ -1809,7 +1826,7 @@ TEST(Arbitration, AnXInFrontIsAlsoReadAsTuRunOntoTheCall) {
 // place (52.5 against 46.0); XW3RJ was listed instead. Read as TU and the call, each XW3RJ gives W3RJ half a point too.
 TEST(Arbitration, ACallSignedAfterTuRunTogetherIsNotLostToTheMisreading) {
     const auto run = [](double x_as_tu) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.x_as_tu = x_as_tu;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -1847,7 +1864,7 @@ TEST(Arbitration, AJoinedReadingCoversTheWholeWordItStartsWith) {
 // gave K4VR a whole word's point and K4VRT a joined reading's 0.75, so the fragment beat the call it is part of.
 TEST(Arbitration, ATransmissionAJoinedReadingCoversCountsForTheLongerCallWhenItHasPointsOfItsOwn) {
     const auto run = [](double covers) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.joined_covers = covers;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -1892,7 +1909,7 @@ TEST(Arbitration, ALongerCallReadOnlyAsTheFragmentAndALetterTakesNothing) {
 TEST(Arbitration, AListedTwinStrippedOfAnXBeatsTheRealXCall) {
     auto known = std::make_shared<KnownCalls>();
     known->add("F4ABC");
-    Stage s(CallSearchConfig{}, known);
+    Stage s(withdrawing(), known);
     s.born(1, 1000.0);
     for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "CQ XF4ABC XF4ABC K ", 10.0 * i);
     s.search.advance(80.0);
@@ -1904,7 +1921,7 @@ TEST(Arbitration, AListedTwinStrippedOfAnXBeatsTheRealXCall) {
 // QRZ W1AWT once. That one reading of W1AWT must not take W1AW's three covered transmissions.
 TEST(Arbitration, OneReadingOfTheLongerCallElsewhereDoesNotTakeTheFragmentsTransmissions) {
     const auto run = [](double own) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.covers_own_points = own;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -2118,7 +2135,7 @@ TEST(CallSearch, ASignedReadingHeldByAVariantDoesNotSignAOneByOne) {
 // holds it, leaves the list with two left; with the bar off (0) two are enough and it stays.
 TEST(CallSearch, TheOneByOnesBarAppliesOnWithdrawal) {
     for (const double short_points : {CallSearchConfig{}.short_points, 0.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.short_points = short_points;
         config.pool_min_nats = 0.0;  // N4A pooled, the rule this tests
         Stage s(config);
@@ -2178,7 +2195,7 @@ const FormCase kFormCases[] = {
 
 // The defaults with the form's evidence rule at 0: every occurrence counts, against the bars of calls-list-1.
 CallSearchConfig every_occurrence(const FormCase& f) {
-    CallSearchConfig c;
+    CallSearchConfig c = withdrawing();
     if (f.evidence) c.*f.evidence = 0.0;
     return c;
 }
@@ -2369,7 +2386,7 @@ TEST(FormBarsReview, AnUnusualCallReadTwelveTimesBeatsItsFragmentReadFour) {
 TEST(FormBarsReview, MoreEvidenceWins) {
     for (const int n : {8, 20, 40}) {
         const int weak = n / 4 + 1;
-        const auto r = probe_pair(CallSearchConfig{}, "E7DX", n, "E77DX", weak);
+        const auto r = probe_pair(withdrawing(), "E7DX", n, "E77DX", weak);
         EXPECT_TRUE(r.first) << n;
         EXPECT_FALSE(r.second) << n;
     }
@@ -2639,7 +2656,7 @@ TEST(FormEvidence, AFragmentOfAReportedCallOnItsCarrierIsWeighedDown) {
 // fail. Another N4K, 4 kHz away, read as often, stays.
 TEST(FormEvidence, AFragmentReportedFirstLeavesWhenItsLongerCallIsReported) {
     const auto run = [](double evidence, double fragment_hz) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.truncation_evidence = evidence;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -2855,7 +2872,7 @@ TEST(FormEvidence, APileupsCallerContainingTheRunnerDoesNotWeighItDown) {
 // reported on its own readings.
 TEST(FormEvidence, AFragmentIsJudgedAgainWhenItsContainerLeaves) {
     for (const double evidence : {1.0, 0.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.truncation_evidence = evidence;
         Stage s(config);
         s.born(1, 1000.0);
@@ -2935,7 +2952,7 @@ TEST(FormEvidence, ASignedRunnerIsNotWithdrawnByAZeroBeatCaller) {
 // read more, takes AK4NB's place. K4N stays reported throughout, whatever the tracks' ids; only AK4NB leaves.
 TEST(FormEvidence, ASignedOneByOneStaysThroughAContainersRiseAndFall) {
     for (const bool swap : {false, true}) {
-        Stage s;
+        Stage s(withdrawing());
         const std::uint32_t a = swap ? 3 : 1, b = 2, m = swap ? 1 : 3;
         s.born(a, 1000.0);
         s.born(b, 1003.0);
@@ -3000,7 +3017,7 @@ TEST(ShortBusts, ALocalCallLeavesWhenNoOnePlacePasses) {
     // Reported at one place on three readings, then read once at each of three far places; a better variant takes the first place.
     // Pooled, the three far readings keep it; judged at one place at a time, no place passes and it leaves.
     const auto run = [](double min_nats) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.pool_min_nats = min_nats;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3121,7 +3138,7 @@ TEST(ShortBusts, ALocalCallThatIsNoFragmentLeavesWhenItsPlaceIsTaken) {
     // N4EE (11.88 nats) reported on two readings at 1 kHz, then read once at 5 and once at 9 kHz; N4EA (one edit, no call containing
     // N4EE) then takes 1 kHz. Judged at one place N4EE leaves; pooled, its two far readings would have kept it.
     const auto run = [](double min_nats) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.pool_min_nats = min_nats;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3147,7 +3164,7 @@ TEST(ShortBusts, AContainedLocalFragmentIsWithdrawnWhenItsContainerReadsBesideIt
     // W8T reported on three readings at 1 kHz, then read once at each of three far places. W8TA, reported at 20 kHz, is read once at
     // 1 kHz: W8T's readings there now count half (1.5 points), no single place passes, and it is withdrawn, though pooled (1.5 + 3)
     // it would pass. W8TA, with one reading at 1 kHz, does not hold W8T there.
-    Stage s;
+    Stage s(withdrawing());
     s.born(1, 1000.0);
     for (int k = 0; k < 3; ++k) s.text(1, 1000.0, "W8T ", 10.0 * k);
     s.search.advance(40.0);
@@ -3171,7 +3188,7 @@ TEST(ShortBusts, AContainedLocalFragmentIsWithdrawnWhenItsContainerReadsBesideIt
 TEST(ShortBusts, AFragmentOfAnyFormIsJudgedAgainWhenItsContainerLeaves) {
     // WB4HRL reported at 5 kHz and read once at 1 kHz; WB4HR, read twice at 1 kHz, counts half there and is not reported. WB4ARL then
     // takes 5 kHz and WB4HRL leaves the list: WB4HR is judged again with nothing containing it, and reported without a new reading.
-    Stage s;
+    Stage s(withdrawing());
     s.born(1, 5000.0);
     s.text(1, 5000.0, "DE WB4HRL ", 0.0);
     s.text(1, 5000.0, "DE WB4HRL ", 10.0);
@@ -3706,7 +3723,7 @@ TEST(CallsTrunc1, ADollarIsAlsoReadAsVAndU) {
     // A030: KC1YVU's V and U run together are $ (...-..-), which ends the word: KC1Y$ reads KC1Y. With merged_split 1 the word is also
     // read with V U, a stripped reading (0.5 point); at 2 also with S X.
     const auto run = [](double split, double ratio, int sendings) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.merged_split = split;
         config.extension_ratio = ratio;
         auto s = std::make_unique<Stage>(config);
@@ -3731,7 +3748,7 @@ TEST(CallsTrunc1, ADollarIsAlsoReadAsVAndU) {
     EXPECT_EQ(run(1.0, 1.0, 4)->row("KC1Y"), nullptr);
     EXPECT_NE(run(1.0, 1.0, 4)->row("KC1YVU"), nullptr);
     // The split letters take the $'s time: the reading is within the transmission.
-    CallSearchConfig config;
+    CallSearchConfig config = withdrawing();
     config.merged_split = 1.0;
     Stage s(config);
     std::vector<std::pair<std::string, Reading>> seen;
@@ -3861,7 +3878,7 @@ TEST(CallsTrunc1, AStrayLetterAddedIsNoTail) {
     // W B 0 O D I read three times (no whole word of WB0OD, so no cover) and WB0OD signed twice: WB0ODI has 2.25 points on the
     // carrier against WB0OD's 2 of its own, but its added I is a tiny word, a stray, so the extension rule does not hold WB0OD,
     // which keeps the place by points (4.25 against 2.25).
-    CallSearchConfig config;
+    CallSearchConfig config = withdrawing();
     config.join_longest = 0.0;
     Stage s(config);
     s.born(1, 1000.0);
@@ -3904,7 +3921,7 @@ namespace {
 // EA3FZT calls CQ `longs` times on one carrier, then EA3U signs `shorts` times (A036's bust in kind: the F's last dot lost), at
 // short_hz; fragment_first puts EA3U's readings first.
 std::unique_ptr<Stage> elem_run(double ratio, int longs, int shorts, double short_hz = 1000.0, bool fragment_first = false) {
-    CallSearchConfig config;
+    CallSearchConfig config = withdrawing();
     config.element_ratio = ratio;
     auto s = std::make_unique<Stage>(config);
     s->born(1, 1000.0);
@@ -3955,7 +3972,7 @@ namespace {
 // W5WMQ calls CQ four times on track 1 at 1 000 Hz, then W5E signs twice on track 2 at short_hz (A001's bust in kind): no other rule
 // relates them (three edits, a 1x1 against five characters), so only the carrier path can hold W5E.
 std::unique_ptr<Stage> w5_run(double ratio, double short_hz, int longs = 4) {
-    CallSearchConfig config;
+    CallSearchConfig config = withdrawing();
     config.element_ratio = ratio;
     auto s = std::make_unique<Stage>(config);
     s->born(1, 1000.0);
@@ -4045,7 +4062,7 @@ TEST(CqFalse1, ATinyTailReadInsideTheWordHoldsTheShorterCall) {
     // extension_tiny_tail, K3XYE's 4 whole words on the carrier reach covers_own_points and extension_tiny_ratio (1.5) times K3XY's 2 of
     // its own: K3XYE holds K3XY and takes the row.
     const auto run = [](double tiny) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.extension_tiny_tail = tiny;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4065,7 +4082,7 @@ TEST(CqFalse1, AStrayGluedOnAsOftenAsTheCallIsReadCleanKeepsTheCall) {
     // extension_tiny_ratio 1 the junk extension's n words reach K3XY's own n and take the row; above 1 (1.5, the default, or 2) they
     // fall short, and the real call keeps its row. Each a made-up call.
     const auto run = [](double ratio, const std::string& tail, int n) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.extension_tiny_ratio = ratio;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4089,7 +4106,7 @@ TEST(CqFalse1, ATinyTailReadOneAndAHalfTimesAsOftenTakesTheRow) {
     // three times. By points K3XY has 2 + 1.5 stripped = 3.5 to K3XYT's 3; the extension rule at 1.5 needs 1.5 x 2 = 3 whole words
     // of K3XYT and gives it the row (N0ZT's case on the 25: 3 against 2); at 2 it needs 4, and K3XY keeps the row.
     const auto run = [](double ratio) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.extension_tiny_ratio = ratio;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4110,7 +4127,7 @@ TEST(CqFalse1, AStrayWordAfterTheCallIsStillNoTail) {
     // carrier points alone K3XYE's 2.25 would reach K3XY's 2 of its own, but its E is a word of its own, a stray, and with
     // extension_tiny_tail only the longer's whole and glued words weigh: no hold, and K3XY keeps the row by points.
     for (const double tiny : {0.0, 1.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = withdrawing();
         config.extension_tiny_tail = tiny;
         config.join_longest = 0.0;  // the shorter joins read too
         Stage s(config);
@@ -4593,4 +4610,473 @@ TEST(CallSearchSpaces, ALiveTracksSpansOlderThanHalfAnHourGo) {
     EXPECT_EQ(changes[0].spans.size(), 1u);  // the reading at 2 500 s; those at 0 s are past the horizon
     EXPECT_GE(changes[0].from_s, 0.0);       // and the row is told so: it keeps its own older spans
     EXPECT_EQ(s.search.spans_held(), 1u);
+}
+
+namespace {
+// A station searching and pouncing (`sp`) is named by runners at `places` places 1 kHz apart, `per` times at each; then a call one
+// edit from it (`bust`) is read `busts` times 20 kHz away, after TU at another runner (W1WEF read M1WEF there: the W's dot lost).
+// Or, with runner set, `sp` calls CQ at one place instead (a runner, whose busts lie at its own place).
+std::unique_ptr<Stage> band_run(const CallSearchConfig& config, const std::string& sp, const std::string& bust, int places, int per,
+                                int busts, bool runner = false) {
+    auto s = std::make_unique<Stage>(config);
+    double t = 0.0;
+    for (int p = 0; p < places; ++p) {
+        const double f = 1000.0 * (p + 1);
+        s->born(static_cast<std::uint32_t>(p + 1), runner ? 1000.0 : f);
+        for (int i = 0; i < per; ++i, t += 20.0) {
+            s->text(static_cast<std::uint32_t>(p + 1), runner ? 1000.0 : f, runner ? "CQ " + sp + " K " : sp + " 5NN ", t);
+            s->search.advance(t + 15.0);
+        }
+    }
+    s->born(99, 21000.0);
+    for (int i = 0; i < busts; ++i, t += 20.0) {
+        s->text(99, 21000.0, "TU " + bust + " 5NN ", t);
+        s->search.advance(t + 15.0);
+    }
+    s->search.advance(t + 60.0);
+    return s;
+}
+
+CallSearchConfig band_config(double ratio, double places = 8.0) {
+    CallSearchConfig c;
+    c.band_variant_ratio = ratio;
+    c.band_variant_places = places;
+    return c;
+}
+}  // namespace
+
+TEST(FalseCalls1, BandVariantHoldsABustOfAStationHeardAllOverTheBand) {
+    // W1WEF named twice at each of 15 places (30 points), M1WEF read twice far from all of them (the W's dot lost: one element):
+    // with the rule off it is reported (no rival within variant_hz); by default (ratio 15, 8 places) held, as 30 >= 15 x 2.
+    EXPECT_NE(band_run(band_config(0.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
+    EXPECT_EQ(band_run(band_config(15.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
+    EXPECT_NE(band_run(band_config(15.0), "W1WEF", "M1WEF", 15, 2, 2)->row("W1WEF"), nullptr);
+    // Not at ratio 20 (30 < 40), nor with W1WEF heard at fewer places than band_variant_places.
+    EXPECT_NE(band_run(band_config(20.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
+    EXPECT_NE(band_run(band_config(15.0, 16.0), "W1WEF", "M1WEF", 15, 2, 2)->row("M1WEF"), nullptr);
+}
+
+TEST(FalseCalls1, BandVariantSparesARunnersNeighbor) {
+    // K7RL calls CQ 40 times at one place; K8RL, one edit and one element away, is read twice elsewhere: a runner's busts lie at its
+    // place, so the default (8 places) leaves K8RL alone; with no places requirement it is held.
+    EXPECT_NE(band_run(band_config(15.0), "K7RL", "K8RL", 1, 40, 2, true)->row("K8RL"), nullptr);
+    EXPECT_EQ(band_run(band_config(15.0, 0.0), "K7RL", "K8RL", 1, 40, 2, true)->row("K8RL"), nullptr);
+}
+
+TEST(FalseCalls1, BandVariantWantsOneMorseElementOrATail) {
+    // N3AD and N3AM: one character apart, but D (-..) and M (--) two elements: not related, N3AM stays.
+    EXPECT_NE(band_run(band_config(15.0), "N3AD", "N3AM", 15, 2, 2)->row("N3AM"), nullptr);
+    // A start of the other (a lost tail) is related.
+    EXPECT_EQ(band_run(band_config(15.0), "N6CHU", "N6CH", 15, 2, 2)->row("N6CH"), nullptr);
+}
+
+TEST(FalseCalls1, BandVariantSparesAListedCall) {
+    auto known = std::make_shared<KnownCalls>();
+    known->add("M1WEF");
+    auto s = std::make_unique<Stage>(band_config(15.0), known);
+    double t = 0.0;
+    for (int p = 0; p < 15; ++p) {
+        s->born(static_cast<std::uint32_t>(p + 1), 1000.0 * (p + 1));
+        for (int i = 0; i < 2; ++i, t += 20.0) {
+            s->text(static_cast<std::uint32_t>(p + 1), 1000.0 * (p + 1), "W1WEF 5NN ", t);
+            s->search.advance(t + 15.0);
+        }
+    }
+    s->born(99, 21000.0);
+    for (int i = 0; i < 2; ++i, t += 20.0) {
+        s->text(99, 21000.0, "TU M1WEF 5NN ", t);
+        s->search.advance(t + 15.0);
+    }
+    s->search.advance(t + 60.0);
+    EXPECT_NE(s->row("M1WEF"), nullptr);
+}
+
+TEST(FalseCalls1, BandVariantDefaultsOff) {
+    const CallSearchConfig c;
+    EXPECT_EQ(c.band_variant_ratio, 0.0);  // off: not measured under the owner's rulings (reports final, a late call lost)
+    EXPECT_EQ(c.band_variant_min_points, 4.0);
+    EXPECT_EQ(c.band_variant_places, 8.0);
+}
+
+namespace {
+// W1WEF named at `places` places, `per` times each, from t; returns the next time. Track ids from `id0`.
+double sp_readings(Stage& s, const std::string& call, int places, int per, double t, std::uint32_t id0) {
+    for (int p = 0; p < places; ++p) {
+        const double f = 1000.0 * (p + 1);
+        s.born(id0 + static_cast<std::uint32_t>(p), f);
+        for (int i = 0; i < per; ++i, t += 20.0) {
+            s.text(id0 + static_cast<std::uint32_t>(p), f, call + " 5NN ", t);
+            s.search.advance(t + 15.0);
+        }
+    }
+    return t;
+}
+
+double bust_readings(Stage& s, std::uint32_t id, double f, const std::string& call, int n, double t) {
+    s.born(id, f);
+    for (int i = 0; i < n; ++i, t += 20.0) {
+        s.text(id, f, "TU " + call + " 5NN ", t);
+        s.search.advance(t + 15.0);
+    }
+    return t;
+}
+}  // namespace
+
+TEST(FalseCalls1, BandCoincidenceWantsTheStationReadBeside) {
+    CallSearchConfig config = band_config(15.0);
+    config.band_coincide_share = 0.34;
+    // M1WEF read twice 20 kHz from every W1WEF reading: not held when the rule wants W1WEF read beside it.
+    {
+        Stage s(config);
+        double t = sp_readings(s, "W1WEF", 15, 2, 0.0, 1);
+        t = bust_readings(s, 99, 21000.0, "M1WEF", 2, t);
+        s.search.advance(t + 60.0);
+        EXPECT_NE(s.row("M1WEF"), nullptr);
+    }
+    // Read 100 Hz from W1WEF's last place, within 120 s of its last reading there: held.
+    {
+        Stage s(config);
+        double t = sp_readings(s, "W1WEF", 15, 2, 0.0, 1);
+        t = bust_readings(s, 99, 15100.0, "M1WEF", 2, t);
+        s.search.advance(t + 60.0);
+        EXPECT_EQ(s.row("M1WEF"), nullptr);
+    }
+}
+
+TEST(FalseCalls1, BandRuleWithdrawsAReportedCallAtItsNextReadingAndReportsItAgain) {
+    // M1WEF read twice first (reported: W1WEF not yet heard), then W1WEF twice at each of 25 places (50 points), then M1WEF once
+    // more: at that reading its 3 points need 45 of W1WEF's, which has 50: held, and withdrawn.
+    Stage s(withdrawing(band_config(15.0)));
+    double t = bust_readings(s, 99, 41000.0, "M1WEF", 2, 0.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+    t = sp_readings(s, "W1WEF", 25, 2, t, 1);
+    t = bust_readings(s, 98, 42000.0, "M1WEF", 1, t);
+    s.search.advance(t + 30.0);
+    EXPECT_EQ(s.row("M1WEF"), nullptr);
+    // Read five more times, W1WEF silent: 8 points against W1WEF's 50, under 15:1, so reported again.
+    t = bust_readings(s, 97, 43000.0, "M1WEF", 5, t + 30.0);
+    s.search.advance(t + 30.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+}
+
+TEST(FalseCalls1, BandRuleJudgesABeatenCallAtItsLastReading) {
+    // M1WEF read twice and reported; 200 s later W1WEF is heard 60 times at 15 places. Each W1WEF reading beats M1WEF only on the
+    // points before M1WEF's last reading (none then), so M1WEF, its readings aging out, is not withdrawn (the WK0B case).
+    Stage s(band_config(15.0));
+    double t = bust_readings(s, 99, 21000.0, "M1WEF", 2, 0.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+    t = sp_readings(s, "W1WEF", 15, 4, t + 200.0, 1);
+    s.search.advance(t + 60.0);
+    EXPECT_NE(s.row("M1WEF"), nullptr);
+    EXPECT_NE(s.row("W1WEF"), nullptr);
+}
+
+// ---- Final reports (final-reports-1): a report is final; a call is held before its first report instead of withdrawn after it.
+
+namespace {
+CallSearchConfig final_config(double hold_variant_s = 0.0, double hold_free_s = 0.0) {
+    CallSearchConfig config = withdrawing();
+    config.final_reports = 1.0;
+    config.hold_variant_s = hold_variant_s;
+    config.hold_free_s = hold_free_s;
+    return config;
+}
+}  // namespace
+
+// AMisreadingLosesToItsBetterRival's case: by default IK0HBT leaves when IK0HBN beats it at IK0HBN's reading, and the withdrawal
+// log says so (rule element: T's dash is a run of N's elements; decided at the rival's reading, on the carrier); under final_reports
+// it stays, the log saying when it would have left.
+TEST(FinalReports1, AReportedCallStaysAndTheLogSaysWhy) {
+    for (const double final_reports : {0.0, 1.0}) {
+        CallSearchConfig config = withdrawing();
+        config.final_reports = final_reports;
+        Stage s(config);
+        std::vector<Withdrawal> log;
+        s.search.set_withdrawal_log([&](const Withdrawal& w) { log.push_back(w); });
+        s.born(1, 1000.0);
+        for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE IK0HBT ", 10.0 * i);
+        s.search.advance(40.0);
+        ASSERT_NE(s.row("IK0HBT"), nullptr);
+        for (int i = 0; i < 5; ++i) s.text(1, 1000.0, "DE IK0HBN ", 50.0 + 10.0 * i);
+        s.search.advance(120.0);
+        EXPECT_NE(s.row("IK0HBN"), nullptr) << final_reports;
+        ASSERT_FALSE(log.empty()) << final_reports;
+        for (const Withdrawal& w : log) {
+            EXPECT_EQ(w.base, "IK0HBT");
+            EXPECT_EQ(w.rival, "IK0HBN");
+            EXPECT_EQ(w.rule, "element");
+            EXPECT_FALSE(w.own_reading);
+            EXPECT_EQ(w.kept, final_reports != 0.0);
+            EXPECT_DOUBLE_EQ(w.freq_hz, 1000.0);
+            EXPECT_GE(w.rival_points, w.points);
+        }
+        EXPECT_EQ(log.size(), 1u);  // once: a call kept as lost is not weighed again
+        if (final_reports != 0.0) {
+            EXPECT_NE(s.row("IK0HBT"), nullptr);  // shown, and kept
+            EXPECT_EQ(s.search.withdrawn(), 0u);
+            EXPECT_EQ(s.search.calls().size(), 2u);
+        } else {
+            EXPECT_EQ(s.row("IK0HBT"), nullptr);
+            EXPECT_EQ(s.search.withdrawn(), 1u);
+        }
+    }
+}
+
+// A fragment reported first (AFragmentReportedFirstLeavesWhenItsLongerCallIsReported's N4K): by default it leaves when KN4KX is
+// reported on its carrier (the log's rule fragment); under final_reports it stays.
+TEST(FinalReports1, AFragmentReportedFirstStays) {
+    for (const double final_reports : {0.0, 1.0}) {
+        CallSearchConfig config = withdrawing();
+        config.final_reports = final_reports;
+        Stage s(config);
+        std::vector<Withdrawal> log;
+        s.search.set_withdrawal_log([&](const Withdrawal& w) { log.push_back(w); });
+        s.born(1, 1000.0);
+        s.born(2, 1000.0);
+        for (int i = 0; i < 4; ++i) s.text(2, 1000.0, "TU N4K ", 20.0 * i);
+        s.search.advance(100.0);
+        ASSERT_NE(s.row("N4K"), nullptr);
+        s.text(1, 1000.0, "CQ DE KN4KX KN4KX K ", 110.0);
+        s.search.advance(160.0);
+        EXPECT_NE(s.row("KN4KX"), nullptr);
+        EXPECT_EQ(s.row("N4K") != nullptr, final_reports != 0.0) << final_reports;
+        ASSERT_FALSE(log.empty());
+        EXPECT_EQ(log.front().base, "N4K");
+        EXPECT_EQ(log.front().rival, "KN4KX");
+        EXPECT_EQ(log.front().rule, "fragment");
+    }
+}
+
+// A hold for a call with a near variant read at its place when it passes (a pair one edit apart with no element relation: C -.-.
+// and S ...): K1ABS read twice against K1ABC's once passes at 10.8 s (readings' time) and is held 30 s; K1ABC read three times more
+// in that time holds it when the hold ends, so it is never shown, and K1ABC (held 30 s in its turn, K1ABS being its rival) is shown
+// once its hold ends. Nothing is withdrawn. Without the hold both are shown.
+TEST(FinalReports1, AHeldCallBeatenDuringItsHoldIsNeverShown) {
+    for (const double hold : {0.0, 30.0}) {
+        Stage s(final_config(hold));
+        std::vector<HoldEvent> log;
+        s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE K1ABC ", 0.0);
+        s.text(1, 1000.0, "DE K1ABS ", 5.0);
+        s.text(1, 1000.0, "DE K1ABS ", 10.0);
+        for (double t = 1.0; t <= 25.0; t += 1.0) s.search.advance(t);
+        EXPECT_EQ(s.row("K1ABS") != nullptr, hold == 0.0) << hold;
+        for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE K1ABC ", 20.0 + 10.0 * i);
+        for (double t = 26.0; t <= 120.0; t += 1.0) s.search.advance(t);
+        EXPECT_NE(s.row("K1ABC"), nullptr) << hold;
+        EXPECT_EQ(s.row("K1ABS") != nullptr, hold == 0.0) << hold;
+        EXPECT_EQ(s.search.withdrawn(), 0u);
+        EXPECT_EQ(s.search.pending(), 0u);
+        if (hold > 0.0) {
+            // In order: K1ABS passes (10.8 s), K1ABC passes (20.8 s: a tie at 2 points goes to the earlier call), K1ABS's hold
+            // ends with K1ABC at 4 points against its 2 (dropped), K1ABC's ends (reported).
+            ASSERT_EQ(log.size(), 4u);
+            EXPECT_EQ(log[0].base, "K1ABS");
+            EXPECT_EQ(log[0].event, "pass");
+            EXPECT_EQ(log[0].relation, "variant");
+            EXPECT_EQ(log[0].rival, "K1ABC");
+            EXPECT_DOUBLE_EQ(log[0].hold_s, 30.0);
+            EXPECT_EQ(log[1].base, "K1ABC");
+            EXPECT_EQ(log[1].event, "pass");
+            EXPECT_EQ(log[2].base, "K1ABS");
+            EXPECT_EQ(log[2].event, "drop");
+            EXPECT_EQ(log[3].base, "K1ABC");
+            EXPECT_EQ(log[3].event, "report");
+            EXPECT_GE(s.row("K1ABC")->reported_s, log[1].at_s + 30.0);
+        } else {
+            EXPECT_TRUE(log.empty());
+        }
+    }
+}
+
+// A call with no rival takes no relation's hold (hold_variant_s), only hold_free_s: K1ABC passes at 10.8 s (its second reading's end)
+// and, with a free hold of 20 s, is shown when the readings' time reaches 30.8 s (the stream's 41 s, settle_s 10 s behind it), reported
+// at 31 s.
+TEST(FinalReports1, TheFreeHoldDelaysTheFirstReportByItsLength) {
+    {
+        Stage s(final_config(30.0, 0.0));
+        s.born(1, 1000.0);
+        for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
+        s.search.advance(21.0);
+        ASSERT_NE(s.row("K1ABC"), nullptr);
+        EXPECT_NEAR(s.row("K1ABC")->reported_s, 10.8, 1e-9);
+    }
+    Stage s(final_config(0.0, 20.0));
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
+    s.search.advance(21.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    EXPECT_EQ(s.search.pending(), 1u);
+    s.search.advance(40.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.search.advance(41.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_DOUBLE_EQ(s.row("K1ABC")->reported_s, 31.0);
+    EXPECT_EQ(s.search.pending(), 0u);
+}
+
+// The holds still running when the stream ends are judged on everything read.
+TEST(FinalReports1, HoldsStillRunningAtTheEndAreJudged) {
+    Stage s(final_config(0.0, 60.0));
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE K1ABC ", 10.0 * i);
+    s.search.advance(30.0);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.search.finish();
+    EXPECT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_EQ(s.search.pending(), 0u);
+}
+
+// A held call that fails when its hold ends is held anew when it next passes, and reported when that hold ends.
+TEST(FinalReports1, ADroppedCallIsHeldAnewWhenItNextPasses) {
+    Stage s(final_config(30.0));
+    std::vector<HoldEvent> log;
+    s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "DE K1ABC ", 0.0);
+    s.text(1, 1000.0, "DE K1ABS ", 5.0);
+    s.text(1, 1000.0, "DE K1ABS ", 10.0);
+    s.text(1, 1000.0, "DE K1ABC ", 20.0);
+    s.text(1, 1000.0, "DE K1ABC ", 30.0);  // K1ABC 3 against 2 when the hold ends: dropped
+    for (double t = 1.0; t <= 60.0; t += 1.0) s.search.advance(t);
+    EXPECT_EQ(s.row("K1ABS"), nullptr);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE K1ABS ", 60.0 + 5.0 * i);  // 5 against 3: passes again
+    for (double t = 61.0; t <= 140.0; t += 1.0) s.search.advance(t);
+    ASSERT_NE(s.row("K1ABS"), nullptr);
+    int passes = 0;
+    for (const HoldEvent& h : log) passes += h.base == "K1ABS" && h.event == "pass";
+    EXPECT_EQ(passes, 2);
+    EXPECT_EQ(s.search.withdrawn(), 0u);
+}
+
+// A reported call that loses under final_reports stays on the list but no longer weighs its fragments down: KN4KX, reported, holds
+// N4K's four bare readings on its carrier to 2 points (contained_weight) against the 1x1's bar of 3; KM4KX read four times on that
+// carrier beats KN4KX; N4K, judged again, is reported, as after main's withdrawal of KN4KX.
+TEST(FinalReports1, ALostCallNoLongerHoldsItsFragmentsDown) {
+    for (const double final_reports : {0.0, 1.0}) {
+        CallSearchConfig config = withdrawing();
+        config.final_reports = final_reports;
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "CQ DE KN4KX KN4KX K ", 0.0);
+        for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "TU N4K ", 20.0 + 20.0 * i);
+        s.search.advance(110.0);
+        ASSERT_NE(s.row("KN4KX"), nullptr) << final_reports;
+        EXPECT_EQ(s.row("N4K"), nullptr) << final_reports;
+        for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "DE KM4KX ", 120.0 + 10.0 * i);
+        s.search.advance(200.0);
+        EXPECT_NE(s.row("KM4KX"), nullptr) << final_reports;
+        EXPECT_EQ(s.row("KN4KX") != nullptr, final_reports != 0.0) << final_reports;
+        EXPECT_NE(s.row("N4K"), nullptr) << final_reports;
+    }
+}
+
+// The copies hold: a call passing with fewer than hold_copies_below points at its place (support pooled from elsewhere) is held
+// hold_copies times the length of the reading that passed it; one passing on two readings at its place is not. K1ABC read once at
+// 3 000 Hz and once at 1 000 Hz (pooled: 2 points; 1 at its place) is held 2 x 0.5 s, its reading 100.3 to 100.8 s, past 100.8 s;
+// read twice at one place, it is reported at once.
+TEST(FinalReports1, TheCopiesHoldIsForACallPassingOnSupportFromElsewhere) {
+    CallSearchConfig config = final_config();
+    config.hold_copies = 2.0;
+    config.hold_copies_below = 2.0;
+    {
+        Stage s(config);
+        s.born(1, 3000.0);
+        s.born(2, 1000.0);
+        s.text(1, 3000.0, "DE K1ABC ", 0.0);
+        s.text(2, 1000.0, "DE K1ABC ", 100.0);
+        s.search.advance(111.0);
+        EXPECT_EQ(s.row("K1ABC"), nullptr);
+        EXPECT_EQ(s.search.pending(), 1u);
+        s.search.advance(112.0);  // the readings' time 102 s, past 101.8 s
+        ASSERT_NE(s.row("K1ABC"), nullptr);
+    }
+    {
+        Stage s(config);
+        s.born(1, 1000.0);
+        s.text(1, 1000.0, "DE K1ABC ", 0.0);
+        s.text(1, 1000.0, "DE K1ABC ", 100.0);
+        s.search.advance(111.0);
+        EXPECT_NE(s.row("K1ABC"), nullptr);
+        EXPECT_EQ(s.search.pending(), 0u);
+    }
+}
+
+TEST(FinalReports1, TheDefaults) {
+    const CallSearchConfig c;
+    EXPECT_EQ(c.final_reports, 1.0);
+    EXPECT_EQ(c.hold_free_s, 0.0);
+    EXPECT_EQ(c.hold_copies, 2.0);
+    EXPECT_EQ(c.hold_copies_below, 2.0);
+    EXPECT_EQ(c.hold_reach, 1.0);
+    EXPECT_EQ(c.hold_carrier_points, 0.0);
+    EXPECT_EQ(c.hold_variant_s, 0.0);
+    EXPECT_EQ(c.hold_extension_s, 20.0);
+    EXPECT_EQ(c.hold_element_s, 20.0);
+    EXPECT_EQ(c.hold_fragment_s, 0.0);
+    EXPECT_EQ(c.hold_rival_share, 0.0);
+}
+
+// With the defaults, AMisreadingLosesToItsBetterRival's IK0HBT, read twice at its place (no copies hold), is reported and stays when
+// IK0HBN outreads it: nothing is withdrawn.
+TEST(FinalReports1, ByDefaultNothingIsWithdrawn) {
+    Stage s;
+    s.born(1, 1000.0);
+    for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "DE IK0HBT ", 10.0 * i);
+    s.search.advance(40.0);
+    ASSERT_NE(s.row("IK0HBT"), nullptr);
+    for (int i = 0; i < 5; ++i) s.text(1, 1000.0, "DE IK0HBN ", 50.0 + 10.0 * i);
+    for (double t = 41.0; t <= 140.0; t += 1.0) s.search.advance(t);
+    EXPECT_NE(s.row("IK0HBN"), nullptr);
+    EXPECT_NE(s.row("IK0HBT"), nullptr);
+    EXPECT_EQ(s.search.withdrawn(), 0u);
+}
+
+// A call reported when its hold ends does what one reported at a reading does: KM4KX, passing on its third reading (3 points
+// against KN4KX's 2) and held two copies, beats KN4KX when its hold ends with no reading after it; KN4KX is marked lost, and N4K, its
+// fragment held down (4 readings at half weight against the 1x1's bar of 3), is judged again then and takes its own copies hold: two
+// lengths of its latest reading (N4K, 0.3 s), not of a reading it has none of when judged again. hold_copies_below 10, so that every
+// call here takes a copies hold.
+TEST(FinalReports1, AReportAtTheHoldsEndBeatsItsRivalsAndFreesTheirFragments) {
+    CallSearchConfig config = final_config();
+    config.hold_copies = 2.0;
+    config.hold_copies_below = 10.0;
+    Stage s(config);
+    std::vector<HoldEvent> log;
+    s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "CQ DE KN4KX KN4KX K ", 0.0);
+    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "TU N4K ", 20.0 + 20.0 * i);
+    for (double t = 1.0; t <= 110.0; t += 1.0) s.search.advance(t);
+    ASSERT_NE(s.row("KN4KX"), nullptr);
+    EXPECT_EQ(s.row("N4K"), nullptr);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE KM4KX ", 120.0 + 10.0 * i);
+    for (double t = 111.0; t <= 200.0; t += 1.0) s.search.advance(t);
+    EXPECT_NE(s.row("KM4KX"), nullptr);
+    EXPECT_NE(s.row("KN4KX"), nullptr);  // shown, kept
+    ASSERT_NE(s.row("N4K"), nullptr);
+    const auto n4k = std::find_if(log.begin(), log.end(), [](const HoldEvent& h) { return h.base == "N4K" && h.event == "pass"; });
+    ASSERT_NE(n4k, log.end());
+    EXPECT_NEAR(n4k->hold_s, 0.6, 1e-9);
+    EXPECT_EQ(s.search.withdrawn(), 0u);
+}
+
+// With pool_places 0, a held call is judged at its hold's end as evaluate judges it at a reading (passes on its place's support).
+TEST(FinalReports1, WithoutPoolingTheHoldsEndJudgesThePlace) {
+    CallSearchConfig config = final_config(0.0, 20.0);
+    config.pool_places = 0.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 4000.0);
+    s.text(1, 1000.0, "DE K1ABC ", 0.0);
+    s.text(2, 4000.0, "DE K1ABC ", 5.0);  // elsewhere: does not add without pooling
+    for (double t = 1.0; t <= 60.0; t += 1.0) s.search.advance(t);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.text(1, 1000.0, "DE K1ABC ", 70.0);  // the second at its place: passes at 70.8 s, held 20 s
+    for (double t = 61.0; t <= 100.0; t += 1.0) s.search.advance(t);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.search.advance(101.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_DOUBLE_EQ(s.row("K1ABC")->reported_s, 91.0);
 }

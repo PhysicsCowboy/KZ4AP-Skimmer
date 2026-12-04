@@ -1,5 +1,5 @@
 // kz4ap-calls: the callsign stage over a recording, without the app: the list it reports, as CSV, and the stage's own CPU.
-//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
+//   kz4ap-calls FILE.wav --out CALLS.csv [--decoder segmental] [--threads N] [--center-khz KHZ] [--mirror] [--known MASTER.SCP] [--log EVENTS.jsonl] [--candidates ALL.csv] [--readings ALL.csv] [--withdrawals W.csv] [--why WHY.csv] [--holds HOLDS.csv] [--row-events R.csv] [--shown SHOWN.jsonl] [--set NAME=VALUE]... [--dset NAME=VALUE]...
 //   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--set NAME=VALUE]...
 // --log keeps the decoder's events, so that --replay can try the stage's settings in seconds, on the same text.
 // --dset sets the segmental decoder's settings, as kz4ap-bench's --set does; --set is the stage's.
@@ -39,7 +39,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 struct Options {
-    std::string wav, replay, out, known, log, candidates, readings, withdrawals, shown, decoder = "segmental";
+    std::string wav, replay, out, known, log, candidates, readings, withdrawals, why, holds, row_events, shown, decoder = "segmental";
     std::optional<double> center_hz;  // --center-khz, Hz: overrides the recording's header and file name
     bool mirror = false;              // --mirror: the receiver's spectrum is mirrored (RecordingOptions::mirror)
     int threads = 4;
@@ -88,6 +88,12 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"merged_split", &c.merged_split}, {"cq_after_call", &c.cq_after_call},
         {"element_ratio", &c.element_ratio}, {"extension_tiny_tail", &c.extension_tiny_tail}, {"extension_tiny_ratio", &c.extension_tiny_ratio},
         {"pair_copies", &c.pair_copies}, {"pair_max_gap_spaces", &c.pair_max_gap_spaces},
+        {"band_variant_ratio", &c.band_variant_ratio}, {"band_variant_min_points", &c.band_variant_min_points},
+        {"band_variant_places", &c.band_variant_places}, {"band_coincide_share", &c.band_coincide_share},
+        {"band_coincide_hz", &c.band_coincide_hz}, {"band_coincide_s", &c.band_coincide_s},
+        {"final_reports", &c.final_reports}, {"hold_free_s", &c.hold_free_s}, {"hold_variant_s", &c.hold_variant_s},
+        {"hold_extension_s", &c.hold_extension_s}, {"hold_element_s", &c.hold_element_s}, {"hold_fragment_s", &c.hold_fragment_s},
+        {"hold_rival_share", &c.hold_rival_share}, {"hold_copies", &c.hold_copies}, {"hold_copies_below", &c.hold_copies_below}, {"hold_reach", &c.hold_reach}, {"hold_carrier_points", &c.hold_carrier_points},
         {"segment_stray_nats", &c.segmentation.stray_nats}, {"segment_call_nats", &c.segmentation.call_nats},
         {"segment_repeat_nats", &c.segmentation.repeat_nats}, {"segment_de_before_nats", &c.segmentation.de_before_nats},
         {"segment_de_after_nats", &c.segmentation.de_after_nats}, {"segment_word_min_nats", &c.segmentation.word_min_nats},
@@ -114,6 +120,9 @@ Options parse(int argc, char** argv) {
         else if (a == "--readings") o.readings = next();
         else if (a == "--shown") o.shown = next();
         else if (a == "--withdrawals") o.withdrawals = next();
+        else if (a == "--row-events") o.row_events = next();
+        else if (a == "--why") o.why = next();
+        else if (a == "--holds") o.holds = next();
         else if (a == "--decoder") o.decoder = next();
         else if (a == "--threads") o.threads = std::stoi(next());
         else if (a == "--center-khz") o.center_hz = 1000.0 * std::stod(next());
@@ -217,6 +226,27 @@ int main(int argc, char** argv) {
             });
         }
         double stage_s = 0.0, channel_seconds = 0.0, stream_s = 0.0;
+        // --why: each withdrawal (and under final_reports each that would have been), with its rule and rival; the stream time the
+        // stage was at (stream_s) besides the reading's (at_s).
+        std::ofstream why;
+        if (!o.why.empty()) {
+            why.open(o.why);
+            why << "base,rival,rule,own_reading,kept,at_s,stream_s,freq_hz,points,rival_points\n";
+            stage.set_withdrawal_log([&](const Withdrawal& w) {
+                why << w.base << ',' << w.rival << ',' << w.rule << ',' << (w.own_reading ? 1 : 0) << ',' << (w.kept ? 1 : 0) << ',' << w.at_s << ','
+                    << stream_s << ',' << w.freq_hz << ',' << w.points << ',' << w.rival_points << '\n';
+            });
+        }
+        // --holds: final_reports' holds, each start and end.
+        std::ofstream holds;
+        if (!o.holds.empty()) {
+            holds.open(o.holds);
+            holds << "base,event,at_s,stream_s,hold_s,relation,rival,points,rival_points\n";
+            stage.set_hold_log([&](const HoldEvent& h) {
+                holds << h.base << ',' << h.event << ',' << h.at_s << ',' << stream_s << ',' << h.hold_s << ',' << h.relation << ',' << h.rival << ','
+                      << h.points << ',' << h.rival_points << '\n';
+            });
+        }
         std::optional<double> center_hz = o.center_hz;
         std::optional<std::int64_t> start_unix_ms;
         // --withdrawals: each row that leaves the list, with the stream time it left (outside the stage's timed work).
@@ -227,16 +257,29 @@ int main(int argc, char** argv) {
             withdrawals.open(o.withdrawals);
             withdrawals << "base,withdrawn_s\n";
         }
+        // --row-events: each row's coming onto the list and leaving it, with the stream time (the live record, which the final list's
+        // reported_s, the latest report, does not keep).
+        std::ofstream row_events;
+        if (!o.row_events.empty()) {
+            row_events.open(o.row_events);
+            row_events << "base,event,stream_s\n";
+        }
         const auto timed = [&](auto&& work) {
             const auto t0 = Clock::now();
             work();
             stage_s += std::chrono::duration<double>(Clock::now() - t0).count();
-            if (withdrawals.is_open() && stage.version() != seen_version) {
+            if ((withdrawals.is_open() || row_events.is_open()) && stage.version() != seen_version) {
                 seen_version = stage.version();
                 std::set<std::string> now;
                 for (const auto& row : stage.calls()) now.insert(row.base);
-                for (const std::string& b : listed)
-                    if (!now.count(b)) withdrawals << b << ',' << stream_s << '\n';
+                for (const std::string& b : listed) {
+                    if (now.count(b)) continue;
+                    if (withdrawals.is_open()) withdrawals << b << ',' << stream_s << '\n';
+                    if (row_events.is_open()) row_events << b << ",off," << stream_s << '\n';
+                }
+                if (row_events.is_open())
+                    for (const std::string& b : now)
+                        if (!listed.count(b)) row_events << b << ",on," << stream_s << '\n';
                 listed.swap(now);
             }
         };
