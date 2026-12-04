@@ -137,4 +137,15 @@ measured anything. Any that prove trivially met or out of reach go back to the o
 2. Accuracy work picked by the largest gap D shows. The likely candidates are word spaces on real senders, fading, and
    the carrier defect: a station 60 Hz from a carrier 8 dB stronger (re the station) reads nothing, because of our
    noise estimate, not physics.
+   - **Added 2026-12-04, after checkpoint 5's call-stage branches** (false-calls-1 and 2, posterior-1, latency-1,
+     decoder-ends-1: none reached V > 0 by more than a point or two). D1a fails at matched strictness on the per-recording
+     90% test and on latency, and our corrected false share is above CW Skimmer's at every strictness.
+     - **(a) Latency, done properly.** At 3 points the settle wait and holds are about 11 s of the +11.4 s median. Read
+       early only once the right context has ended, keep early roles provisional, and score place and role as well as the
+       call (latency-1's review). With no wait at all we would be only 0.2 s ahead, so this is necessary, not sufficient.
+     - **(b) Per-copy accuracy on calls.** At 3 points our passing reading is usually our third copy, which ends about
+       when CW Skimmer spots the call (inference from timing). So the remaining gap is likely busted copies, not copies
+       waited for. First measure it: on calls both programs report, the share of our copies read exactly, by level and
+       speed. If the gap is the decoder's on weak or fast calls, bringing the neural or hybrid mode forward from after the
+       first release goes to the owner.
 3. App work in parallel once D is met. Receiver audio when the owner is free.
