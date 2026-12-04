@@ -4988,7 +4988,7 @@ TEST(FinalReports1, TheCopiesHoldIsForACallPassingOnSupportFromElsewhere) {
         s.search.advance(111.0);
         EXPECT_EQ(s.row("K1ABC"), nullptr);
         EXPECT_EQ(s.search.pending(), 1u);
-        s.search.advance(112.0);  // the readings. time 102 s, past 101.8 s
+        s.search.advance(112.0);  // the readings' time 102 s, past 101.8 s
         ASSERT_NE(s.row("K1ABC"), nullptr);
     }
     {
@@ -5029,4 +5029,52 @@ TEST(FinalReports1, ByDefaultNothingIsWithdrawn) {
     EXPECT_NE(s.row("IK0HBN"), nullptr);
     EXPECT_NE(s.row("IK0HBT"), nullptr);
     EXPECT_EQ(s.search.withdrawn(), 0u);
+}
+
+// A call reported when its hold ends does what one reported at a reading does: KM4KX, passing on its third reading (3 points
+// against KN4KX's 2) and held two copies, beats KN4KX when its hold ends with no reading after it; KN4KX is marked lost, and N4K, its
+// fragment held down (4 readings at half weight against the 1x1's bar of 3), is judged again then and takes its own copies hold: two
+// lengths of its latest reading (N4K, 0.3 s), not of a reading it has none of when judged again. hold_copies_below 10, so that every
+// call here takes a copies hold.
+TEST(FinalReports1, AReportAtTheHoldsEndBeatsItsRivalsAndFreesTheirFragments) {
+    CallSearchConfig config = final_config();
+    config.hold_copies = 2.0;
+    config.hold_copies_below = 10.0;
+    Stage s(config);
+    std::vector<HoldEvent> log;
+    s.search.set_hold_log([&](const HoldEvent& h) { log.push_back(h); });
+    s.born(1, 1000.0);
+    s.text(1, 1000.0, "CQ DE KN4KX KN4KX K ", 0.0);
+    for (int i = 0; i < 4; ++i) s.text(1, 1000.0, "TU N4K ", 20.0 + 20.0 * i);
+    for (double t = 1.0; t <= 110.0; t += 1.0) s.search.advance(t);
+    ASSERT_NE(s.row("KN4KX"), nullptr);
+    EXPECT_EQ(s.row("N4K"), nullptr);
+    for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "DE KM4KX ", 120.0 + 10.0 * i);
+    for (double t = 111.0; t <= 200.0; t += 1.0) s.search.advance(t);
+    EXPECT_NE(s.row("KM4KX"), nullptr);
+    EXPECT_NE(s.row("KN4KX"), nullptr);  // shown, kept
+    ASSERT_NE(s.row("N4K"), nullptr);
+    const auto n4k = std::find_if(log.begin(), log.end(), [](const HoldEvent& h) { return h.base == "N4K" && h.event == "pass"; });
+    ASSERT_NE(n4k, log.end());
+    EXPECT_NEAR(n4k->hold_s, 0.6, 1e-9);
+    EXPECT_EQ(s.search.withdrawn(), 0u);
+}
+
+// With pool_places 0, a held call is judged at its hold's end as evaluate judges it at a reading (passes on its place's support).
+TEST(FinalReports1, WithoutPoolingTheHoldsEndJudgesThePlace) {
+    CallSearchConfig config = final_config(0.0, 20.0);
+    config.pool_places = 0.0;
+    Stage s(config);
+    s.born(1, 1000.0);
+    s.born(2, 4000.0);
+    s.text(1, 1000.0, "DE K1ABC ", 0.0);
+    s.text(2, 4000.0, "DE K1ABC ", 5.0);  // elsewhere: does not add without pooling
+    for (double t = 1.0; t <= 60.0; t += 1.0) s.search.advance(t);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.text(1, 1000.0, "DE K1ABC ", 70.0);  // the second at its place: passes at 70.8 s, held 20 s
+    for (double t = 61.0; t <= 100.0; t += 1.0) s.search.advance(t);
+    EXPECT_EQ(s.row("K1ABC"), nullptr);
+    s.search.advance(101.0);
+    ASSERT_NE(s.row("K1ABC"), nullptr);
+    EXPECT_DOUBLE_EQ(s.row("K1ABC")->reported_s, 91.0);
 }

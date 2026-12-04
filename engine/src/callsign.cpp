@@ -1482,9 +1482,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
             o.word = o.word || in_word;
             c.covers = c.covers || !r.covers.empty();
             const bool was_reported = c.reported;
-            reading_s_ = r.end_s - r.start_s;
+            c.reading_s = r.end_s - r.start_s;
             evaluate(c, freq_hz, r.end_s);
-            reading_s_ = 0.0;
             after_reading(c, was_reported ? &o : nullptr, r.end_s);
             return;
         }
@@ -1508,9 +1507,8 @@ void CallSearch::add(const CallReading& reading, TrackText& track) {
     ++c.forms[r.full];
     c.last_s = std::max(c.last_s, r.end_s);
     const bool was_reported = c.reported;
-    reading_s_ = r.end_s - r.start_s;
+    c.reading_s = r.end_s - r.start_s;
     evaluate(c, freq_hz, r.end_s);
-    reading_s_ = 0.0;
     after_reading(c, was_reported ? &c.recent.back() : nullptr, r.end_s);
 }
 
@@ -1941,7 +1939,7 @@ bool CallSearch::element_holds(const Candidate& longer, const Candidate& fragmen
 }
 
 std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
-                                                     bool covers, bool words_only) const {
+                                                     bool covers, bool words_only, double below) const {
     // The longer call's readings on the fragment's carrier (truncation_hz, the containment's: a fragment lies within 10 Hz of its
     // longer call) in the window; with covers, but for those that cover the fragment as a whole word (S55S OK: S55SOK): those are the
     // fragment's word and the next word, the transmission counting for the longer only by covers_own_points of its own (joined_covers).
@@ -1953,7 +1951,7 @@ std::pair<double, double> CallSearch::carrier_points(const Candidate& longer, co
     double longer_points = 0.0;
     for (const Occurrence& l : longer.recent)
         if (counted(l)) longer_points += l.points;
-    if (longer_points < config_.covers_own_points) return {longer_points, 0.0};
+    if (longer_points < (below < 0.0 ? config_.covers_own_points : below)) return {longer_points, 0.0};
     // The fragment's points in the window over the band, outside the transmissions those readings of the longer call also read
     // (overlapping in time): so a call reported on its own carrier is not held where another station names it with a longer
     // reading (a runner's N6RF D E: N6RFD).
@@ -2007,15 +2005,9 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
     const bool final_reports = config_.final_reports != 0.0;
     const bool held = held_at(c, freq_hz, now_s, &beaten, &holder);
     const bool pool = config_.pool_places != 0.0;
-    // Whether a call that loses here leaves the list. Pooled: when its points where nothing holds it no longer pass. Else any defeat
-    // here takes it off.
-    // Pooled, the loser is judged at its own last reading, against rivals within window_s of it either side: a call reported on its
-    // readings does not leave because they aged out of the window before a rival came (the 2026-11-17 80 m recording's WK0B, five signed
-    // readings, taken off at 2 647 s by W5FB's three at its place, when only its reading at 1 042 s was still within 30 min).
-    const auto leaves = [&](Candidate& loser) { return !pool || !stands(loser, std::min(now_s, loser.last_s)); };
     if (held) {
         if (c.reported) {
-            if (!c.defeated && leaves(c))
+            if (!c.defeated && leaves(c, now_s))
                 lose(c, holder.rival ? holder.rival->base : std::string(), holder.rule, true, now_s, freq_hz, holder.mine, holder.theirs);
             if (c.reported) update_row(c);
         }
@@ -2049,16 +2041,32 @@ void CallSearch::evaluate(Candidate& c, double freq_hz, double now_s) {
                 }
             }
             if (c.pending_s < 0.0) {
-                report(c, now_s);
-                c.reported_signed = at_report.clean_sender;
+                report_beating(c, now_s, freq_hz, at_report, beaten);
+                return;
             }
         }
+        return;
     }
-    if (c.reported) {
-        for (const Beat& b : beaten) {
-            // The rule by which c beat it; its points and c's as weighed there.
-            if (b.rival->reported && !b.rival->defeated && leaves(*b.rival)) lose(*b.rival, c.base, b.rule, false, now_s, freq_hz, b.theirs, b.mine);
-        }
+    report_beating(c, now_s, freq_hz, Support{}, beaten);
+}
+
+bool CallSearch::leaves(Candidate& loser, double now_s) {
+    // Whether a call that loses here leaves the list. Pooled: when its points where nothing holds it no longer pass. Else any defeat
+    // here takes it off.
+    // Pooled, the loser is judged at its own last reading, against rivals within window_s of it either side: a call reported on its
+    // readings does not leave because they aged out of the window before a rival came (the 2026-11-17 80 m recording's WK0B, five signed
+    // readings, taken off at 2 647 s by W5FB's three at its place, when only its reading at 1 042 s was still within 30 min).
+    return config_.pool_places == 0.0 || !stands(loser, std::min(now_s, loser.last_s));
+}
+
+void CallSearch::report_beating(Candidate& c, double now_s, double freq_hz, const Support& at_report, const std::vector<Beat>& beaten) {
+    if (!c.reported) {
+        report(c, now_s);
+        c.reported_signed = at_report.clean_sender;
+    }
+    for (const Beat& b : beaten) {
+        // The rule by which c beat it; its points and c's as weighed there.
+        if (b.rival->reported && !b.rival->defeated && leaves(*b.rival, now_s)) lose(*b.rival, c.base, b.rule, false, now_s, freq_hz, b.theirs, b.mine);
     }
 }
 
@@ -2077,12 +2085,13 @@ void CallSearch::lose(Candidate& c, const std::string& rival, const std::string&
 
 double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, HoldEvent& why) {
     why.relation = "free";
-    // The free hold: hold_free_s, or hold_copies copies of the reading that passed it, whichever is longer; the copies only for a call
-    // with fewer than hold_copies_below points at this place (same_place_hz), when above 0: one that passed on support from elsewhere.
+    // The free hold: hold_free_s, or hold_copies copies of the reading that passed it (its latest: a fragment judged again after its
+    // container lost passes on no reading of its own), whichever is longer; the copies only for a call with fewer than
+    // hold_copies_below points at this place (same_place_hz), when above 0: one that passed on support from elsewhere.
     double free = config_.hold_free_s;
     if (config_.hold_copies > 0.0) {
         why.points = support(c, freq_hz, now_s, config_.same_place_hz).points;
-        if (!(config_.hold_copies_below > 0.0) || why.points < config_.hold_copies_below) free = std::max(free, config_.hold_copies * reading_s_);
+        if (!(config_.hold_copies_below > 0.0) || why.points < config_.hold_copies_below) free = std::max(free, config_.hold_copies * c.reading_s);
     }
     const bool any = config_.hold_variant_s > 0.0 || config_.hold_extension_s > 0.0 || config_.hold_element_s > 0.0 || config_.hold_fragment_s > 0.0;
     if (!any) return free;
@@ -2101,20 +2110,32 @@ double CallSearch::hold_for(const Candidate& c, double freq_hz, double now_s, Ho
         const char* relation = nullptr;
         double h = 0.0, theirs = 0.0;
         bool near = false;
+        // The carrier rules' test (extension_holds, element_holds) with the longer call's points raised by reach: its own points
+        // computed from reach under the rules' bar, so that the test is theirs exactly.
+        const auto carrier_near = [&](double longer, double own, double ratio) {
+            return reach > 0.0 ? longer + reach >= config_.covers_own_points && longer + reach >= ratio * own : longer > 0.0;
+        };
+        const double from = std::max(0.0, config_.covers_own_points - reach);
         if (o.base.size() > c.base.size() && o.base.starts_with(c.base)) {
             const bool tiny = config_.extension_tiny_tail != 0.0 && adds_tiny_tail(o.base, c.base);
             if (config_.extension_ratio > 0.0 && !c.known && (tiny || adds_tail(o.base, c.base))) {
-                const auto [longer, own] = carrier_points(o, c, freq_hz, now_s, true, tiny);
-                const double ratio = tiny ? config_.extension_tiny_ratio : config_.extension_ratio;
+                const auto [longer, own] = carrier_points(o, c, freq_hz, now_s, true, tiny, from);
                 relation = "extension", h = config_.hold_extension_s, theirs = longer;
-                near = reach > 0.0 ? longer + reach >= config_.covers_own_points && longer + reach >= ratio * own : longer > 0.0;
+                near = carrier_near(longer, own, tiny ? config_.extension_tiny_ratio : config_.extension_ratio);
             }
         } else if (c.base.find(o.base) != std::string::npos) {
             continue;  // o a piece of c (its stripped reading, a truncation): the rules weigh that for the longer
         } else if (config_.element_ratio > 0.0 && !c.known && element_run(c.base, o.base, c.elements, o.elements)) {
-            const auto [longer, own] = carrier_points(o, c, freq_hz, now_s, false);
+            // held_at's ratio: for a pair that is also a variant, no less than the variant's own need (a short pair's or a far one's).
+            const bool short_pair = config_.short_variant_ratio > 0.0 && (one_letter_suffix(c.base) || one_letter_suffix(o.base)) &&
+                                    call_area(c.base) == call_area(o.base);
+            const int limit = short_pair ? 2 : (std::min(c.base.size(), o.base.size()) >= 4 ? 2 : 1);
+            const int distance = edit_distance(c.base, o.base, limit);
+            const double need = distance >= 2 ? (short_pair ? config_.short_variant_ratio : config_.far_variant_ratio) : 1.0;
+            const double cut_ratio = distance <= limit ? std::max(need, config_.element_ratio) : config_.element_ratio;
+            const auto [longer, own] = carrier_points(o, c, freq_hz, now_s, false, false, from);
             relation = "element", h = config_.hold_element_s, theirs = longer;
-            near = reach > 0.0 ? longer + reach >= config_.covers_own_points && longer + reach >= config_.element_ratio * own : longer > 0.0;
+            near = carrier_near(longer, own, cut_ratio);
         } else if (edit_distance(c.base, o.base, 1) <= 1) {
             theirs = support(o, freq_hz, now_s, config_.variant_hz).points;
             relation = "variant", h = config_.hold_variant_s;
@@ -2150,10 +2171,14 @@ void CallSearch::end_holds(double settled, bool all) {
             ++it;
             continue;
         }
-        // As the withdrawal tests judge it, at the readings' time now: not held where it passed, and standing where nothing holds it.
+        // As evaluate judges it, at the readings' time now and the place it passed at: not held there, and passing (pooled: standing
+        // where nothing holds it).
         const double t = std::max(settled, c.pending_s);
-        Support at_report;
-        const bool ok = !held_at(c, c.pending_hz, t, nullptr) && stands(c, t, true, &at_report);
+        std::vector<Beat> beaten;
+        Beat holder;
+        Support at_report = support(c, c.pending_hz, t, config_.same_place_hz, true);
+        const bool ok = !held_at(c, c.pending_hz, t, &beaten, &holder) &&
+                        (config_.pool_places != 0.0 ? stands(c, t, true, &at_report) : passes(c, at_report));
         if (hold_log_) {
             HoldEvent e;
             e.base = c.base;
@@ -2165,8 +2190,11 @@ void CallSearch::end_holds(double settled, bool all) {
         c.pending_s = -1.0;
         it = pending_.erase(it);
         if (ok) {
-            report(c, t);
-            c.reported_signed = at_report.clean_sender;
+            // Reported as evaluate reports: the rivals it beats marked lost, the reported fragments it contains weighed (after_reading,
+            // as for a call reported at a reading), and the fragments of calls lost meanwhile judged again. A call held anew by that
+            // (pending_ grows) is not ended in this pass unless all.
+            report_beating(c, t, c.pending_hz, at_report, beaten);
+            after_reading(c, nullptr, t);
         }
     }
 }

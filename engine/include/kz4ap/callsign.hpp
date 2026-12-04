@@ -641,7 +641,10 @@ struct CallSearchConfig {
     double hold_variant_s = 0.0;
     // s: a rival on its carrier (truncation_hz) that starts with it and adds a tail (the extension rule), or whose Morse elements hold
     // its own as a run (the element rule): main's withdrawals by these rules were mostly of false calls (16 false, 5 confirmed, 2 real
-    // by others on D1a). 20 s a heuristic: 20, 30 and 45 s measured alike, 10 s less (the shortest of the best taken).
+    // by others on D1a). 20 s a heuristic: 20, 30 and 45 s measured alike, 10 s less (the shortest of the best taken). In seconds, not
+    // dits: what the hold waits for is the rival's next transmission on the carrier, the station's next over (its next CQ or its reply),
+    // set by the operators' turn-taking, not by the keying speed (main withdrew by these rules a median 11 s and 82 s after the
+    // report, measured). The copies hold, which waits for the next copy within one over, scales with the speed (reading lengths).
     double hold_extension_s = 20.0;
     double hold_element_s = 20.0;
     // s: a rival within variant_hz that contains it past its start (K0FUX in IK0FUX: truncation_evidence's containment). Off (main
@@ -834,6 +837,7 @@ private:
         double pending_s = -1.0;
         double pending_hz = 0.0;
         double hold_s = 0.0;
+        double reading_s = 0.0;  // s: the length of its latest reading (hold_copies), also when it is judged again without one
         // final_reports: reported, and since lost to a rival or a containing call (CallSearch::lose): kept on the list, but no longer
         // counted as a reported call that contains a fragment (containers), until it stands again.
         bool defeated = false;
@@ -883,8 +887,10 @@ private:
     // out its joins that cover the fragment as a whole word), and the fragment's points within window_s over the band outside the
     // transmissions those readings also read. With words_only, only the longer call's occurrences that hold a whole or glued reading
     // count (CallSearchConfig::extension_tiny_tail).
+    // below: the longer call's points under which the fragment's are not computed (0 returned for them); covers_own_points when
+    // negative (the rules' own bar; hold_for asks from hold_reach points lower).
     std::pair<double, double> carrier_points(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s,
-                                             bool covers, bool words_only = false) const;
+                                             bool covers, bool words_only = false, double below = -1.0) const;
     // Its occurrences within within_hz of this place and window_s of now_s, on either side: now_s is the stream's present, except when
     // a withdrawal is judged at the loser's own last reading (evaluate), where a rival's later readings count up to window_s after it.
     // With forms, an occurrence a reported longer call contains is weighed down in Support::truncation_points; without, none is (cheaper).
@@ -924,6 +930,10 @@ private:
     double hold_for(const Candidate& candidate, double freq_hz, double now_s, HoldEvent& why);
     // The holds that have run out by the readings' time `settled`: each call reported, or dropped (all: every hold, at the end).
     void end_holds(double settled, bool all);
+    // Whether a reported call that loses leaves (pooled: it no longer stands, judged at its own last reading; else always).
+    bool leaves(Candidate& loser, double now_s);
+    // A call reported now at this place, and the reported rivals it beats there (held_at's beaten) marked lost or withdrawn.
+    void report_beating(Candidate& c, double now_s, double freq_hz, const Support& at_report, const std::vector<Beat>& beaten);
     // The points, within variant_hz of this place and window_s of now_s, of the fragment's occurrences that a joined occurrence of
     // the longer call covers (one transmission: they overlap in time within same_place_hz), and of those covering occurrences
     // (CallSearchConfig::joined_covers).
@@ -950,7 +960,6 @@ private:
     std::function<void(const CallReading&, double)> reading_log_;
     std::function<void(const Withdrawal&)> withdrawal_log_;
     std::function<void(const HoldEvent&)> hold_log_;
-    double reading_s_ = 0.0;  // s: the length of the reading being weighed (hold_copies)
     std::set<std::string> pending_;  // bases held (final_reports' holds), in order so that their end does not depend on the library
     std::map<std::uint32_t, TrackText> tracks_;  // in the order of their ids, so that the order of reading does not depend on the library
     std::unordered_map<std::string, Candidate> candidates_;
