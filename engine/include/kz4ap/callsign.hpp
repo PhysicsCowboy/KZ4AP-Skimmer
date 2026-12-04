@@ -598,6 +598,12 @@ struct CallSearchConfig {
     double band_variant_ratio = 15.0;
     double band_variant_min_points = 4.0;
     double band_variant_places = 8.0;
+    // When above 0, the band rule holds C only when V was read beside C: at least this share of C's occurrences in the window (and at
+    // least one) have an occurrence of V within band_coincide_hz and band_coincide_s (start to start): the station misread was on the
+    // air there and then. 0: no such requirement (the rule as first measured).
+    double band_coincide_share = 0.0;
+    double band_coincide_hz = 300.0;
+    double band_coincide_s = 120.0;
 };
 
 // A base call whose every character is E, I, S, H or 5, letters of dits only (CallSearchConfig::dit_run_form).
@@ -769,6 +775,12 @@ private:
     void read_merged(TrackText& track, const std::vector<Word>& words, std::size_t from, std::size_t to, const ReadOptions& options);
     void add(const CallReading& reading, TrackText& track);
     void evaluate(Candidate& candidate, double freq_hz, double now_s);
+    // Whether `well_read` holds `call` over the band at time t (CallSearchConfig::band_variant_ratio): their points in [t - window_s, t],
+    // well_read's places, and the share of call's occurrences that well_read was read beside (band_coincide_share). call_points: call's
+    // points in that window, computed once by the caller.
+    bool band_holds(const Candidate& well_read, const Candidate& call, double call_points, double t) const;
+    // A call's points in [t - window_s, t] (the band rule's window, one-sided so that a judgment at a past reading counts no later one).
+    double band_points(const Candidate& c, double t) const;
     // Whether `longer`, extending `fragment`, holds it at this place (CallSearchConfig::extension_ratio).
     bool extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const;
     // Whether `longer`, holding `fragment`'s elements, holds it at this place (CallSearchConfig::element_ratio).

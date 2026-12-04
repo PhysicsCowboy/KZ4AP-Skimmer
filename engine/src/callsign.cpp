@@ -1759,6 +1759,7 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
     const auto limit_for = [](std::size_t n) { return n >= 4 ? 2 : 1; };
     bool held = false;
     const double mine = support(c, freq_hz, now_s, config_.variant_hz).points;
+    std::optional<double> band_mine;  // c's points over the band (band_points), computed once when a band pair first needs them
     for (Candidate* rival : near_candidates(c, freq_hz)) {
         Candidate& other = *rival;
         if (&other == &c || other.recent.empty()) continue;
@@ -1788,29 +1789,20 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
             if (c.base.starts_with(other.base) || other.base.starts_with(c.base)) return true;
             const std::string ec = c.elements.empty() ? element_string(c.base) : c.elements;
             const std::string eo = other.elements.empty() ? element_string(other.base) : other.elements;
+            if (ec.empty() || eo.empty()) return false;  // a character without Morse: no element relation (element_run's guard)
             return edit_distance(ec, eo, 1) <= 1;
         };
         if (config_.band_variant_ratio > 0.0 && distance == 1 && band_pair()) {
-            const double inf = std::numeric_limits<double>::infinity();
-            const double band_mine = support(c, freq_hz, now_s, inf).points, band_theirs = support(other, freq_hz, now_s, inf).points;
-            const auto band = [&](const Candidate& a, double pa, const Candidate& b, double pb) {
-                if (b.known || pa < config_.band_variant_min_points || pa < config_.band_variant_ratio * pb) return false;
-                // Heard at several places: its busts can lie anywhere in the band; a runner's lie at its own place, where the rules at a
-                // place weigh them. Places: same_place_hz-wide buckets of its occurrences' frequencies in the window.
-                std::vector<std::int64_t> places;
-                for (const Occurrence& o : a.recent) {
-                    if (std::abs(now_s - o.end_s) > config_.window_s) continue;
-                    const auto k = static_cast<std::int64_t>(std::floor(o.freq_hz / config_.same_place_hz));
-                    if (std::find(places.begin(), places.end(), k) == places.end()) places.push_back(k);
-                }
-                return static_cast<double>(places.size()) >= config_.band_variant_places;
-            };
-            if (band(other, band_theirs, c, band_mine)) {
+            // c is judged now; other, when c would beat it, at its own last reading (as leaves() judges it), so that its readings
+            // having aged out of the window by now do not count against it.
+            if (!band_mine) band_mine = band_points(c, now_s);
+            if (band_holds(other, c, *band_mine, now_s)) {
                 held = true;
                 if (!beaten) return true;
                 continue;
             }
-            if (band(c, band_mine, other, band_theirs)) {
+            const double t_other = std::min(now_s, other.last_s);
+            if (band_holds(c, other, band_points(other, t_other), t_other)) {
                 if (beaten && other.reported) beaten->push_back(&other);
                 continue;
             }
@@ -1868,6 +1860,46 @@ bool CallSearch::held_at(const Candidate& c, double freq_hz, double now_s, std::
         }
     }
     return held;
+}
+
+double CallSearch::band_points(const Candidate& c, double t) const {
+    double points = 0.0;
+    for (const Occurrence& o : c.recent)
+        if (o.end_s <= t && t - o.end_s <= config_.window_s) points += o.points;
+    return points;
+}
+
+bool CallSearch::band_holds(const Candidate& well_read, const Candidate& call, double call_points, double t) const {
+    if (call.known) return false;
+    const double points = band_points(well_read, t);
+    if (points < config_.band_variant_min_points || points < config_.band_variant_ratio * call_points) return false;
+    const auto in_window = [&](const Occurrence& o) { return o.end_s <= t && t - o.end_s <= config_.window_s; };
+    // Heard at several places: its busts can lie anywhere in the band; a runner's lie at its own place, where the rules at a place weigh
+    // them. Places: same_place_hz-wide buckets of its occurrences' frequencies in the window.
+    if (config_.band_variant_places > 0.0) {
+        if (!(config_.same_place_hz > 0.0)) return false;
+        std::vector<std::int64_t> places;
+        for (const Occurrence& o : well_read.recent) {
+            if (!in_window(o)) continue;
+            const auto k = static_cast<std::int64_t>(std::floor(o.freq_hz / config_.same_place_hz));
+            if (std::find(places.begin(), places.end(), k) == places.end()) places.push_back(k);
+        }
+        if (static_cast<double>(places.size()) < config_.band_variant_places) return false;
+    }
+    // Read beside it: the misread station on the air at the call's place and moment (CallSearchConfig::band_coincide_share).
+    if (config_.band_coincide_share > 0.0) {
+        int n = 0, beside = 0;
+        for (const Occurrence& o : call.recent) {
+            if (!in_window(o)) continue;
+            ++n;
+            if (std::any_of(well_read.recent.begin(), well_read.recent.end(), [&](const Occurrence& x) {
+                    return std::abs(x.freq_hz - o.freq_hz) <= config_.band_coincide_hz && std::abs(x.start_s - o.start_s) <= config_.band_coincide_s;
+                }))
+                ++beside;
+        }
+        if (beside == 0 || beside < config_.band_coincide_share * n) return false;
+    }
+    return true;
 }
 
 bool CallSearch::extension_holds(const Candidate& longer, const Candidate& fragment, double freq_hz, double now_s) const {
