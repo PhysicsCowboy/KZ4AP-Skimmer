@@ -103,6 +103,9 @@ CallSearchConfig withdrawing(CallSearchConfig config = {}) {
     config.hold_extension_s = 0.0;
     config.hold_element_s = 0.0;
     config.hold_fragment_s = 0.0;
+    config.hold_copies_below = 0.0;
+    config.hold_reach = 0.0;
+    config.hold_rival_share = 0.0;
     return config;
 }
 
@@ -521,7 +524,7 @@ TEST(CallSearch, APooledCallBeatenAtOnePlaceStaysIfItPassesElsewhere) {
     s.search.advance(100.0);
     EXPECT_NE(s.row("N5ZO"), nullptr);
     EXPECT_NE(s.row("N5ZC"), nullptr);
-    CallSearchConfig local;
+    CallSearchConfig local = withdrawing();
     local.pool_places = 0.0;
     Stage old(local);
     old.born(1, 1000.0);
@@ -3917,7 +3920,7 @@ namespace {
 // EA3FZT calls CQ `longs` times on one carrier, then EA3U signs `shorts` times (A036's bust in kind: the F's last dot lost), at
 // short_hz; fragment_first puts EA3U's readings first.
 std::unique_ptr<Stage> elem_run(double ratio, int longs, int shorts, double short_hz = 1000.0, bool fragment_first = false) {
-    CallSearchConfig config;
+    CallSearchConfig config = withdrawing();
     config.element_ratio = ratio;
     auto s = std::make_unique<Stage>(config);
     s->born(1, 1000.0);
