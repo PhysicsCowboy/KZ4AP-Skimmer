@@ -265,8 +265,9 @@ struct ReadOptions {
     double pair_max_gap_spaces = 10.0;
     // A word that ends in CQ, its front a call (N3XUCQ: N3XU CQ; W2LCQ: W2L CQ), is cut there, a glued reading of the front. When not
     // 0, a word that is also a call whole (W2LCQ, a station's own call) is read whole as well, both readings for the stage's evidence
-    // to choose between: a CQ truly run onto a call (K1A CQ CWT, a runner's CQ after his last QSO's call) keeps its front's reading.
-    // A heuristic; its provenance and limitation at read_calls (cq-glue-1; CallSearchConfig::cq_glue).
+    // to choose between, unless the word after it, past stray E, T, I, follows a CQ (CQ, CQCQ, DE, TEST, QRZ, DX, POTA, SOTA or an
+    // event word: K1A CQ CWT, a runner's CQ after his last QSO's call), when it is cut only. A heuristic; its provenance and
+    // limitations at cq_follower and read_calls (cq-glue-1; CallSearchConfig::cq_glue).
     int cq_glue = 0;
 };
 

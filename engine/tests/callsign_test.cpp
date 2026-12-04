@@ -5190,7 +5190,7 @@ TEST(FinalReports1, WithoutPoolingTheHoldsEndJudgesThePlace) {
 }
 
 // ---- A CQ glued onto a call (cq-glue-1): a call ending in CQ (W2LCQ, 40 m, 2026-11-18, RBN-spotted) is read whole as well as cut;
-// a CQ truly run onto a call (a runner's CQ CWT after his last QSO's call) is read both ways too, and the evidence chooses.
+// a CQ truly run onto a call, before a word that follows a CQ (a runner's CQ CWT after his last QSO's call), is cut only.
 
 namespace {
 
@@ -5205,23 +5205,29 @@ std::vector<CallReading> readings_cq(const std::string& text, int cq_glue) {
 
 }  // namespace
 
-TEST(CqGlue1, ACallEndingInCqIsReadWholeAsWellAsCut) {
+TEST(CqGlue1, ACallEndingInCqIsReadWholeTooUnlessWhatFollowsFollowsACq) {
     // Off (read_calls's own default): every call's form ending in CQ is cut, W2LCQ into W2L and CQ.
     EXPECT_TRUE(has_base(readings_cq("DE W2LCQ W2LCQ K ", 0), "W2L"));
     EXPECT_FALSE(has_base(readings_cq("DE W2LCQ W2LCQ K ", 0), "W2LCQ"));
-    // On: read both ways, whatever follows (invented calls but W2LCQ), the whole reading's role from the words around.
-    for (const char* text : {"DE W2LCQ W2LCQ K ", "W2LCQ ", "CQ CQ DE W2LCQ ", "TU W2LCQ E GL ", "TU K1ACQ CWT W3RJ ",
-                             "VE3XYCQ TEST VE3XA ", "DL1XYCQ DE DL1XY ", "K1ACQ E TEST "}) {
+    // On: read both ways when no word that follows a CQ comes after it (a sign-off, its repeat, nothing, a stray letter then a name),
+    // the whole reading's role from the words around.
+    for (const char* text : {"DE W2LCQ W2LCQ K ", "W2LCQ ", "CQ CQ DE W2LCQ ", "TU W2LCQ E GL "}) {
         const auto r = readings_cq(text, 1);
-        const std::string word = std::string(text).find("W2LCQ") != std::string::npos ? "W2LCQ"
-                                 : std::string(text).find("K1ACQ") != std::string::npos ? "K1ACQ"
-                                 : std::string(text).find("VE3XYCQ") != std::string::npos ? "VE3XYCQ"
-                                                                                           : "DL1XYCQ";
-        EXPECT_TRUE(has_base(r, word)) << text;
-        EXPECT_TRUE(has_base(r, word.substr(0, word.size() - 2))) << text;
+        EXPECT_TRUE(has_base(r, "W2LCQ")) << text;
+        EXPECT_TRUE(has_base(r, "W2L")) << text;
     }
     EXPECT_TRUE(has(readings_cq("DE W2LCQ W2LCQ K ", 1), "W2LCQ", Role::Sender));
-    // A word that is no call whole is cut as before (N3XUCQ: a US suffix of four letters).
+    // A CQ truly run onto a call stays cut only (invented calls): before an event word, TEST, CQ, DE, past a stray E.
+    for (const auto& [text, call] : std::vector<std::pair<std::string, std::string>>{
+             {"TU K1ACQ CWT W3RJ ", "K1A"}, {"VE3XYCQ TEST VE3XA ", "VE3XY"}, {"K1ACQ CQ DE W1AW ", "K1A"}, {"DL1XYCQ DE DL1XY ", "DL1XY"},
+             {"K1ACQ E TEST ", "K1A"}, {"KD1XCQ SST ", "KD1X"}}) {
+        for (const int on : {0, 1}) {
+            const auto r = readings_cq(text, on);
+            EXPECT_TRUE(has_base(r, call)) << text << on;
+            EXPECT_FALSE(has_base(r, call + "CQ")) << text << on;
+        }
+    }
+    // A word that is no call whole is cut as before, whatever follows (N3XUCQ: a US suffix of four letters).
     EXPECT_TRUE(has_base(readings_cq("N3XUCQ K ", 1), "N3XU"));
     EXPECT_FALSE(has_base(readings_cq("N3XUCQ K ", 1), "N3XUCQ"));
 }
@@ -5229,7 +5235,7 @@ TEST(CqGlue1, ACallEndingInCqIsReadWholeAsWellAsCut) {
 TEST(CqGlue1, TheStageShowsTheWholeCallAndNotItsFront) {
     // W2LCQ's CQ as on 40 m (2026-11-18): the whole call and its front reach the stage alike, from the same words; once the whole call
     // is reported, the front's readings lie inside its occurrences (truncation_evidence) and the front, read nowhere on its own, is not
-    // reported.
+    // reported. A runner's CQ run onto his last QSO's call before CWT (WE5P) reaches the stage as the front only, which is shown.
     const CallSearchConfig defaults;
     EXPECT_EQ(defaults.cq_glue, 1.0);
     EXPECT_EQ(ReadOptions{}.cq_glue, 0);
@@ -5241,30 +5247,29 @@ TEST(CqGlue1, TheStageShowsTheWholeCallAndNotItsFront) {
         s.search.set_reading_log([&](const CallReading& r, double) { ++seen[r.base]; });
         s.born(1, 1000.0);
         for (int i = 0; i < 3; ++i) s.text(1, 1000.0, "CQ CQ DE W2LCQ W2LCQ K ", 20.0 * i);
+        s.born(2, 3000.0);
+        for (int i = 0; i < 3; ++i) s.text(2, 3000.0, "TU WE5PCQ CWT N1LN N1LN ", 20.0 * i);
         s.search.advance(200.0);
         EXPECT_EQ(seen["W2L"], 6) << on;  // the front reaches the stage either way, each word once
         EXPECT_EQ(seen["W2LCQ"], on != 0.0 ? 6 : 0) << on;
         EXPECT_EQ(s.row("W2LCQ") != nullptr, on != 0.0) << on;
         EXPECT_EQ(s.row("W2L") != nullptr, on == 0.0) << on;
+        EXPECT_EQ(seen["WE5P"], 3) << on;
+        EXPECT_EQ(seen["WE5PCQ"], 0) << on;
+        EXPECT_EQ(s.row("WE5PCQ"), nullptr) << on;
+        EXPECT_NE(s.row("WE5P"), nullptr) << on;
     }
 }
 
-TEST(CqGlue1, AGlueReadOnlyGluedShowsTheWholeAKnownCost) {
-    // The rule's known cost (the review of cq-glue-1): a runner's CQ run onto his last QSO's call, read only so, three times, gives the
-    // glued whole the same readings as its front, and the whole is shown in place of the call (WE5PCQ for WE5P). On the 33 real logs
-    // no such glue repeated enough to be shown; off, the call is shown.
-    for (const double on : {0.0, 1.0}) {
-        CallSearchConfig config;
-        config.cq_glue = on;
-        Stage s(config);
-        std::map<std::string, int> seen;
-        s.search.set_reading_log([&](const CallReading& r, double) { ++seen[r.base]; });
-        s.born(1, 3000.0);
-        for (int i = 0; i < 3; ++i) s.text(1, 3000.0, "TU WE5PCQ CWT N1LN N1LN ", 20.0 * i);
+TEST(CqGlue1, ACallEndingInCqHeardOnlyBeforeAFollowerIsCutAKnownCost) {
+    // The rule's known cost (none in the census): a real call ending in CQ (invented, KD1XCQ) heard only named before DE, or before
+    // TEST, is cut, and its front is shown in its place.
+    for (const char* text : {"KD1XCQ DE W1AW ", "KD1XCQ TEST "}) {
+        Stage s;
+        s.born(1, 1000.0);
+        for (int i = 0; i < 3; ++i) s.text(1, 1000.0, text, 20.0 * i);
         s.search.advance(200.0);
-        EXPECT_EQ(seen["WE5P"], 3) << on;
-        EXPECT_EQ(seen["WE5PCQ"], on != 0.0 ? 3 : 0) << on;
-        EXPECT_EQ(s.row("WE5PCQ") != nullptr, on != 0.0) << on;
-        EXPECT_EQ(s.row("WE5P") != nullptr, on == 0.0) << on;
+        EXPECT_EQ(s.row("KD1XCQ"), nullptr) << text;
+        EXPECT_NE(s.row("KD1X"), nullptr) << text;
     }
 }
