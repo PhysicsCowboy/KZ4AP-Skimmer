@@ -71,10 +71,13 @@ A call is reported once its readings add up within 30 min, anywhere in the
 band. A call not on the known-call list needs three readings (the default
 Strictness, below). A call on the list
 needs one reading that is signed, named, sent twice or beside 5NN, or two bare ones. Less
-common forms need more readings unless they are on the list: four letters
-after the digit (VK3FABC), no digit but the prefix's (C6AGU, E7DX), two or
-more digits (W100AW), words of CW with a call's form (DJ5NN), 1x1 calls
-(N4A), calls made of dit runs (E5E) and shapes of numbers sent in cut digits (5T7R); fewer if signed. Words like R5NN need a signed reading. A call
+common forms not on the list have counts of their own, which apply only where
+they are above the Strictness: four letters after the digit (VK3FABC), no digit
+but the prefix's (C6AGU, E7DX), two or more digits (W100AW), words of CW with a
+call's form (DJ5NN) and calls made of dit runs (E5E) need four readings, or
+three if signed; shapes of numbers sent in cut digits (5T7R) need five, or two
+if signed; 1x1 calls (N4A) three, or two if signed. So at the default no call
+not on the list is reported on fewer than three readings, signed or not. Words like R5NN need a signed reading. A call
 appears about 10 s after the reading that qualifies it. The rules and their
 values are in [signal-processing.md](signal-processing.md), section 11.
 

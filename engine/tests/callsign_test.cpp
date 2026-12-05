@@ -56,15 +56,15 @@ bool has_base(const std::vector<CallReading>& r, const std::string& base) {
 }
 
 // The stage at strictness 2 points, the default until 2026-12-05 (now 3, kStrictnessDefault). The tests of the stage's mechanisms
-// were written at 2 and run at it, as they did: apply_strictness at 2 gives the defaults of then exactly. Stage and withdrawing
-// start from it; a test of the default itself says so.
+// were written at 2 and run at it, as they did: apply_strictness at 2 gives the defaults of then exactly. Stage and withdrawing()
+// default to it, 2 points, not to the stage's own defaults (3): a test of the default itself passes CallSearchConfig{} and says so.
 CallSearchConfig at_two() {
     CallSearchConfig config;
     apply_strictness(config, 2.0);
     return config;
 }
 
-// The stage on tracks whose text is given whole, with a clock that runs past the settling.
+// The stage on tracks whose text is given whole, with a clock that runs past the settling; at 2 points unless given a configuration.
 class Stage {
 public:
     explicit Stage(CallSearchConfig config = at_two(), std::shared_ptr<const KnownCalls> known = nullptr) : search(config, std::move(known)) {}
@@ -104,7 +104,7 @@ public:
 };
 
 // The stage as it was before final-reports-1: a reported call that loses leaves the list (final_reports 0), and no call is held before
-// its first report. The tests of the arbitration's withdrawals set it.
+// its first report; at 2 points unless given a configuration. The tests of the arbitration's withdrawals set it.
 CallSearchConfig withdrawing(CallSearchConfig config = at_two()) {
     config.final_reports = 0.0;
     config.hold_free_s = 0.0;
@@ -524,6 +524,22 @@ TEST(CallSearch, TheDefaultStageNeedsAThirdCopy) {
     EXPECT_TRUE(run(at_two(), 2, false));
 }
 
+// At the default every unlisted bar is at least the strictness, 3: a signed 1x1 (N4A), whose own signed bar is 2, read twice is not
+// reported, three times it is; at 2 points two signed readings are enough (ASignedOneByOneIsReportedOnTwoReadings).
+TEST(CallSearch, AtTheDefaultASignedOneByOneNeedsAThirdReading) {
+    const auto run = [](const CallSearchConfig& config, int copies) {
+        Stage s(config);
+        s.born(1, 1000.0);
+        for (int i = 0; i < copies; ++i) s.text(1, 1000.0, "CQ DE N4A K ", 40.0 * i);
+        s.search.advance(300.0);
+        return s.row("N4A") != nullptr;
+    };
+    EXPECT_EQ(CallSearchConfig{}.short_points_signed, 2.0);
+    EXPECT_FALSE(run(CallSearchConfig{}, 2));
+    EXPECT_TRUE(run(CallSearchConfig{}, 3));
+    EXPECT_TRUE(run(at_two(), 2));
+}
+
 // A listed call of tiny pieces (only_tiny_pieces: AA5US) needs what it needed at any strictness; unlisted, it needs the strictness
 // (review of strictness-1).
 TEST(CallSearch, StrictnessLeavesAListedTinyCallsBar) {
@@ -549,7 +565,7 @@ TEST(CallSearch, StrictnessLeavesAListedTinyCallsBar) {
 
 // Below 2 points (a listed call's bars), a listed bare call needs no more than an unlisted one (points_known_bare at most the strictness): the
 // reviewer's probe, a whole word and a stripped reading (1.5 points), reported at strictness 1.5 listed or not.
-TEST(CallSearch, StrictnessBelowTheDefaultAsksNoMoreOfAListedBareCall) {
+TEST(CallSearch, StrictnessBelowTwoAsksNoMoreOfAListedBareCall) {
     const auto run = [](bool listed) {
         CallSearchConfig config;
         apply_strictness(config, 1.5);
@@ -1765,7 +1781,8 @@ TEST(JoinedWords, FormGains) {
     EXPECT_NEAR(sum, 1.0, 0.01);
 }
 
-TEST(JoinedWords, TheStageReportsEK8DXByDefaultAndNotWithTheSegmentationOff) {
+// At 2 points (at_two: K8DX is read three times, so the default 3 passes it too), with segment_joined at its default and at 2.
+TEST(JoinedWords, TheStageReportsEK8DXWithTheSegmentationOnAndNotWithItOff) {
     const auto run = [](CallSearchConfig config) {
         Stage s(config);
         s.born(1, 1000.0);
@@ -3983,7 +4000,8 @@ TEST(CallsTrunc1, TheDefaults) {
     const ReadOptions o;  // read_calls's own defaults: the rules before
     EXPECT_EQ(o.join_longest, 0);
     EXPECT_EQ(o.cq_after_call, 0);
-    // At the stage's defaults an answerer after the runner's call and TEST is listed and not flagged CQ; the runner is.
+    // At the stage's defaults but the strictness, 2 points (at_two; W8TDA is read twice), an answerer after the runner's call and
+    // TEST is listed and not flagged CQ; the runner is.
     Stage s;
     s.born(1, 1000.0);
     for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "TU K0AD TEST W8TDA 5NN TU K0AD TEST ", 30.0 * i);
