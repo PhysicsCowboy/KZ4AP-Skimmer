@@ -263,6 +263,12 @@ struct ReadOptions {
     // short copy on both sides of it, none for a longer copy with a sign-off glued on.
     int pair_copies = 0;
     double pair_max_gap_spaces = 10.0;
+    // A word that ends in CQ, its front a call (N3XUCQ: N3XU CQ; W2LCQ: W2L CQ), is cut there, a glued reading of the front. When not
+    // 0, a word that is also a call whole (W2LCQ, a station's own call) is read whole as well, both readings for the stage's evidence
+    // to choose between, unless the word after it, past stray E, T, I, follows a CQ (CQ, CQCQ, DE, TEST, QRZ, DX, POTA, SOTA or an
+    // event word: K1A CQ CWT, a runner's CQ after his last QSO's call), when it is cut only. A heuristic; its provenance and
+    // limitations at cq_follower and read_calls (cq-glue-1; CallSearchConfig::cq_glue).
+    int cq_glue = 0;
 };
 
 // A contest or event word that a station calling CQ puts between CQ and its call (CQ CWT K5NN): CWT, SST, MST, NS, NAQP, SS, FD, NA,
@@ -541,6 +547,9 @@ struct CallSearchConfig {
     double merged_split = 1.0;
     // ReadOptions::cq_after_call; on by measurement (A.12).
     double cq_after_call = 1.0;
+    // ReadOptions::cq_glue; on by measurement (cq-glue-1, A.12): on the 33 real logs three real calls ending in CQ are shown in place of
+    // three false fronts, and nothing else changes but one call first shown 17 s later.
+    double cq_glue = 1.0;
     // ---- Busts at the level of Morse elements (calls-elem-1; the owner's ear on clip set A: elements lost in a fade at one letter).
     // Each a setting; at 0 the rule before.
     //

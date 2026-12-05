@@ -149,6 +149,15 @@ bool one_letter_suffix(std::string_view base) { return base.size() >= 2 && is_le
 
 bool sender_after(std::string_view w) { return any_of_word(w, {"DE", "CQ", "TEST", "QRZ", "CQCQ", "TESTTEST", "POTA", "SOTA", "DX", "UP"}); }
 bool sender_before(std::string_view w) { return any_of_word(w, {"K", "KN", "<KN>", "<AR>", "<SK>", "AR", "SK", "TEST", "QRZ", "CQ", "UP", "<KA>"}); }
+// A word that follows CQ in a call for contacts (CQ CQ, CQ DE, CQ TEST, CQ CWT, CQ DX, CQ POTA): before one of these a word ending in
+// CQ is taken as a CQ run onto the call before it and is cut only (ReadOptions::cq_glue). A heuristic, fitted in sample on cq-glue-1's
+// census of main's decodes of the 33 real logs, which held 3 true glues (two before CWT, one before TEST run onto the next call); it
+// changes no list of the 33 logs at 2 or 3 points against reading such words both ways always, and on D1b it removes one false call
+// (W2MCQ, a W2M CQ glue on the crowded band) and two true calls' 8 s delays. TESTTEST and UP (sender_after's) are left out on purpose:
+// neither followed a word ending in CQ in the census.
+bool cq_follower(std::string_view w) {
+    return any_of_word(w, {"CQ", "CQCQ", "DE", "TEST", "QRZ", "DX", "POTA", "SOTA"}) || is_cq_event_word(w);
+}
 bool named_before(std::string_view w) { return any_of_word(w, {"DE", "5NN", "ENN", "599", "UR", "NR", "RST", "GM", "GA", "GE", "GN", "FB", "TNX", "TKS", "R", "SRI", "AGN"}); }
 bool stray_start(char c) { return c == 'E' || c == 'T' || c == 'I'; }
 bool stray_end(char c) { return c == 'E' || c == 'T' || c == 'K'; }
@@ -927,7 +936,16 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
         const bool ends_in_cq = w.size() >= 5 && w.ends_with("CQ") && parse_call(w.substr(0, w.size() - 2));
         const bool ends_in_de = w.size() >= 5 && w.ends_with("DE") && parse_call(w.substr(0, w.size() - 2)) && i + 1 < words.size() && words[i + 1].text != w && parse_call(words[i + 1].text);
         const bool ends_in_word = ends_in_cq || ends_in_de;
-        if (!ends_in_word && parse_call(w)) {
+        // ReadOptions::cq_glue: a word ending in CQ that is a call whole (W2LCQ) is read whole as well as cut, both readings for the
+        // stage's evidence to choose between, unless the word after it, past stray E, T, I, is one that follows a CQ (cq_follower: K1A
+        // CQ CWT, VE3MW CQ TEST), when it is cut only. A heuristic (cq-glue-1). Provenance: main's decodes of the 33 real logs held 46
+        // such words in 32 (recording, word) groups; the whole was a real station in 5 (16 readings), the front in 3 (4), neither in 24;
+        // with the whole read too, the reported whole's occurrences hold a front read nowhere on its own (truncation_evidence).
+        // Limitations: the choice and the readings are made once, when the word is read, from the words then after and around it (as
+        // role_of's); a later correction of the following words does not revisit them. A real call ending in CQ heard only before DE,
+        // TEST or the like is cut (none in the census).
+        const bool cq_both = ends_in_cq && options.cq_glue != 0 && parse_call(w) && !cq_follower(after(i + 1));
+        if ((!ends_in_word || cq_both) && parse_call(w)) {
             const bool twice = (i > 0 && words[i - 1].text == w) || (i + 1 < words.size() && words[i + 1].text == w);
             const std::size_t before_emit = out.size();
             emit(w, Reading::Whole, i, i + 1, role_of(w, i, i + 1), twice);
@@ -935,7 +953,7 @@ std::vector<CallReading> read_calls(std::span<const Word> words, std::size_t fro
                 out.back().qso_frame = frame_of(w, i, i + 1);
                 mark(out.back(), cq_of(w, i, i + 1));
             }
-            direct = true;
+            direct = !cq_both;
             // A longer copy of it right beside it, past stray E, T, I (ReadOptions::pair_copies): one call sent twice, this copy short.
             // The word is also read as that call at its own times, a stripped reading; its role and marks those of the two copies' run.
             if (options.pair_copies != 0 && out.size() > before_emit) {
@@ -1340,6 +1358,7 @@ void CallSearch::read_track(TrackText& t, bool all) {
     options.cq_event = static_cast<int>(config_.cq_event_signed);
     options.cq_max_gap_spaces = std::max(0.0, config_.cq_max_gap_spaces);
     options.cq_after_call = static_cast<int>(config_.cq_after_call);
+    options.cq_glue = static_cast<int>(config_.cq_glue);
     options.join_longest = static_cast<int>(config_.join_longest);
     options.pair_copies = config_.pair_copies == 0.0 ? 0 : (config_.extension_tiny_tail != 0.0 ? 2 : 1);
     options.pair_max_gap_spaces = std::max(0.0, config_.pair_max_gap_spaces);

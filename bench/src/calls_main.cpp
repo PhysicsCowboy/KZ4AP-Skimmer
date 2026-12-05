@@ -86,7 +86,7 @@ void set_value(CallSearchConfig& c, const std::string& assignment) {
         {"dit_run_form", &c.dit_run_form}, {"dit_run_points", &c.dit_run_points}, {"dit_run_points_signed", &c.dit_run_points_signed},
         {"cq_max_gap_spaces", &c.cq_max_gap_spaces},
         {"join_longest", &c.join_longest}, {"extension_ratio", &c.extension_ratio},
-        {"merged_split", &c.merged_split}, {"cq_after_call", &c.cq_after_call},
+        {"merged_split", &c.merged_split}, {"cq_after_call", &c.cq_after_call}, {"cq_glue", &c.cq_glue},
         {"element_ratio", &c.element_ratio}, {"extension_tiny_tail", &c.extension_tiny_tail}, {"extension_tiny_ratio", &c.extension_tiny_ratio},
         {"pair_copies", &c.pair_copies}, {"pair_max_gap_spaces", &c.pair_max_gap_spaces},
         {"band_variant_ratio", &c.band_variant_ratio}, {"band_variant_min_points", &c.band_variant_min_points},
