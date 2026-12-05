@@ -128,13 +128,14 @@ TEST(SettingsStore, AStrictnessLeftAtTheDefaultFollowsTheDefault) {
     const SettingsStore store(dir.filePath(QStringLiteral("settings.ini")));
     UserChoices c;
     EXPECT_DOUBLE_EQ(c.strictness, kz4ap::callsign::kStrictnessDefault);
+    EXPECT_DOUBLE_EQ(kz4ap::callsign::kStrictnessDefault, 3.0);  // the owner's choice, 2026-12-05
     store.write_choices(c);
     EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("calls/strictness")));
     EXPECT_DOUBLE_EQ(store.read_choices().strictness, kz4ap::callsign::kStrictnessDefault);
-    c.strictness = 3.0;  // chosen
+    c.strictness = 2.0;  // chosen: the default before 2026-12-05, now a choice like any other
     store.write_choices(c);
-    EXPECT_EQ(QSettings(store.path(), QSettings::IniFormat).value(QStringLiteral("calls/strictness")).toString(), QStringLiteral("3.0"));
-    EXPECT_DOUBLE_EQ(store.read_choices().strictness, 3.0);
+    EXPECT_EQ(QSettings(store.path(), QSettings::IniFormat).value(QStringLiteral("calls/strictness")).toString(), QStringLiteral("2.0"));
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, 2.0);
     c.strictness = kz4ap::callsign::kStrictnessDefault;  // back to the default: the key goes
     store.write_choices(c);
     EXPECT_FALSE(QSettings(store.path(), QSettings::IniFormat).contains(QStringLiteral("calls/strictness")));
@@ -142,6 +143,24 @@ TEST(SettingsStore, AStrictnessLeftAtTheDefaultFollowsTheDefault) {
     EXPECT_DOUBLE_EQ(store.read_choices().strictness, 3.5);
     QSettings(store.path(), QSettings::IniFormat).setValue(QStringLiteral("calls/strictness"), QStringLiteral("strict"));
     EXPECT_DOUBLE_EQ(store.read_choices().strictness, kz4ap::callsign::kStrictnessDefault);
+}
+
+// A store written while the default was 2 (strictness-1 to 2026-12-05) never holds 2: the default was not written. Its user, who
+// never chose, now reads 3, the new default. A 2 in a store was chosen (by hand or by a build with the default 3) and stays 2.
+TEST(SettingsStore, AStoreFromTheDefaultOfTwoReadsTheNewDefault) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("settings.ini"));
+    {
+        QSettings old(path, QSettings::IniFormat);
+        old.setValue(QStringLiteral("version"), 1);
+        old.setValue(QStringLiteral("calls/mode"), QStringLiteral("skimmer"));
+        old.setValue(QStringLiteral("calls/list"), QStringLiteral("all"));
+    }
+    const SettingsStore store(path);
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, 3.0);
+    QSettings(path, QSettings::IniFormat).setValue(QStringLiteral("calls/strictness"), QStringLiteral("2.0"));
+    EXPECT_DOUBLE_EQ(store.read_choices().strictness, 2.0);
 }
 
 TEST(SettingsStore, NoPathReadsTheDefaultsAndWritesNothing) {

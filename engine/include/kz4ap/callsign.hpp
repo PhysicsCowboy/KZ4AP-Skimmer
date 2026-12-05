@@ -306,6 +306,14 @@ private:
 
 // ---- The stage
 
+// The strictness's range and default, points (apply_strictness, below). The default, 3, is the owner's choice of 2026-12-05 from
+// checkpoint 6's strictness curve (docs/plans/2026-12-04-checkpoint-6-results.md); it was 2 before. The general report bars below
+// default to it, so that apply_strictness(config, kStrictnessDefault) leaves a default configuration as it is.
+inline constexpr double kStrictnessDefault = 3.0;
+inline constexpr double kStrictnessMin = 1.5;
+inline constexpr double kStrictnessMax = 5.0;
+inline constexpr double kStrictnessStep = 0.5;
+
 struct CallSearchConfig {
     // s: the text is read this far behind the stream, so that the decoder's corrections have mostly settled. Heuristic, chosen by
     // measurement (appendix A.12); 99% of corrections on real 40 m reach within 36 s, and those past this are read again (reread_corrected).
@@ -321,25 +329,28 @@ struct CallSearchConfig {
     // s: and within this of it. Heuristic, as window_s.
     double variant_s = 1800.0;
     // Points needed to report: an unlisted call that is framed (DE, CQ, 5NN beside it: a role), an unlisted bare one, a listed framed
-    // one, a listed bare one. A whole word scores 1, a stripped reading stripped_points, a joined one joined_points. Heuristics, chosen by measurement; CW
-    // Skimmer's Normal level is 2, 3 or 5 repeats by pattern, 1 for its watch list. An unlisted bare call and a listed one need the same; the list still weighs against rivals.
-    double points_framed = 2.0;
-    double points_bare = 2.0;
+    // one, a listed bare one. A whole word scores 1, a stripped reading stripped_points, a joined one joined_points. Heuristics; CW
+    // Skimmer's Normal level is 2, 3 or 5 repeats by pattern, 1 for its watch list. The two unlisted bars are the strictness
+    // (kStrictnessDefault, 3, the owner's choice from the measured curve; 2, chosen by measurement, before 2026-12-05); a listed bare
+    // call needs 2 (chosen by measurement), never more than an unlisted one (apply_strictness). The list still weighs against rivals.
+    double points_framed = kStrictnessDefault;
+    double points_bare = kStrictnessDefault;
     double points_known = 1.0;
     double points_known_bare = 2.0;
     double stripped_points = 0.5;
     // Letters joined across spaces (K F 0 Y U X). Heuristic, chosen by measurement: at 0.5 a call read so three times stayed at 1.5 points on
     // real 40 m (KF0YUX); at 1 three false calls came there.
     double joined_points = 0.75;
-    // A whole or glued word another station names (before DE, 5NN, UR and the like) passes at this many points. 2, the default since rob-1,
-    // is no exception: a named word counts as any other, so a call heard on one word is not reported without a list, CW Skimmer's practice
-    // (RBN 2021). At 1 (call-1 to rob-1) one named word passed alone: 11 more true and 4 more false calls on the contest of 280, but on the
-    // four 2017 recordings 18 confirmed calls for 110 the RBN did not confirm (appendix A.12). Standard practice (CW Skimmer's Normal level,
-    // secondhand through the RBN's 2021 post), checked by measurement.
-    double points_named = 2.0;
-    // Whole words a call of tiny pieces (only_tiny_pieces) needs, unlisted (tiny_points) and listed (tiny_points_known; the two were one
-    // setting before strictness-1, which sets the unlisted one); tiny_points 0 leaves it unread. Heuristic, chosen by measurement.
-    double tiny_points = 2.0;
+    // A whole or glued word another station names (before DE, 5NN, UR and the like) passes at this many points: the strictness, as any
+    // call (2 from rob-1 to 2026-12-05). A named word is no exception: it counts as any other, so a call heard on one word is not
+    // reported without a list, CW Skimmer's practice (RBN 2021). At 1 (call-1 to rob-1) one named word passed alone: 11 more true and 4
+    // more false calls on the contest of 280, but on the four 2017 recordings 18 confirmed calls for 110 the RBN did not confirm
+    // (appendix A.12). Standard practice (CW Skimmer's Normal level, secondhand through the RBN's 2021 post), checked by measurement.
+    double points_named = kStrictnessDefault;
+    // Whole words a call of tiny pieces (only_tiny_pieces) needs, unlisted (tiny_points, the strictness) and listed (tiny_points_known,
+    // 2, never more than the strictness; the two were one setting before strictness-1); tiny_points 0 leaves it unread. Heuristic,
+    // chosen by measurement (2 for both before 2026-12-05).
+    double tiny_points = kStrictnessDefault;
     double tiny_points_known = 2.0;
     // Two letters' difference holds a call back only against a rival with more than this many times its points. Heuristic, chosen by measurement.
     double far_variant_ratio = 2.0;
@@ -637,12 +648,12 @@ struct CallSearchConfig {
     // copy (a call is sent twice in a row, and a misread copy is often followed by a clean one, which main's tie rule then preferred:
     // CC3M KC3M, 37 of main's 102 withdrawals of false calls, shown a median 5 s). One copy and the word space after it is about 1.2
     // copies at 5 to 7 characters a call (derived); 2 a heuristic margin (1.5, 2 and 3 measured alike). Only for a call with fewer
-    // than hold_copies_below points at its place (same_place_hz) when it passes, one that passed on support from other places: 2,
-    // the report bar (points_framed, points_bare), so a call its place alone has not passed (the tie rule's false calls had a median
-    // of 1 point at their place when reported, its real ones 2; measured). 0: every call.
+    // than hold_copies_below points at its place (same_place_hz) when it passes, one that passed on support from other places: the
+    // report bar (points_framed, points_bare; the strictness, 3 by default), so a call its place alone has not passed (the tie rule's
+    // false calls had a median of 1 point at their place when reported, its real ones 2, at the bar of 2 then; measured). 0: every call.
     double hold_free_s = 0.0;
     double hold_copies = 2.0;
-    double hold_copies_below = 2.0;
+    double hold_copies_below = kStrictnessDefault;
     // Points: when above 0, a rival sets its relation's hold only when its rule would take the call off were the rival read this many
     // points more at the place, by the rule's own test exactly (the carrier rules' ratio to the call's own points included): 1, one
     // whole-word reading, the rival's next (the form derived from the rules' tests; the value measured: 1 and 1.5 alike on D1a, the
@@ -679,14 +690,11 @@ struct CallSearchConfig {
 // tiny_points, and hold_copies_below, which is "the report bar" by its definition (a call with fewer points than the bar at its own
 // place is held for its next copy). Every other setting stays: the bars of the special forms (short_points, unusual_points and the
 // like) apply on top of it, and so at a strictness at or above theirs they no longer bind. A listed call's bars (points_known,
-// points_known_bare, tiny_points_known) do not change, since the list is evidence of its own, except that none is left above S: below
-// the default a listed call never needs more than an unlisted one (points_known_bare and tiny_points_known become the smaller of their
-// defaults and S). kStrictnessDefault leaves the configuration as it is.
-// Heuristic: one bar for framed and bare calls alike, as the defaults have it; the measured curve is in the decision log.
-inline constexpr double kStrictnessDefault = 2.0;
-inline constexpr double kStrictnessMin = 1.5;
-inline constexpr double kStrictnessMax = 5.0;
-inline constexpr double kStrictnessStep = 0.5;
+// points_known_bare, tiny_points_known) do not change, since the list is evidence of its own, except that none is left above S: a
+// listed call never needs more than an unlisted one (points_known_bare and tiny_points_known become the smaller of their defaults, 2,
+// and S, which binds below 2). The range and the default (kStrictnessDefault, 3, the owner's choice of 2026-12-05) are defined above
+// CallSearchConfig, whose general bars default to it, so kStrictnessDefault leaves a default configuration as it is.
+// Heuristic: one bar for framed and bare calls alike, as the defaults have it; the measured curve is in checkpoint 6's record.
 // The value clamped to [kStrictnessMin, kStrictnessMax] and rounded to the nearest kStrictnessStep; a value that is not finite
 // gives kStrictnessDefault.
 double sanitized_strictness(double points);

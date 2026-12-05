@@ -68,20 +68,25 @@ known-call list (`--decoder-only`).
 at least once after DE, CQ or TEST, or before K, KN or AR (`--signed-only`).
 
 A call is reported once its readings add up within 30 min, anywhere in the
-band. A call not on the known-call list needs two readings. A call on the list
+band. A call not on the known-call list needs three readings (the default
+Strictness, below). A call on the list
 needs one reading that is signed, named, sent twice or beside 5NN, or two bare ones. Less
-common forms need more readings unless they are on the list: four letters
-after the digit (VK3FABC), no digit but the prefix's (C6AGU, E7DX), two or
-more digits (W100AW), words of CW with a call's form (DJ5NN), 1x1 calls
-(N4A), calls made of dit runs (E5E) and shapes of numbers sent in cut digits (5T7R); fewer if signed. Words like R5NN need a signed reading. A call
+common forms not on the list have counts of their own, which apply only where
+they are above the Strictness: four letters after the digit (VK3FABC), no digit
+but the prefix's (C6AGU, E7DX), two or more digits (W100AW), words of CW with a
+call's form (DJ5NN) and calls made of dit runs (E5E) need four readings, or
+three if signed; shapes of numbers sent in cut digits (5T7R) need five, or two
+if signed; 1x1 calls (N4A) three, or two if signed. So at the default no call
+not on the list is reported on fewer than three readings, signed or not. Words like R5NN need a signed reading. A call
 appears about 10 s after the reading that qualifies it. The rules and their
 values are in [signal-processing.md](signal-processing.md), section 11.
 
 **Strictness** sets how many readings a call not on the known-call list
 needs, in points: a whole word read as the call is 1 point, a reading with a
 stray letter taken off or with its letters joined from pieces less (0.5 and
-0.75). The default, 2, is the two readings above; 1.5 to 5 in steps of 0.5
-(`--strictness POINTS`). A stricter setting reports fewer false calls, but
+0.75). The default, 3, is the three readings above; 1.5 to 5 in steps of 0.5
+(`--strictness POINTS`). Once chosen, a setting is kept; left at the default,
+it follows the program's default. A stricter setting reports fewer false calls, but
 also fewer real ones, and later. Calls already reported stay when it is raised.
 The less common forms still need their own counts when those are higher, and
 a call on the known-call list needs what it needed, never more than a call not

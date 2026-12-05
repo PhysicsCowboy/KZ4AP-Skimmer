@@ -55,10 +55,19 @@ bool has_base(const std::vector<CallReading>& r, const std::string& base) {
     return std::any_of(r.begin(), r.end(), [&](const CallReading& x) { return x.base == base; });
 }
 
-// The stage on tracks whose text is given whole, with a clock that runs past the settling.
+// The stage at strictness 2 points, the default until 2026-12-05 (now 3, kStrictnessDefault). The tests of the stage's mechanisms
+// were written at 2 and run at it, as they did: apply_strictness at 2 gives the defaults of then exactly. Stage and withdrawing()
+// default to it, 2 points, not to the stage's own defaults (3): a test of the default itself passes CallSearchConfig{} and says so.
+CallSearchConfig at_two() {
+    CallSearchConfig config;
+    apply_strictness(config, 2.0);
+    return config;
+}
+
+// The stage on tracks whose text is given whole, with a clock that runs past the settling; at 2 points unless given a configuration.
 class Stage {
 public:
-    explicit Stage(CallSearchConfig config = {}, std::shared_ptr<const KnownCalls> known = nullptr) : search(config, std::move(known)) {}
+    explicit Stage(CallSearchConfig config = at_two(), std::shared_ptr<const KnownCalls> known = nullptr) : search(config, std::move(known)) {}
     void born(std::uint32_t id, double freq_hz) {
         TrackEvent e{};
         e.kind = TrackEvent::Kind::Born;
@@ -95,8 +104,8 @@ public:
 };
 
 // The stage as it was before final-reports-1: a reported call that loses leaves the list (final_reports 0), and no call is held before
-// its first report. The tests of the arbitration's withdrawals set it.
-CallSearchConfig withdrawing(CallSearchConfig config = {}) {
+// its first report; at 2 points unless given a configuration. The tests of the arbitration's withdrawals set it.
+CallSearchConfig withdrawing(CallSearchConfig config = at_two()) {
     config.final_reports = 0.0;
     config.hold_free_s = 0.0;
     config.hold_copies = 0.0;
@@ -216,7 +225,7 @@ TEST(CallSearch, ACallOnBothSidesOfASlashIsTheListedOne) {
             known = std::make_shared<KnownCalls>();
             for (const std::string& c : listed) known->add(c);
         }
-        Stage s(CallSearchConfig{}, known);
+        Stage s(at_two(), known);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "CQ DE N4A/K4SV N4A/K4SV K ", 0.0);
         s.search.advance(30.0);
@@ -422,6 +431,16 @@ TEST(CallSearch, OnceIsNotEnoughTwiceFramedIs) {
 TEST(CallSearch, StrictnessSetsTheGeneralBarsTogether) {
     const CallSearchConfig d;
     CallSearchConfig c;
+    // The default, 3 points (the owner's choice, 2026-12-05): the general bars' own defaults, a listed call's 2.
+    EXPECT_DOUBLE_EQ(kStrictnessDefault, 3.0);
+    for (const double v : {d.points_framed, d.points_bare, d.points_named, d.tiny_points, d.hold_copies_below}) EXPECT_DOUBLE_EQ(v, 3.0);
+    EXPECT_DOUBLE_EQ(d.points_known_bare, 2.0);
+    EXPECT_DOUBLE_EQ(d.tiny_points_known, 2.0);
+    // At 2, the default before: every bar 2, as the defaults were then.
+    const CallSearchConfig two = at_two();
+    for (const double v : {two.points_framed, two.points_bare, two.points_named, two.tiny_points, two.hold_copies_below, two.points_known_bare,
+                           two.tiny_points_known})
+        EXPECT_DOUBLE_EQ(v, 2.0);
     apply_strictness(c, kStrictnessDefault);
     EXPECT_DOUBLE_EQ(c.points_framed, d.points_framed);
     EXPECT_DOUBLE_EQ(c.points_bare, d.points_bare);
@@ -435,7 +454,7 @@ TEST(CallSearch, StrictnessSetsTheGeneralBarsTogether) {
     EXPECT_DOUBLE_EQ(c.points_known_bare, d.points_known_bare);
     EXPECT_DOUBLE_EQ(c.tiny_points_known, d.tiny_points_known);
     EXPECT_DOUBLE_EQ(c.short_points, d.short_points);  // and the forms' own
-    apply_strictness(c, 1.5);  // below the default, none of a listed call's bars is above an unlisted call's
+    apply_strictness(c, 1.5);  // below 2, none of a listed call's bars is above an unlisted call's
     EXPECT_DOUBLE_EQ(c.points_known_bare, 1.5);
     EXPECT_DOUBLE_EQ(c.tiny_points_known, 1.5);
     EXPECT_DOUBLE_EQ(c.points_known, d.points_known);
@@ -480,6 +499,47 @@ TEST(CallSearch, StrictnessThreeNeedsAThirdCopyAndCanBeChangedWhileRunning) {
     EXPECT_NE(t.row("K2ABC"), nullptr);
 }
 
+// The stage's own defaults are strictness 3 (the owner's choice, 2026-12-05): a call framed twice is not reported, three times it is,
+// as at an explicit 3; a listed call framed once still is.
+TEST(CallSearch, TheDefaultStageNeedsAThirdCopy) {
+    const auto run = [](const CallSearchConfig& config, int copies, bool listed) {
+        std::shared_ptr<KnownCalls> known;
+        if (listed) {
+            known = std::make_shared<KnownCalls>();
+            known->add("K1ABC");
+        }
+        Stage s(config, known);
+        s.born(1, 1000.0);
+        for (int i = 0; i < copies; ++i) s.text(1, 1000.0, "CQ DE K1ABC ", 40.0 * i);
+        s.search.advance(300.0);
+        return s.row("K1ABC") != nullptr;
+    };
+    CallSearchConfig three;
+    apply_strictness(three, 3.0);
+    for (const CallSearchConfig& config : {CallSearchConfig{}, three}) {
+        EXPECT_FALSE(run(config, 2, false));
+        EXPECT_TRUE(run(config, 3, false));
+        EXPECT_TRUE(run(config, 1, true));
+    }
+    EXPECT_TRUE(run(at_two(), 2, false));
+}
+
+// At the default every unlisted bar is at least the strictness, 3: a signed 1x1 (N4A), whose own signed bar is 2, read twice is not
+// reported, three times it is; at 2 points two signed readings are enough (ASignedOneByOneIsReportedOnTwoReadings).
+TEST(CallSearch, AtTheDefaultASignedOneByOneNeedsAThirdReading) {
+    const auto run = [](const CallSearchConfig& config, int copies) {
+        Stage s(config);
+        s.born(1, 1000.0);
+        for (int i = 0; i < copies; ++i) s.text(1, 1000.0, "CQ DE N4A K ", 40.0 * i);
+        s.search.advance(300.0);
+        return s.row("N4A") != nullptr;
+    };
+    EXPECT_EQ(CallSearchConfig{}.short_points_signed, 2.0);
+    EXPECT_FALSE(run(CallSearchConfig{}, 2));
+    EXPECT_TRUE(run(CallSearchConfig{}, 3));
+    EXPECT_TRUE(run(at_two(), 2));
+}
+
 // A listed call of tiny pieces (only_tiny_pieces: AA5US) needs what it needed at any strictness; unlisted, it needs the strictness
 // (review of strictness-1).
 TEST(CallSearch, StrictnessLeavesAListedTinyCallsBar) {
@@ -503,9 +563,9 @@ TEST(CallSearch, StrictnessLeavesAListedTinyCallsBar) {
     EXPECT_FALSE(run(5.0, false));
 }
 
-// Below the default, a listed bare call needs no more than an unlisted one (points_known_bare at most the strictness): the
+// Below 2 points (a listed call's bars), a listed bare call needs no more than an unlisted one (points_known_bare at most the strictness): the
 // reviewer's probe, a whole word and a stripped reading (1.5 points), reported at strictness 1.5 listed or not.
-TEST(CallSearch, StrictnessBelowTheDefaultAsksNoMoreOfAListedBareCall) {
+TEST(CallSearch, StrictnessBelowTwoAsksNoMoreOfAListedBareCall) {
     const auto run = [](bool listed) {
         CallSearchConfig config;
         apply_strictness(config, 1.5);
@@ -529,7 +589,7 @@ TEST(CallSearch, BareNeedsTwoAndAFarPlaceAddsOnlyWhenPooled) {
     // pool_places: one call is one station; read once at 1 kHz and once at 9 kHz, it has two independent readings. Off (call-1 to rob-1),
     // points add only within same_place_hz.
     const auto run = [](double pool) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pool_places = pool;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -650,7 +710,7 @@ TEST(CallSearch, APooledCallBeatenAtOnePlaceStaysIfItPassesElsewhere) {
 TEST(CallSearch, ACallSentTwiceWithNoSpaceIsTwoReadings) {
     // glued_pieces_timed: K9BGLK9BGL is the call twice, as K9BGL K9BGL is; at 0 the two pieces share the word's times and are one.
     const auto run = [](double timed) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.glued_pieces_timed = timed;
         Stage s(config);
         s.born(1, 1000.0);
@@ -663,7 +723,7 @@ TEST(CallSearch, ACallSentTwiceWithNoSpaceIsTwoReadings) {
 }
 
 TEST(CallSearch, ReadingsTooFarApartInTimeDoNotAdd) {
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.window_s = 100.0;
     Stage s(config);
     s.born(1, 1000.0);
@@ -854,7 +914,7 @@ TEST(CallSearch, TwoNearCallsFarApartAreTwoStations) {
 // report glued to a keyword (TU5NN) is never reported without a signed reading, and from a list only (1) never.
 TEST(CallSearch, CommonWordsAreNoCalls) {
     const auto rows = [](double form, int times) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.cw_word_form = form;
         Stage s(config);
         s.born(1, 1000.0);
@@ -958,7 +1018,7 @@ TEST(CallSearch, ACorrectionInTheLastWordReadReadsTheWholeWord) {
 }
 
 TEST(CallSearch, TextOlderThanTheHistoryIsNotReadAgain) {
-    CallSearchConfig c;
+    CallSearchConfig c = at_two();
     c.history_s = 20.0;
     Stage s(c);
     s.born(1, 1000.0);
@@ -973,7 +1033,7 @@ TEST(CallSearch, TextOlderThanTheHistoryIsNotReadAgain) {
 }
 
 TEST(CallSearch, TheReReadCanBeTurnedOff) {
-    CallSearchConfig c;
+    CallSearchConfig c = at_two();
     c.reread_corrected = 0.0;
     Stage s(c);
     s.born(1, 1000.0);
@@ -1020,7 +1080,7 @@ TEST(CallSearch, HowOftenTheClockIsGivenDoesNotChangeWhatIsRead) {
 }
 
 TEST(CallSearch, TheTextIsReadOnlyOnceItHasSettled) {
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.settle_s = 10.0;
     Stage s(config);
     s.born(1, 1000.0);
@@ -1049,7 +1109,7 @@ TEST(CallSearch, AKnownCallNeedsOneFramedReadingOrTwoBareAndSpecialFormsNeedTheL
     auto known = std::make_shared<KnownCalls>();
     known->add("K1ABC");
     known->add("TM100TF");
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.special_form = 1.0;
     Stage s(config, known);
     s.born(1, 1000.0);
@@ -1067,12 +1127,12 @@ TEST(CallSearch, AKnownCallNeedsOneFramedReadingOrTwoBareAndSpecialFormsNeedTheL
 }
 
 TEST(CallSearch, AWordNamedOncePassesAtPointsNamedListedOrNot) {
-    // At the default points_named (2), a listed call named once passes as framed (points_known), an unlisted one does not, with or
+    // At points_named 2 (the default until 2026-12-05: at_two), a listed call named once passes as framed (points_known), an unlisted one does not, with or
     // without a list. With points_named at 1 (not the default since rob-1) the named word passes alone, listed or not, with a list or
     // without (named_listed_only, which refused it for an unlisted call with a list loaded, is removed: call-prune-2).
     auto known = std::make_shared<KnownCalls>();
     known->add("K1ABC");
-    CallSearchConfig one;
+    CallSearchConfig one = at_two();
     one.points_named = 1.0;
     const auto named = [&](const std::string& call, std::shared_ptr<KnownCalls> list, CallSearchConfig config) {
         Stage s(config, list);
@@ -1084,9 +1144,9 @@ TEST(CallSearch, AWordNamedOncePassesAtPointsNamedListedOrNot) {
     EXPECT_TRUE(named("K1ABC", known, one));
     EXPECT_TRUE(named("W1XYZ", known, one));
     EXPECT_TRUE(named("W1XYZ", nullptr, one));
-    EXPECT_TRUE(named("K1ABC", known, CallSearchConfig{}));
-    EXPECT_FALSE(named("W1XYZ", known, CallSearchConfig{}));
-    EXPECT_FALSE(named("W1XYZ", nullptr, CallSearchConfig{}));
+    EXPECT_TRUE(named("K1ABC", known, at_two()));
+    EXPECT_FALSE(named("W1XYZ", known, at_two()));
+    EXPECT_FALSE(named("W1XYZ", nullptr, at_two()));
 }
 
 TEST(CallSearch, AOneLetterSuffixIsHeldByAMuchBetterCallTwoEditsAwayWithItsPrefixAndDigit) {
@@ -1153,7 +1213,7 @@ TEST(CallSearch, ACallOfTinyPiecesNeedsTwoWholeWordsListedOrNot) {
     auto known = std::make_shared<KnownCalls>();
     known->add("N5AU");
     for (const auto& list : {std::shared_ptr<KnownCalls>{}, known}) {
-        Stage s(CallSearchConfig{}, list);
+        Stage s(at_two(), list);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "DE N5AU ", 0.0);
         s.search.advance(15.0);
@@ -1162,7 +1222,7 @@ TEST(CallSearch, ACallOfTinyPiecesNeedsTwoWholeWordsListedOrNot) {
         s.search.advance(40.0);
         EXPECT_NE(s.row("N5AU"), nullptr);
     }
-    CallSearchConfig off;
+    CallSearchConfig off = at_two();
     off.tiny_points = 0.0;
     Stage s(off);
     s.born(1, 1000.0);
@@ -1185,16 +1245,16 @@ TEST(CallSearch, ACallWhoseOnlyDigitIsItsPrefixsIsReportedFromAListOnlyAtOne) {
         return out;
     };
     EXPECT_EQ(CallSearchConfig{}.prefix_digit_form, 2.0);
-    CallSearchConfig listed_only;
+    CallSearchConfig listed_only = at_two();
     listed_only.prefix_digit_form = 1.0;
     EXPECT_TRUE(run(listed_only, nullptr).empty());
     auto known = std::make_shared<KnownCalls>();
     for (const char* call : {"D4C", "E7DX"}) known->add(call);
     EXPECT_EQ(run(listed_only, known), (std::vector<std::string>{"D4C", "E7DX"}));
-    CallSearchConfig any;
+    CallSearchConfig any = at_two();
     any.prefix_digit_form = 0.0;
     EXPECT_EQ(run(any, nullptr), (std::vector<std::string>{"C6AGU", "D4C", "E7DX"}));
-    EXPECT_EQ(run(CallSearchConfig{}, nullptr), (std::vector<std::string>{"C6AGU", "D4C", "E7DX"}));
+    EXPECT_EQ(run(at_two(), nullptr), (std::vector<std::string>{"C6AGU", "D4C", "E7DX"}));
     // The readings carry the mark.
     const auto r = readings("DE C6AGU K");
     const auto it = std::find_if(r.begin(), r.end(), [](const CallReading& x) { return x.base == "C6AGU"; });
@@ -1208,7 +1268,7 @@ TEST(CallSearch, AWordOfCwWithACallsFormIsReportedFromAListOnlyAtOne) {
     // reported, FN5NN too (TU FN5NN K signs it). K9AY and N1MM (MASTER.SCP holds both; the FCC's file has them active), words of CW
     // until the owner's ruling of 2026-11-22, are calls of their own shapes, reported as any call whatever the setting.
     const auto run = [](std::shared_ptr<const KnownCalls> known, double form = 1.0) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.cw_word_form = form;
         Stage s(config, std::move(known));
         s.born(1, 1000.0);
@@ -1243,7 +1303,8 @@ TEST(CallSearch, AFullCallAfterAPrefixOfACallsFormIsReportedAsTheBase) {
 }
 
 TEST(CallSearch, AWordNamedOnceIsNotEnoughByDefault) {
-    // rob-1: points_named 2, no exception for a named word without a list (CW Skimmer's practice); a second reading anywhere passes it.
+    // rob-1: points_named 2, no exception for a named word without a list (CW Skimmer's practice); a second reading anywhere passes it
+    // (at 2, the default then: at_two; at the default 3 a third is needed).
     Stage once;
     once.born(1, 1000.0);
     once.text(1, 1000.0, "NQ6B 5NN TU ", 0.0);
@@ -1256,7 +1317,7 @@ TEST(CallSearch, AWordNamedOnceIsNotEnoughByDefault) {
 }
 
 TEST(CallSearch, AWholeWordNamedOnceIsEnoughAtOnePoint) {
-    CallSearchConfig one;
+    CallSearchConfig one = at_two();
     one.points_named = 1.0;
     Stage s(one);
     s.born(1, 1000.0);
@@ -1274,7 +1335,7 @@ TEST(CallSearch, AWholeWordNamedOnceIsEnoughAtOnePoint) {
     stripped.text(1, 1000.0, "EK1ABC 5NN ", 0.0);
     stripped.search.advance(15.0);
     EXPECT_EQ(stripped.row("K1ABC"), nullptr);
-    CallSearchConfig off;
+    CallSearchConfig off = at_two();
     off.points_named = 1e9;
     Stage refused(off);
     refused.born(1, 1000.0);
@@ -1303,7 +1364,7 @@ TEST(CallSearch, ACallThatStartsAnotherIsHeldAsAVariant) {
     s.search.advance(40.0);
     EXPECT_NE(s.row("KX9F"), nullptr);
     EXPECT_EQ(s.row("KX9FKX"), nullptr);
-    CallSearchConfig off;
+    CallSearchConfig off = at_two();
     off.prefix_held = 0.0;
     Stage free(off);
     free.born(1, 1000.0);
@@ -1363,10 +1424,10 @@ TEST(CallSearch, TracksAreReadInTheOrderOfTheirIds) {
 
 TEST(CallSearch, ItWorksWithoutAList) {
     // A special form signed and read three times: from a list only (special_form 1) nothing; on its bar (the default) it is reported.
-    CallSearchConfig listed_only;
+    CallSearchConfig listed_only = at_two();
     listed_only.special_form = 1.0;
     for (const bool bar : {false, true}) {
-        Stage s(bar ? CallSearchConfig{} : listed_only);
+        Stage s(bar ? at_two() : listed_only);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "DE TM100TF DE TM100TF DE TM100TF ", 0.0);
         s.search.advance(30.0);
@@ -1404,7 +1465,7 @@ TEST(CallSearch, ThePortableFormShowsOnceSeenTwice) {
 }
 
 TEST(CallSearch, CandidatesThatAgeOutLeave) {
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.window_s = 100.0;
     config.variant_s = 100.0;
     Stage s(config);
@@ -1506,7 +1567,7 @@ TEST(CallSearch, SignedIsASendersReadingOnly) {
 }
 
 TEST(CallSearch, ANewKnownCallListMarksTheCallsHeld) {
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.points_framed = 3.0;  // so that a listed call (points_known 1) passes where an unlisted one does not
     auto list = std::make_shared<KnownCalls>();
     list->add("W2XY");
@@ -1720,7 +1781,8 @@ TEST(JoinedWords, FormGains) {
     EXPECT_NEAR(sum, 1.0, 0.01);
 }
 
-TEST(JoinedWords, TheStageReportsEK8DXByDefaultAndNotWithTheSegmentationOff) {
+// At 2 points (at_two: K8DX is read three times, so the default 3 passes it too), with segment_joined at its default and at 2.
+TEST(JoinedWords, TheStageReportsEK8DXWithTheSegmentationOnAndNotWithItOff) {
     const auto run = [](CallSearchConfig config) {
         Stage s(config);
         s.born(1, 1000.0);
@@ -1731,9 +1793,9 @@ TEST(JoinedWords, TheStageReportsEK8DXByDefaultAndNotWithTheSegmentationOff) {
     };
     EXPECT_EQ(CallSearchConfig{}.segment_joined, 1.0);
     EXPECT_EQ(CallSearchConfig{}.segment_alternatives, 1.0);
-    EXPECT_TRUE(run(CallSearchConfig{}));
+    EXPECT_TRUE(run(at_two()));
     for (double mode : {0.0, 1.0, 2.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.segment_joined = mode;
         EXPECT_EQ(run(config), mode != 0.0) << mode;
     }
@@ -1772,7 +1834,7 @@ TEST(JoinedWords, ALastLetterTheSegmentationCannotPlaceGivesBothReadingsStripped
 
 TEST(JoinedWords, TheStageChoosesBetweenTheTwoReadingsByItsEvidence) {
     const auto run = [](double alternatives) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.segment_joined = 1.0;
         config.segment_alternatives = alternatives;
         Stage s(config);
@@ -1839,7 +1901,7 @@ TEST(CallForms, AnUnusualFormIsReportedFromAListOnlyAtOne) {
         return s.row(call) != nullptr;
     };
     EXPECT_EQ(CallSearchConfig{}.unusual_form, 2.0);
-    CallSearchConfig listed_only;
+    CallSearchConfig listed_only = at_two();
     listed_only.unusual_form = 1.0;
     EXPECT_FALSE(run(listed_only, nullptr, "VK3FABC"));
     EXPECT_FALSE(run(listed_only, nullptr, "TE7TTTD"));
@@ -1847,10 +1909,10 @@ TEST(CallForms, AnUnusualFormIsReportedFromAListOnlyAtOne) {
     auto known = std::make_shared<KnownCalls>();
     known->add("VK3FABC");
     EXPECT_TRUE(run(listed_only, known, "VK3FABC"));
-    CallSearchConfig off;
+    CallSearchConfig off = at_two();
     off.unusual_form = 0.0;
     EXPECT_TRUE(run(off, nullptr, "VK3FABC"));
-    EXPECT_TRUE(run(CallSearchConfig{}, nullptr, "VK3FABC"));
+    EXPECT_TRUE(run(at_two(), nullptr, "VK3FABC"));
     // The readings carry the mark.
     const auto r = readings("DE VK3FABC K");
     const auto it = std::find_if(r.begin(), r.end(), [](const CallReading& x) { return x.base == "VK3FABC"; });
@@ -1995,7 +2057,7 @@ TEST(Arbitration, ATransmissionAJoinedReadingCoversCountsForTheLongerCallWhenItH
 // KC2LRC-2's W6SX (RBN-confirmed), read W6SX E twice: the E is a stray, and W6SXE, read only so, has no points of its own.
 TEST(Arbitration, ALongerCallReadOnlyAsTheFragmentAndALetterTakesNothing) {
     const auto run = [](double covers) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.joined_covers = covers;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -2077,7 +2139,7 @@ TEST(CallSearch, ASignedOneByOneIsReportedOnTwoReadings) {
     auto known = std::make_shared<KnownCalls>();
     known->add("N4A");
     for (const auto& list : {std::shared_ptr<KnownCalls>{}, known}) {
-        Stage s(CallSearchConfig{}, list);
+        Stage s(at_two(), list);
         s.born(1, 1000.0);
         s.text(1, 1000.0, "CQ DE N4A K ", 0.0);
         s.search.advance(30.0);
@@ -2097,7 +2159,7 @@ TEST(CallSearch, AnUnsignedOneByOneNeedsThreePoints) {
     auto known = std::make_shared<KnownCalls>();
     known->add("K1B");
     const auto reported = [&](double short_points, int times, bool listed) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.short_points = short_points;
         Stage s(config, listed ? known : nullptr);
         s.born(1, 1000.0);
@@ -2137,7 +2199,7 @@ TEST(CallSearch, ACutNumbersShapeNeedsItsBar) {
     ASSERT_GT(bar, 2);
     ASSERT_EQ(defaults.cut_number_points_signed, 2.0);
     const auto run = [](double form, int times) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.cut_number_form = form;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -2176,7 +2238,7 @@ TEST(CallSearch, ADxStationRunningTheCwtIsReportedOnItsBar) {
     auto known = std::make_shared<KnownCalls>();
     known->add("8T2BH");
     const auto reported = [&](int times, bool listed, double event) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.cq_event_signed = event;
         Stage s(config, listed ? known : nullptr);
         s.born(1, 1000.0);
@@ -2210,7 +2272,7 @@ TEST(CallSearch, AOneByOneNamedTwiceIsNotReportedButThreeTimesIs) {
 // reading where nothing holds it does, with one bare reading. The List's Signed (CallRow::framed) counts every reading, held or not.
 TEST(CallSearch, ASignedReadingHeldByAVariantDoesNotSignAOneByOne) {
     const auto run = [](double short_points, bool held) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.short_points = short_points;
         config.pool_min_nats = 0.0;  // N4A (10.47 nats) pooled, the rule this tests (pool_min_nats: judged at one place by default)
         auto s = std::make_unique<Stage>(config);
@@ -2349,11 +2411,11 @@ TEST(FormBars, TheListsLowerBarListOnlyAndAnyCall) {
         auto known = std::make_shared<KnownCalls>();
         known->add(f.call);
         EXPECT_TRUE(form_reported(defaults, known, f.call, 2, false)) << f.call;
-        CallSearchConfig listed_only;
+        CallSearchConfig listed_only = at_two();
         listed_only.*f.form = 1.0;
         EXPECT_FALSE(form_reported(listed_only, nullptr, f.call, bar + 2, true)) << f.call;
         EXPECT_TRUE(form_reported(listed_only, known, f.call, 2, false)) << f.call;
-        CallSearchConfig any;
+        CallSearchConfig any = at_two();
         any.*f.form = 0.0;
         EXPECT_TRUE(form_reported(any, nullptr, f.call, 2, false)) << f.call;
     }
@@ -2363,7 +2425,7 @@ TEST(FormBars, TheListsLowerBarListOnlyAndAnyCall) {
 TEST(FormBars, AListOnlyFormHeldWhenTheListGoesIsNotReported) {
     auto known = std::make_shared<KnownCalls>();
     known->add("C6AGU");
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.prefix_digit_form = 1.0;
     Stage s(config, known);
     s.born(1, 1000.0);
@@ -2391,7 +2453,7 @@ TEST(FormBars, JoinedReadingsOfAFormWithItsOwnBarDoNotCountUnlisted) {
     const int many = static_cast<int>(defaults.special_points) + 3;
     EXPECT_FALSE(reported(defaults, nullptr, "TM1 00TF", many));
     EXPECT_TRUE(reported(defaults, nullptr, "TM100TF", static_cast<int>(defaults.special_points)));
-    CallSearchConfig every;
+    CallSearchConfig every = at_two();
     every.form_whole_words = 0.0;
     EXPECT_TRUE(reported(every, nullptr, "TM1 00TF", many));
     auto known = std::make_shared<KnownCalls>();
@@ -2414,7 +2476,7 @@ TEST(FormBars, AKeywordRunOntoTheReportNeedsASignedReading) {
         EXPECT_TRUE(reported(defaults, call, static_cast<int>(defaults.cw_word_points_signed) - 1, true)) << call;
     }
     EXPECT_TRUE(reported(defaults, "DJ5NN", bar, false));
-    CallSearchConfig off;
+    CallSearchConfig off = at_two();
     off.keyword_report_signed = 0.0;
     EXPECT_TRUE(reported(off, "UR5NN", bar, false));
 }
@@ -2425,7 +2487,7 @@ TEST(FormBars, AKeywordRunOntoTheReportNeedsASignedReading) {
 TEST(FormBars, AFormBelowItsBarHoldsNothingBack) {
     const int below = static_cast<int>(CallSearchConfig{}.prefix_digit_points) - 1;
     const auto run = [below](double rule) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.form_rival_reported = rule;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -2478,14 +2540,14 @@ std::pair<bool, bool> probe_pair(const CallSearchConfig& config, const std::stri
 // The owner's N1MM, read 10 times, beside a fragment N1M read 3 times: N1MM is reported and N1M, a 1x1 at its bar of 3, is held.
 // (With the review's weight of 2 / 8, N1MM lost and N1M was reported.)
 TEST(FormBarsReview, N1mmReadTenTimesBeatsN1mReadThree) {
-    const auto r = probe_pair(CallSearchConfig{}, "N1MM", 10, "N1M", 3);
+    const auto r = probe_pair(at_two(), "N1MM", 10, "N1M", 3);
     EXPECT_TRUE(r.first);
     EXPECT_FALSE(r.second);
 }
 
 // VK3FABC signed once and read 12 times in all, beside VK3FAB (a fragment) read 4 times bare: VK3FABC is reported.
 TEST(FormBarsReview, AnUnusualCallReadTwelveTimesBeatsItsFragmentReadFour) {
-    const auto r = probe_pair(CallSearchConfig{}, "VK3FABC", 12, "VK3FAB", 4, true);
+    const auto r = probe_pair(at_two(), "VK3FABC", 12, "VK3FAB", 4, true);
     EXPECT_TRUE(r.first);
     EXPECT_FALSE(r.second);
 }
@@ -2520,7 +2582,7 @@ TEST(FormBarsReview, AReportedFormCallIsNotWithdrawnByAWeakerFragment) {
 // Every occurrence counted (the evidence rules at 0).
 TEST(FormBarsReview, TwoFormsTakeTheHigherBar) {
     const auto reported = [](const std::string& call, int bare, bool signed_first) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.truncation_evidence = 0.0;
         Stage s(config);
         s.born(1, 1000.0);
@@ -2557,7 +2619,7 @@ TEST(FormBarsReview, TwoFormsTakeTheHigherBar) {
 TEST(FormBarsReview, AKeywordBefore5nnRunningTheCwtIsReportedWhenTheEventWordSigns) {
     for (const char* call : {"K5NN", "GM5NN", "ES5NN", "OM5NN", "UR5NN"}) {
         for (const double event : {1.0, 0.0}) {
-            CallSearchConfig config;
+            CallSearchConfig config = at_two();
             config.cq_event_signed = event;
             Stage s(config);
             s.born(1, 1000.0);
@@ -2737,7 +2799,7 @@ std::vector<DecodedSymbol> spaced(const std::string& text, double t_s) {
 // (truncation_evidence 0), its six readings pass and, more than DL3I's five, take DL3I's place.
 TEST(FormEvidence, AFragmentOfAReportedCallOnItsCarrierIsWeighedDown) {
     const auto run = [](double evidence, int fragments, int elsewhere) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.truncation_evidence = evidence;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -2933,7 +2995,7 @@ TEST(FormEvidence, TheReviewsConversationProbes) {
 // beside such a caller needs as many readings as without the rule.
 TEST(FormEvidence, APileupsCallerContainingTheRunnerDoesNotWeighItDown) {
     for (const double evidence : {1.0, 0.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.truncation_evidence = evidence;
         Stage s(config);
         s.born(1, 1000.0);
@@ -2959,7 +3021,7 @@ TEST(FormEvidence, APileupsCallerContainingTheRunnerDoesNotWeighItDown) {
     }
     const auto needed = [](double evidence) {
         for (int n = 1; n <= 8; ++n) {
-            CallSearchConfig config;
+            CallSearchConfig config = at_two();
             config.truncation_evidence = evidence;
             Stage s(config);
             s.born(1, 1000.0);
@@ -3011,7 +3073,7 @@ TEST(FormEvidence, TheDefaults) {
 // without.
 TEST(FormEvidence, AOneByOneWithItsSignOffGluedIsReported) {
     for (const double evidence : {1.0, 0.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.truncation_evidence = evidence;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3028,7 +3090,7 @@ TEST(FormEvidence, AOneByOneWithItsSignOffGluedIsReported) {
 // while it stays reported (Candidate::reported_signed), so it stays on the list throughout, as on `main`.
 TEST(FormEvidence, ASignedRunnerIsNotWithdrawnByAZeroBeatCaller) {
     for (const double evidence : {1.0, 0.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.truncation_evidence = evidence;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3094,7 +3156,7 @@ TEST(ShortBusts, ACallChanceTextMakesOftenIsJudgedAtOnePlace) {
     // W8T (10.47 nats) read bare once at each of four places far apart: pooled, a 1x1's three points; with pool_min_nats 12 it is
     // judged at one place at a time and needs its three there. K1ABC (19.5 nats) pools as before.
     const auto run = [](double min_nats, const std::string& call, int places) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pool_min_nats = min_nats;
         Stage s(config);
         for (int k = 0; k < places; ++k) {
@@ -3109,7 +3171,7 @@ TEST(ShortBusts, ACallChanceTextMakesOftenIsJudgedAtOnePlace) {
     EXPECT_FALSE(run(12.0, "W8T", 4));
     EXPECT_TRUE(run(12.0, "K1ABC", 2));
     const auto at_one_place = [](int readings) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pool_min_nats = 12.0;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3150,7 +3212,7 @@ TEST(ShortBusts, ATruncationOfAnyFormWeighsHalfBesideItsReportedLongerCall) {
     // WB4HRL signs three times at 5 kHz; at 1 kHz it is read once, and WB4HR (its L lost) twice within 120 s: 2 points, a call's bar.
     // With truncation_all those two count half (contained_weight) and WB4HR is not reported; read twice far from WB4HRL, it is.
     const auto run = [](double all, double place_hz) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.truncation_all = all;
         Stage s(config);
         s.born(1, 5000.0);
@@ -3175,7 +3237,7 @@ TEST(ShortBusts, ADitRunNeedsItsFormsBarAtOnePlace) {
     EXPECT_FALSE(is_dit_run("EA5E"));
     // E5E read once at each of five places: as a 1x1 of tiny pieces, pooled, five points; as a dit run, judged at one place.
     const auto scattered = [](double form) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.dit_run_form = form;
         config.pool_min_nats = 0.0;  // E5E (9.08 nats) pools only when every call does
         Stage s(config);
@@ -3191,7 +3253,7 @@ TEST(ShortBusts, ADitRunNeedsItsFormsBarAtOnePlace) {
     EXPECT_FALSE(scattered(2.0));
     // At one place: four bare readings, or three with one signed.
     const auto one_place = [](const std::string& text) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.dit_run_form = 2.0;
         Stage s(config);
         s.born(1, 1000.0);
@@ -3216,7 +3278,7 @@ TEST(ShortBusts, AtTheDefaultsACheapCallScatteredIsNotReportedAndADearOneIs) {
             k->add(call);
             known = k;
         }
-        Stage s(CallSearchConfig{}, known);
+        Stage s(at_two(), known);
         for (int k = 0; k < 4; ++k) {
             const double f = 1000.0 + 5000.0 * k;
             s.born(static_cast<std::uint32_t>(k + 1), f);
@@ -3329,7 +3391,7 @@ TEST(ShortBusts, TruncationOfAnyFormIsAStartOrAnEndNotAnInnerPiece) {
 
 TEST(ShortBusts, ADitRunAtOneIsFromAListOnly) {
     const auto run = [](bool listed) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.dit_run_form = 1.0;
         std::shared_ptr<const KnownCalls> known;
         if (listed) {
@@ -3355,7 +3417,7 @@ TEST(ShortBusts2, TheIndexFindsFarVariantsAndPrefixes) {
     // DL1ABC, far_variant_ratio) is found the same way. A prefix three characters shorter (DL1A in DL1AXYZ, below) is beyond the keys:
     // only the scan of the ordered bases finds it, each way round.
     const auto prefix = [](double held, double short_ratio) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.prefix_held = held;
         config.short_variant_ratio = short_ratio;
         config.truncation_evidence = 0.0;  // else K5NXY weighs K5N down by containment, whatever the rivals
@@ -3388,7 +3450,7 @@ TEST(ShortBusts2, TheOrderedBasesFindAPrefixThreeCharactersShorter) {
     // prefix (the scan for calls starting with DL1A); weaker DL1AXYZ beside a reported DL1A: held likewise (the scan of DL1AXYZ's
     // prefixes). prefix_held 0: neither.
     const auto run = [](double held, bool short_weaker) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.prefix_held = held;
         config.truncation_evidence = 0.0;  // else the reported longer call weighs DL1A down by containment, whatever the rivals
         Stage s(config);
@@ -3569,7 +3631,7 @@ TEST(CqFlag1, TheStageTakesNoCqAcrossATurnByDefault) {
     // (cq_max_gap_spaces 10) the caller is not flagged CQ; at 0 (the rule before) it is. The call lists are the same either way.
     const std::string pause(30, ' ');
     const auto run = [&](double gap) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.cq_max_gap_spaces = gap;
         config.cq_after_call = 0.0;  // the gap rule alone: K1ABC before TEST would unflag W3ABC by itself (calls-trunc-1)
         auto s = std::make_unique<Stage>(config);
@@ -3738,7 +3800,7 @@ TEST(CallsTrunc1, ACallExtendingItsPrefixOnItsCarrierHoldsIt) {
     // extension_ratio 1, WB0OD's own points outside the transmissions WB0ODW was read in are 1, WB0ODW's 1.5 reach them and
     // covers_own_points: WB0ODW holds WB0OD (and WB0O) on its carrier, and is reported once it passes its own bar.
     const auto run = [](double ratio, int joined_sendings, int whole_sendings) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.extension_ratio = ratio;
         config.join_longest = 0.0;  // every join read, the shorter ones too
         auto s = std::make_unique<Stage>(config);
@@ -3765,7 +3827,7 @@ TEST(CallsTrunc1, ACallExtendingItsPrefixOnItsCarrierHoldsIt) {
 
 TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
     const auto run = [](const std::string& text, int sendings) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.extension_ratio = 1.0;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -3779,7 +3841,7 @@ TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
     // G4AOK: the whole word G4A and the next word, a join that covers it (joined_covers): no hold without readings of its own.
     EXPECT_NE(run("DE G4A OK ", 3)->row("G4A"), nullptr);
     // The longer call on a carrier 50 Hz away is another station: each is reported at its own place.
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.extension_ratio = 1.0;
     config.join_longest = 0.0;
     Stage s(config);
@@ -3795,7 +3857,7 @@ TEST(CallsTrunc1, NoExtensionHoldBySignOffsStraysOrAnotherCarrier) {
 
 TEST(CallsTrunc1, APrefixTieGoesToTheEarlierCall) {
     // A020: WB3F read twice, then WB3FNJ twice at the same place, 2 points each. The tie goes to the earlier, WB3F.
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.extension_ratio = 0.0;  // the tie alone: the extension rule would give WB3FNJ the place
     Stage s(config);
     s.born(1, 1000.0);
@@ -3810,7 +3872,7 @@ TEST(CallsTrunc1, APrefixTieGoesToTheEarlierCall) {
     // I read inside the word is a tail for the extension rule (extension_tiny_tail), but at extension_tiny_ratio 1.5 two words of
     // W6SXI against W6SX's two of its own hold nothing: W6SX keeps the place either way.
     const auto stray = [](double tiny) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.extension_tiny_tail = tiny;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -3938,7 +4000,8 @@ TEST(CallsTrunc1, TheDefaults) {
     const ReadOptions o;  // read_calls's own defaults: the rules before
     EXPECT_EQ(o.join_longest, 0);
     EXPECT_EQ(o.cq_after_call, 0);
-    // At the stage's defaults an answerer after the runner's call and TEST is listed and not flagged CQ; the runner is.
+    // At the stage's defaults but the strictness, 2 points (at_two; W8TDA is read twice), an answerer after the runner's call and
+    // TEST is listed and not flagged CQ; the runner is.
     Stage s;
     s.born(1, 1000.0);
     for (int i = 0; i < 2; ++i) s.text(1, 1000.0, "TU K0AD TEST W8TDA 5NN TU K0AD TEST ", 30.0 * i);
@@ -3953,7 +4016,7 @@ TEST(CallsTrunc1, TheDefaults) {
 TEST(CallsTrunc1, TheStagePassesJoinLongestToTheReader) {
     // read_track hands CallSearchConfig::join_longest to read_calls: at the default the shorter joins are not read at all.
     const auto run = [](double longest) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.join_longest = longest;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -3970,7 +4033,7 @@ TEST(CallsTrunc1, TheFragmentsOwnPointsCountOverTheBand) {
     // WB0OD signs four times on its own carrier (1 000 Hz); at 2 000 Hz W B 0 O D W is read three times (WB0ODW and WB0OD joined,
     // 0.75 each, every transmission both). On the 2 000 Hz carrier alone WB0OD has no points of its own and WB0ODW would hold it and
     // be reported; over the band WB0OD's four whole words outweigh WB0ODW's 2.25, so no hold, and WB0OD keeps the place by points.
-    CallSearchConfig config;
+    CallSearchConfig config = at_two();
     config.join_longest = 0.0;  // the shorter joins read, as on main
     Stage s(config);
     s.born(1, 1000.0);
@@ -4126,7 +4189,7 @@ TEST(CallsElem1, AFragmentReadMoreOftenKeepsBoth) {
 TEST(CallsElem1, AListedFragmentIsNotHeld) {
     auto known = std::make_shared<KnownCalls>();
     known->add("EA3U");
-    Stage s(CallSearchConfig{}, known);
+    Stage s(at_two(), known);
     s.born(1, 1000.0);
     double t = 0.0;
     for (int i = 0; i < 4; ++i, t += 20.0) {
@@ -4276,7 +4339,7 @@ TEST(CqFalse2, AShortCopyBesideALongerOneIsReadAsIt) {
     // short copy is also read as K3XYT (0.5, a word for the tiny tail's rule): K3XYT's 1.5 on the carrier reach covers_own_points
     // and extension_tiny_ratio times K3XY's 1 of its own, and hold it. K3XYT, at 1.5 points, is not listed either.
     const auto run = [](double pair, int clean) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pair_copies = pair;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4375,7 +4438,7 @@ TEST(CqFalse2, AJunkWordBetweenTwoCopiesDoesNotTakeTheRow) {
     // The review's case: DE K3XY K3XYN K3XY K, then DE K3XY K3XY K. Off, K3XY is listed and K3XYN not; with pair_copies, before the
     // guards, K3XYN took two paired readings (1 + 0.5 + 0.5 = 2 points) and the row. Now it takes none.
     const auto run = [](double pair) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pair_copies = pair;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4396,7 +4459,7 @@ TEST(CqFalse2, AShortCopyBesideAJunkWordCostsTheCallItsRow) {
     // points). With pair_copies, K3XYN's 1 + 0.5 on the carrier reach covers_own_points and K3XY's 1 of its own: K3XY is held, and
     // neither is listed. Read clean twice more, K3XY keeps its row.
     const auto run = [](double pair, int clean) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pair_copies = pair;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4416,7 +4479,7 @@ TEST(CqFalse2, TheReviewsSmallerCase) {
     // word and one paired reading (1.5 points) against K3XY's 2 of its own: no hold, and K3XY is listed, never withdrawn, as off.
     // With one clean word only (DE K3XY K), K3XY is held: AShortCopyBesideAJunkWordCostsTheCallItsRow.
     const auto run = [](double pair, bool clean_first) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.pair_copies = pair;
         auto s = std::make_unique<Stage>(config);
         s->born(1, 1000.0);
@@ -4672,7 +4735,7 @@ TEST(CallSearchSpaces, ReadsTheSearchsListNotTheShownOne) {
 TEST(CallSearchSpaces, GivesEachTracksSpansWhenTheyChangeAndLetsThemGo) {
     // The app's list takes only the tracks whose reported calls' spans changed, and a track ended long ago lets its spans go, so the
     // list's work and the stage's memory follow what changes, not the session's length (the review of word-gap-2).
-    const CallSearchConfig config;
+    const CallSearchConfig config = at_two();
     Stage s(config);
     s.born(1, 500.0);
     s.born(2, 900.0);
@@ -4746,7 +4809,7 @@ std::unique_ptr<Stage> band_run(const CallSearchConfig& config, const std::strin
 }
 
 CallSearchConfig band_config(double ratio, double places = 8.0) {
-    CallSearchConfig c;
+    CallSearchConfig c = at_two();
     c.band_variant_ratio = ratio;
     c.band_variant_places = places;
     return c;
@@ -5116,7 +5179,8 @@ TEST(FinalReports1, TheDefaults) {
     EXPECT_EQ(c.final_reports, 1.0);
     EXPECT_EQ(c.hold_free_s, 0.0);
     EXPECT_EQ(c.hold_copies, 2.0);
-    EXPECT_EQ(c.hold_copies_below, 2.0);
+    EXPECT_EQ(c.hold_copies_below, kStrictnessDefault);  // the report bar: 3 since 2026-12-05, 2 before
+    EXPECT_EQ(c.hold_copies_below, 3.0);
     EXPECT_EQ(c.hold_reach, 1.0);
     EXPECT_EQ(c.hold_carrier_points, 0.0);
     EXPECT_EQ(c.hold_variant_s, 0.0);
@@ -5126,7 +5190,7 @@ TEST(FinalReports1, TheDefaults) {
     EXPECT_EQ(c.hold_rival_share, 0.0);
 }
 
-// With the defaults, AMisreadingLosesToItsBetterRival's IK0HBT, read twice at its place (no copies hold), is reported and stays when
+// With the defaults at strictness 2 (at_two), AMisreadingLosesToItsBetterRival's IK0HBT, read twice at its place (no copies hold), is reported and stays when
 // IK0HBN outreads it: nothing is withdrawn.
 TEST(FinalReports1, ByDefaultNothingIsWithdrawn) {
     Stage s;
@@ -5240,7 +5304,7 @@ TEST(CqGlue1, TheStageShowsTheWholeCallAndNotItsFront) {
     EXPECT_EQ(defaults.cq_glue, 1.0);
     EXPECT_EQ(ReadOptions{}.cq_glue, 0);
     for (const double on : {0.0, 1.0}) {
-        CallSearchConfig config;
+        CallSearchConfig config = at_two();
         config.cq_glue = on;
         Stage s(config);
         std::map<std::string, int> seen;

@@ -3,7 +3,8 @@
 //   kz4ap-calls --replay EVENTS.jsonl --out CALLS.csv [--known MASTER.SCP] [--strictness POINTS] [--set NAME=VALUE]...
 // --log keeps the decoder's events, so that --replay can try the stage's settings in seconds, on the same text.
 // --dset sets the segmental decoder's settings, as kz4ap-bench's --set does; --set is the stage's.
-// --strictness sets the stage's report bars together (callsign::apply_strictness, the app's Strictness box), before any --set that follows it.
+// --strictness sets the stage's report bars together (callsign::apply_strictness, the app's Strictness box), before any --set that follows it;
+// without it the bars are the stage's defaults, which equal --strictness 3 (callsign::kStrictnessDefault, points).
 // --shown writes each track's text as shown at the end, raw and with the reported calls read as the calls (one JSON line a track).
 // Receiver audio (a one-channel WAV, or --audio): [--audio] [--audio-channel N] [--passband-hz LO,HI] [--dial-khz KHZ] [--pitch-hz HZ]
 // [--sideband usb|lsb] (audio_options.hpp); without --dial-khz the list's freq_hz are audio tone frequencies and freq_khz is empty.
