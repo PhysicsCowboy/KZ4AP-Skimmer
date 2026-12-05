@@ -24,7 +24,7 @@
 namespace kz4ap::segmental {
 
 // The language model's alphabet: 64 symbols, each one byte. A space, A to Z, 0 to 9, the 14 punctuation marks the Morse table
-// holds, the 12 prosigns and BK as one lower-case letter each (<AA> a, <AR> r, <AS> s, BK k, <BT> b, <CL> c, <HH> h, <KA> t,
+// holds, the 11 prosigns and BK as one lower-case letter each (<AA> a, <AR> r, <AS> s, BK k, <BT> b, <CL> c, <HH> h, <KA> t,
 // <KN> n, <SK> x, <SN> v, <SOS> o), and "*" for a pattern with no code or any other symbol.
 inline constexpr std::string_view kLmAlphabet =
     " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,;:?!'\")/-$@_arskbchtnxvo*";

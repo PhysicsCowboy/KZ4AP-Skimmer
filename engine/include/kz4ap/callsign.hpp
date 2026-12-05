@@ -620,8 +620,9 @@ struct CallSearchConfig {
     // when the hold ends, as the withdrawal tests judge it: not held at the place it passed at by a near variant, and standing on its
     // support where nothing holds it (stands, containment weighed). A call that fails then is not reported, and is held anew when it
     // next passes. Holds are in s of the readings' time (settle_s behind the stream); every track's words that end within the hold
-    // have been read when it ends. The hold of a call is the largest of the relations' holds below that it has, when it passes, with
-    // a candidate that has points near it (a rival whose evidence could later take it off), else the free hold. Each 0: no hold.
+    // have been read when it ends. The hold of a call is the larger of the free hold and the largest of the relations' holds below
+    // that it has, when it passes, with a candidate that has points near it (a rival whose evidence could later take it off)
+    // (hold_for). Each 0: no hold.
     //
     // The free hold, s: the larger of hold_free_s and hold_copies times the length of the reading that passed it, s: the call's next
     // copy (a call is sent twice in a row, and a misread copy is often followed by a clean one, which main's tie rule then preferred:
