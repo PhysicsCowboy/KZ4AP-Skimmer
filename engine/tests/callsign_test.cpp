@@ -5161,7 +5161,8 @@ TEST(FinalReports1, TheDefaults) {
     EXPECT_EQ(c.final_reports, 1.0);
     EXPECT_EQ(c.hold_free_s, 0.0);
     EXPECT_EQ(c.hold_copies, 2.0);
-    EXPECT_EQ(c.hold_copies_below, 2.0);
+    EXPECT_EQ(c.hold_copies_below, kStrictnessDefault);  // the report bar: 3 since 2026-12-05, 2 before
+    EXPECT_EQ(c.hold_copies_below, 3.0);
     EXPECT_EQ(c.hold_reach, 1.0);
     EXPECT_EQ(c.hold_carrier_points, 0.0);
     EXPECT_EQ(c.hold_variant_s, 0.0);
