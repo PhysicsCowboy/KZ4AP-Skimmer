@@ -1240,7 +1240,7 @@ void apply_strictness(CallSearchConfig& config, double points) {
     config.points_named = bar;
     config.tiny_points = bar;
     config.hold_copies_below = bar;
-    // A listed call's bars stay, but none above an unlisted call's (S below the default).
+    // A listed call's bars stay, but none above an unlisted call's (S below their defaults, 2 points).
     const CallSearchConfig defaults;
     config.points_known_bare = std::min(defaults.points_known_bare, bar);
     config.tiny_points_known = std::min(defaults.tiny_points_known, bar);

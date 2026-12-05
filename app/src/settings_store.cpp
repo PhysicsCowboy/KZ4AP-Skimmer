@@ -102,7 +102,8 @@ void SettingsStore::write_choices(const UserChoices& c) const {
     s.setValue(QStringLiteral("calls/mode"), c.decoder_only ? QStringLiteral("decoder") : QStringLiteral("skimmer"));
     s.setValue(QStringLiteral("calls/list"), c.signed_only ? QStringLiteral("signed") : QStringLiteral("all"));
     // Strictness is written only once it differs from the program's default, as the listening width is: a user who never set it
-    // follows the default as it changes (the owner's choice, strictness-1), and a strictness the user chose stays.
+    // follows the default as it changes (the owner's choice, strictness-1), and a strictness the user chose stays. So when the default
+    // went from 2 to 3 points (2026-12-05), a store that never held the key reads 3; a 2 in a store was chosen and stays.
     if (c.strictness != UserChoices{}.strictness) {
         s.setValue(QStringLiteral("calls/strictness"), QString::number(c.strictness, 'f', 1));
     } else {

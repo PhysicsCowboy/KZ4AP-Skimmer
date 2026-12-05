@@ -68,7 +68,8 @@ known-call list (`--decoder-only`).
 at least once after DE, CQ or TEST, or before K, KN or AR (`--signed-only`).
 
 A call is reported once its readings add up within 30 min, anywhere in the
-band. A call not on the known-call list needs two readings. A call on the list
+band. A call not on the known-call list needs three readings (the default
+Strictness, below). A call on the list
 needs one reading that is signed, named, sent twice or beside 5NN, or two bare ones. Less
 common forms need more readings unless they are on the list: four letters
 after the digit (VK3FABC), no digit but the prefix's (C6AGU, E7DX), two or
@@ -80,8 +81,9 @@ values are in [signal-processing.md](signal-processing.md), section 11.
 **Strictness** sets how many readings a call not on the known-call list
 needs, in points: a whole word read as the call is 1 point, a reading with a
 stray letter taken off or with its letters joined from pieces less (0.5 and
-0.75). The default, 2, is the two readings above; 1.5 to 5 in steps of 0.5
-(`--strictness POINTS`). A stricter setting reports fewer false calls, but
+0.75). The default, 3, is the three readings above; 1.5 to 5 in steps of 0.5
+(`--strictness POINTS`). Once chosen, a setting is kept; left at the default,
+it follows the program's default. A stricter setting reports fewer false calls, but
 also fewer real ones, and later. Calls already reported stay when it is raised.
 The less common forms still need their own counts when those are higher, and
 a call on the known-call list needs what it needed, never more than a call not

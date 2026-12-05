@@ -186,7 +186,8 @@ int main(int argc, char* argv[]) {
     const QCommandLineOption strictness_option(
         QStringLiteral("strictness"),
         QStringLiteral("How many repeats a call not on the known-call list needs before it is reported, in points (the Strictness box): "
-                       "1.5 to 5 in steps of 0.5; default: the saved one, else 2. A call heard whole counts 1."),
+                       "1.5 to 5 in steps of 0.5; default: the saved one, else %1. A call heard whole counts 1.")
+            .arg(QString::number(kz4ap::callsign::kStrictnessDefault, 'g', 3)),
         QStringLiteral("points"));
     const QCommandLineOption radio_option(QStringLiteral("radio"), QStringLiteral("Start the SDRplay radio at once."));
     const QCommandLineOption serial_option(
