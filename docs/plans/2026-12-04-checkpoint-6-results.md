@@ -180,7 +180,7 @@ owner. For the owner, one at a time: (1) the default strictness, from the curve;
 
 - **Byte identity**: the 33 recordings decoded afresh and replayed at each S give strictness-1's lists and row events byte for
   byte (462 files); the W1AW spans, decoded afresh, went through the same judges.
-- **Tests**: Linux ctest LINUXCTEST, pytest LINUXPYTEST at HEADSHA. Windows at Idle under the CPU cap, at 80d9cb9: ctest 1 384 of
+- **Tests**: Linux ctest 1 320 of 1 320 (20 skip themselves), pytest 450 passed and 1 skipped, at e52e1ab (the commit after it changes only this line). Windows at Idle under the CPU cap, at 80d9cb9: ctest 1 384 of
   1 385; the failure, a timing test on a WAV stand-in (`WindowInputs.ASoundCardThatGoesQuiet...`), passed 3 of 3 alone.
 - **Trying it**: double-click `build\cp6\try\open-my-recording.cmd` (git-ignored; its own app, recording and settings; spot
   server and Listen off): his 40 m recording of 2026-11-04. Its exact command offscreen: 44 calls, the curve's at S = 2.
