@@ -105,7 +105,10 @@ std::vector<Event> stream_with_a_late_correction() {
 std::vector<std::string> list_with_batches_of(std::size_t batch_size) {
     const std::vector<Event> events = stream_with_a_late_correction();
     DisplayFeed feed(1000);
-    callsign::CallSearch calls;
+    // At strictness 2 points (the default until 2026-12-05), so that W1XYZ, read twice, is reported.
+    callsign::CallSearchConfig config;
+    callsign::apply_strictness(config, 2.0);
+    callsign::CallSearch calls(config);
     TrackTable table;
     const auto drain = [&] {
         for (const TrackUpdate& update : feed.drain().updates) {
