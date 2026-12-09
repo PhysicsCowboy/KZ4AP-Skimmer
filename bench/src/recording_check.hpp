@@ -237,7 +237,7 @@ struct TimelineStep {
     double local_change_s = 0.0;  // the largest change between two adjacent windows inside [from_s, to_s], s
     struct Part {
         double from_s = 0.0, to_s = 0.0;  // two adjacent windows, s in the file
-        double change_s = 0.0;            // the later's dev minus the earlier's, s
+        double change_s = 0.0;            // the least change across both neighbors (place_changes), s
     };
     // The pairs of adjacent windows inside the span whose change, in the change's direction and across both neighbors,
     // reaches the step threshold (place_changes); two or more mean separate losses less than about 75 s apart.

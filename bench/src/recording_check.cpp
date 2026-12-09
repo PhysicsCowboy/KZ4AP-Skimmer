@@ -920,7 +920,7 @@ struct Change {
     std::size_t a = 0, b = 0;
     double lb = 0.0, la = 0.0;
     int nb = 0, na = 0;
-    std::vector<std::size_t> parts;  // q of each part, the pair (q - 1, q)
+    std::vector<std::pair<std::size_t, double>> parts;  // each part: q, the pair (q - 1, q), and its change, s
 };
 
 void place_changes(std::vector<Change>& ch, const std::vector<double>& dv, const std::vector<double>& tt, double thr,
@@ -980,7 +980,8 @@ void place_changes(std::vector<Change>& ch, const std::vector<double>& dv, const
     // the fit above, one old level, one line, one new level, places a single sharp step at the larger). A part is a pair
     // of adjacent windows (q - 1, q) whose change in the change's direction is at least the step threshold measured
     // across both neighbors: the least of dev[j] - dev[i] over i in {q - 2, q - 1} and j in {q, q + 1}, times the sign
-    // (so one garbled window, or the second window after a sharp step, is not a part). Parts are looked for where the
+    // (so one garbled window, or the second window after a sharp step, is not a part); that least change is the part's
+    // size, a single window's scatter rather than a median's. Parts are looked for where the
     // place was fitted (the detector's run, widened by 3 and 2 windows, inside the neighbors); the span is widened to
     // cover every part, and the levels, so the size, are measured outside it again.
     for (std::size_t k = 0; k < ch.size(); ++k) {
@@ -992,11 +993,11 @@ void place_changes(std::vector<Change>& ch, const std::vector<double>& dv, const
             double least = std::numeric_limits<double>::infinity();
             for (const std::size_t i : {q >= 2 && q - 2 >= lo ? q - 2 : q - 1, q - 1})
                 for (const std::size_t j : {q, q + 1 <= hi ? q + 1 : q}) least = std::min(least, (dv[j] - dv[i]) * c.sgn);
-            if (least >= thr) c.parts.push_back(q);
+            if (least >= thr) c.parts.push_back({q, least * c.sgn});
         }
         if (!c.parts.empty()) {
-            c.a = std::min(c.a, c.parts.front() - 1);
-            c.b = std::max(c.b, c.parts.back());
+            c.a = std::min(c.a, c.parts.front().first - 1);
+            c.b = std::max(c.b, c.parts.back().first);
         }
     }
     for (std::size_t k = 0; k < ch.size(); ++k) levels(k);
@@ -1150,7 +1151,7 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
         st.from_s = tt[c.a];
         st.to_s = tt[c.b];
         st.gradual = c.b > c.a + 1;
-        for (const std::size_t q : c.parts) st.parts.push_back({tt[q - 1], tt[q], dv[q] - dv[q - 1]});
+        for (const auto& [q, change] : c.parts) st.parts.push_back({tt[q - 1], tt[q], change});
         double best = -std::numeric_limits<double>::infinity();
         for (std::size_t q = c.a + 1; q <= c.b; ++q)
             if ((dv[q] - dv[q - 1]) * c.sgn > best) {
