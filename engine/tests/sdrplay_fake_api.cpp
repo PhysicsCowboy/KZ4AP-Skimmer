@@ -2,7 +2,9 @@
 // messages can be tested with no service and no radio: the same entry points by the same names. KZ4AP_FAKE_SDRPLAY in the
 // environment picks the machine it pretends to be, when sdrplay_api_Open is called: "no-service", "no-device",
 // "old-version", "busy", "list-error" (GetDevices fails), "one-device" (FAKE0001 alone), "duo" (FAKE0002 is an RSPduo), or
-// anything else for two radios, FAKE0001 (an RSP1A) listed first and FAKE0002 (an RSPdx) second, that deliver samples.
+// anything else for two radios, FAKE0001 (an RSP1A) listed first and FAKE0002 (an RSPdx) second, that deliver samples in
+// blocks of 1 000, numbered (firstSampleNum) from 0 one by one; "unnumbered" numbers every block 0, and "gaps" follows a
+// script of skips, a wrap, a reset and a step back (gaps_script).
 // fake_* are for the tests.
 #define _SDRPLAY_DLL_QUALIFIER __declspec(dllexport)
 #define WIN32_LEAN_AND_MEAN
@@ -59,19 +61,61 @@ void fill(sdrplay_api_DeviceT& device, const char* serial, unsigned char hardwar
     device.dev = reinterpret_cast<HANDLE>(handle);
 }
 
+std::atomic<bool> held{false};  // fake_hold: Init starts the stream, but no block comes until it is let go
+
+// The "gaps" machine's script, in blocks of 1 000 samples from the stream's start: numbers that start 7 000 short of 2^32 (so
+// they wrap between blocks 6 and 7), skip 480 before block 20, restart at 0 with the reset flag at block 30, skip 400 000 (over
+// 2 s at 192 kHz) before block 40, and step back 5 000 at block 50. Each sample's I is its number's low 16 bits, so the samples
+// show where numbers were skipped. sdrplay_source_test.cpp follows the same script.
+struct Step {
+    std::uint32_t first;
+    bool reset;
+};
+Step gaps_script(unsigned int block, std::uint32_t next) {
+    switch (block) {
+        case 0: return {0u - 7000u, true};
+        case 20: return {next + 480u, false};
+        case 30: return {0u, true};
+        case 40: return {next + 400000u, false};
+        case 50: return {next - 5000u, false};
+        default: return {next, false};
+    }
+}
+
 void stream_loop() {
     constexpr unsigned int kBlock = 1000;
     std::vector<short> xi(kBlock), xq(kBlock);
+    const std::string which = scenario();
     short next = 0;
-    bool first = true;
+    std::uint32_t number = 0;  // the API's firstSampleNum for the next block
+    unsigned int block = 0;
     sdrplay_api_StreamCbParamsT params{};
     while (streaming) {
-        for (unsigned int i = 0; i < kBlock; ++i) {
-            xi[i] = next++;
-            xq[i] = static_cast<short>(-xi[i]);
+        if (held) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
         }
-        callbacks.StreamACbFn(xi.data(), xq.data(), &params, kBlock, first ? 1 : 0, context);
-        first = false;
+        bool reset = block == 0;  // as the API: the first block's flag is set too
+        if (which == "gaps") {
+            const Step step = gaps_script(block, number);
+            number = step.first;
+            reset = step.reset;
+            for (unsigned int i = 0; i < kBlock; ++i) {
+                xi[i] = static_cast<short>(static_cast<std::uint16_t>(number + i));
+                xq[i] = static_cast<short>(-xi[i]);
+            }
+        } else {
+            for (unsigned int i = 0; i < kBlock; ++i) {
+                xi[i] = next++;
+                xq[i] = static_cast<short>(-xi[i]);
+            }
+        }
+        // "unnumbered": firstSampleNum 0 in every block, numbers that count nothing.
+        params.firstSampleNum = which == "unnumbered" ? 0u : number;
+        params.numSamples = kBlock;
+        callbacks.StreamACbFn(xi.data(), xq.data(), &params, kBlock, reset ? 1 : 0, context);
+        number += kBlock;
+        ++block;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 }
@@ -201,6 +245,8 @@ __declspec(dllexport) int fake_bandwidth_khz() { return static_cast<int>(channel
 __declspec(dllexport) int fake_if_reduction_db() { return channel.tunerParams.gain.gRdB; }
 __declspec(dllexport) int fake_lna_state() { return channel.tunerParams.gain.LNAstate; }
 __declspec(dllexport) int fake_agc_enable() { return static_cast<int>(channel.ctrlParams.agc.enable); }
+// 1: the stream sends nothing until 0 (set it before the source is made to have its first block wait).
+__declspec(dllexport) void fake_hold(int hold) { held = hold != 0; }
 // 0: overload, 1: the overload corrected, 2: the radio unplugged. From the caller's thread, as the API's threads do it.
 __declspec(dllexport) void fake_event(int which) {
     sdrplay_api_EventParamsT event{};

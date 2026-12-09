@@ -13,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace kz4ap {
 
@@ -54,7 +55,26 @@ struct RadioStatus {
     std::optional<double> gain_db;  // the radio's own figure for its total gain, dB, when it has said
     bool overload = false;          // the radio's ADC is overloaded now
     std::uint64_t resets = 0;       // times the radio's stream restarted
-    std::uint64_t received = 0;     // samples the radio has delivered
+    std::uint64_t received = 0;     // samples the radio has delivered (no filler counted)
+    // The radio's own sample numbers (SampleNumbering, sample_numbering.hpp): the places they skipped, and the samples skipped,
+    // filled or not; the samples of exact zeros put in their place; the times trusted numbers stepped backward.
+    std::uint64_t skips = 0;
+    std::uint64_t skipped_samples = 0;
+    std::uint64_t filled_samples = 0;
+    std::uint64_t renumberings = 0;
+    // Whether the numbers are trusted now, and were ever (never: they count something else, or nothing, and no gap is found);
+    // the blocks compared with the one before, and those that did not follow on.
+    bool numbers_trusted = false;
+    bool numbers_ever_trusted = false;
+    std::uint64_t numbered_steps = 0;
+    std::uint64_t unmatched_steps = 0;
+};
+
+// A place where a radio's stream departs from wall time, as the source found it.
+struct RadioGap {
+    StreamGap gap;          // at_sample: the stream's sample index, filler counted
+    double stream_s = 0.0;  // at_sample / the sample rate, s
+    std::optional<std::int64_t> utc_unix_ms;  // the stream's start (IqSource::start_unix_ms) plus stream_s, if known
 };
 
 // The controls of a live radio that do not end the stream. A radio can only receive: nothing here or anywhere else in this
@@ -65,6 +85,10 @@ public:
     // Throws std::invalid_argument out of range, std::runtime_error if the radio refuses.
     virtual void set_gain(int if_gain_reduction_db, int lna_state) = 0;
     virtual RadioStatus radio_status() const = 0;
+    // The gaps, resets and renumberings found so far, in stream order: the first kMaxRadioGapsKept (the counts in RadioStatus
+    // go on past it).
+    virtual std::vector<RadioGap> radio_gaps() const { return {}; }
+    static constexpr std::size_t kMaxRadioGapsKept = 10000;  // heuristic: about 0.4 MB
 };
 
 struct IqRead {

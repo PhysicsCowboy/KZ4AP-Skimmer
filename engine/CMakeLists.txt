@@ -73,6 +73,7 @@ add_library(kz4ap_engine_core OBJECT
   src/segmental_decoder.cpp
   src/worker_pool.cpp
   src/iq_recorder.cpp
+  src/sample_numbering.cpp
   src/sdrplay_source.cpp
   src/segmental/error_sign.cpp
   src/segmental/evidence.cpp
@@ -157,6 +158,7 @@ add_executable(kz4ap_engine_tests
   tests/callsign_test.cpp
   tests/worker_pool_test.cpp
   tests/iq_recorder_test.cpp
+  tests/sample_numbering_test.cpp
   tests/live_start_test.cpp
   tests/matched_front_end_test.cpp
   tests/frequency_tracker_test.cpp

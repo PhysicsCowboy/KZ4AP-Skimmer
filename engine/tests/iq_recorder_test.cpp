@@ -6,6 +6,7 @@
 #include "kz4ap/iq_ring.hpp"
 #include "kz4ap/sdrplay_source.hpp"
 #include "kz4ap/signal_detector.hpp"
+#include "kz4ap/utc_time.hpp"
 #include "kz4ap/wav_reader.hpp"
 
 #include "temp_dir.hpp"
@@ -23,6 +24,7 @@
 #include <optional>
 #include <numeric>
 #include <span>
+#include <string>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -152,7 +154,73 @@ TEST(IqRecorder, CountsWhatItsRingCouldNotHold) {
     const RecordingStatus status = recorder.status();
     EXPECT_GT(status.dropped, 0u);
     EXPECT_EQ(status.samples + status.dropped, xi.size());
+    // The sidecar lists the losses as disk rows, at the file's samples where they fall, and they add up to what was dropped.
+    EXPECT_GE(status.gaps, 1u);
+    std::ifstream sidecar(gaps_sidecar_path(path));
+    std::string line;
+    ASSERT_TRUE(std::getline(sidecar, line));
+    EXPECT_EQ(line, "kind,file_sample,file_s,samples,ms,filled,utc");
+    std::uint64_t lost = 0, rows = 0;
+    while (std::getline(sidecar, line)) {
+        ASSERT_EQ(line.rfind("disk,", 0), 0u) << line;
+        std::size_t comma = 4;
+        for (int column = 0; column < 2; ++column) comma = line.find(',', comma + 1);  // past file_sample and file_s
+        lost += std::stoull(line.substr(comma + 1));
+        ++rows;
+    }
+    EXPECT_EQ(rows, status.gaps);
+    EXPECT_EQ(lost, status.dropped);
+    sidecar.close();
     std::filesystem::remove(path);
+    std::filesystem::remove(gaps_sidecar_path(path));
+}
+
+TEST(IqRecorder, WritesTheFillerAndTheGapsSidecar) {
+    const auto path = temp_file("kz4ap_recorder_gaps.wav");
+    EXPECT_EQ(gaps_sidecar_path(path), temp_file("kz4ap_recorder_gaps.gaps.csv"));
+    constexpr int kRate = 192000;
+    std::vector<short> xi(100, 5), xq(100, -5);
+    const std::int64_t utc = unix_ms_from_civil(2026, 12, 8, 12, 0, 0, 7);
+    {
+        IqRecorder recorder(kRate);
+        recorder.start(path);
+        EXPECT_EQ(recorder.status().gaps_path, gaps_sidecar_path(path));
+        EXPECT_TRUE(std::filesystem::exists(gaps_sidecar_path(path))) << "written from the start, with no rows";
+        recorder.push(xi.data(), xq.data(), 100);
+        recorder.note_gap(StreamGap{StreamGap::Kind::Skipped, 999999, 48, true}, utc);  // at_sample: the file's, 100
+        recorder.push_zeros(48);
+        recorder.push(xi.data(), xq.data(), 100);
+        recorder.note_gap(StreamGap{StreamGap::Kind::Reset, 0, 0, false}, std::nullopt);
+        recorder.push(xi.data(), xq.data(), 10);
+        recorder.stop();
+        const RecordingStatus status = recorder.status();
+        EXPECT_EQ(status.samples, 258u);
+        EXPECT_EQ(status.filled, 48u);
+        EXPECT_EQ(status.gaps, 2u);
+        recorder.note_gap(StreamGap{}, std::nullopt);  // nothing is recording any more
+        EXPECT_EQ(recorder.status().gaps, 2u);
+    }
+    {
+        WavIqReader reader(path);
+        std::vector<Sample> samples(258);
+        ASSERT_EQ(reader.read(samples), 258u);
+        for (std::size_t i = 0; i < samples.size(); ++i) {
+            const bool zero = i >= 100 && i < 148;
+            ASSERT_EQ(samples[i], zero ? Sample{} : Sample(5 / 32768.0f, -5 / 32768.0f)) << i;
+        }
+    }
+    std::ifstream sidecar(gaps_sidecar_path(path));
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(sidecar, line);) lines.push_back(line);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_EQ(lines[0], "kind,file_sample,file_s,samples,ms,filled,utc");
+    // 100 / 192 000 s = 0.000521 s; 48 samples = 0.250 ms.
+    EXPECT_EQ(lines[1], "skipped,100,0.000521,48,0.250,1," + utc_text(utc));
+    EXPECT_EQ(lines[1].substr(lines[1].size() - 24), "2026-12-08T12:00:00.007Z");
+    EXPECT_EQ(lines[2], "reset,248,0.001292,,,0,");
+    sidecar.close();
+    std::filesystem::remove(path);
+    std::filesystem::remove(gaps_sidecar_path(path));
 }
 
 TEST(SdrplayRatePlan, GivesEachRateItsExactFactors) {

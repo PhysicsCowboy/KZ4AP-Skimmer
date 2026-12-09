@@ -481,6 +481,26 @@ file name, which this format does not otherwise hold. Center and rate are
 locked while recording, and a pipeline that falls behind ("pipeline lost"
 beside the buttons) leaves no gap in the file.
 
+The radio's driver numbers its samples, and the program checks the numbers.
+Where samples never arrived, "radio skipped N ms in K gaps" shows beside the
+buttons. A gap of up to 2 s is filled with silence (samples of exact zero),
+both in the decoding and in a recording, so the times of the text, the spots
+and the recording stay true to the clock; a longer one is counted but not
+filled ("… ms not filled"), and later times are then early by it. A recording
+gets a file beside it, the recording's name ending in `.gaps.csv` in place of
+`.wav` (band.wav: band.gaps.csv), with a line for each place it departs from
+the clock: `kind` (`skipped`: samples the radio skipped; `reset`: the radio's
+stream restarted, loss unknown; `renumbered`: the numbers jumped back, loss
+unknown; `disk`: the disk fell behind, samples missing from the file),
+`file_sample` and `file_s` (where in the file, in samples and seconds),
+`samples` and `ms` (how much is missing), `filled` (1 if silence stands in its
+place) and `utc` (when). With no gaps it holds the header line alone. With
+`--report` the same counts appear as `radio_skips`, `radio_skipped_samples`,
+`radio_filled_samples`, `radio_renumberings`, `radio_numbers_trusted` (`never`
+if the numbers never followed on, so that no gap could be found), and one
+`radio_gap:` line for each of the first 100 places, with its stream time (s),
+size (samples and ms) and UTC.
+
 ## Known limitations
 
 - The track list holds rows of data and speech signals that read as

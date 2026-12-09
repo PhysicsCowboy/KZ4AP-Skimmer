@@ -124,6 +124,8 @@ public:
     const SpotServer& spot_server() const { return *spot_server_; }
     // The receiver-audio line as shown now (refreshed about once a second).
     QString receiver_audio_status() const;
+    // The radio's line beside its buttons as shown now (gain, overload, gaps, the recording).
+    QString radio_status_text() const;
     // Opens a plain decoder's window, closed with this one (the Plain decoder... button).
     PlainWindow* open_plain_window();
     ~MainWindow() override;
