@@ -257,9 +257,9 @@ Codes read_codes_copied(const std::filesystem::path& path, WavRecordingInfo* inf
 // ---------------------------------------------------------------------------------------------------------------------
 double effective_step(const Codes& xc) {
     const CodeView x = xc.view();
-    // Heuristic (the audit's): a recording scaled up after quantization (N2GZ's "+32 dB") occupies only every q-th code; its
-    // residuals are then in steps of q codes, so the repeat search's threshold scales with q. Measured on the first 5e7
-    // samples of I (enough to fill the codes within +-1.5 rms of any of our recordings).
+    // Heuristic (the audit's): a recording scaled up after quantization (N2GZ's +32 dB re unity gain) occupies only every
+    // q-th code; its residuals are then in steps of q codes, so the repeat search's threshold scales with q. Measured on
+    // the first 5e7 samples of I (enough to fill the codes within +-1.5 rms of any of our recordings).
     const u64 m = std::min<u64>(x.n, 50'000'000);
     double ss = 0.0;
     for (u64 k = 0; k < m; ++k) ss += static_cast<double>(x.i(k)) * x.i(k);
@@ -319,19 +319,22 @@ CheapChecks cheap_checks(const Codes& xc) {
             frun = 0;
         }
     }
+    // A run reaching the file's end is a truncation (marked ends_file; not a dropout).
     if (zrun >= kMinRun) {
         c.zero_runs.push_back({zstart, zrun});
+        c.zero_runs.back().ends_file = true;
         c.zero_run_samples += zrun;
     }
     if (frun >= kMinRun) {  // Departure: the audit flushed only a trailing zero run, not a trailing frozen run
         c.frozen_runs.push_back({fstart, frun});
+        c.frozen_runs.back().ends_file = true;
         c.frozen_run_samples += frun;
     }
     // Each run's chance (the coordinating session's ruling of 2026-12-09, with p conditioned on the run's value): p = the
     // share of pairs (k - 1, k) whose sample k equals its predecessor, among the pairs whose predecessor k - 1 holds the
-    // run's (I, Q) value, about 1 s either side of the run, the run's own pairs excluded; E = N p^(L - 1), the expected
-    // number of runs of at least L samples by chance in the file's N samples (a bound: N (1 - p) p^(L - 1) for independent
-    // samples). No such pair outside the run gives p = 0 and E = 0: nothing in the neighborhood says the value occurs.
+    // run's (I, Q) value, about 1 s either side of the run, the run's own pairs excluded; E = N p^(L - 1), an upper bound
+    // on the number of runs of at least L samples expected by chance in the file's N samples (CodeRun's comment derives
+    // it). No such pair outside the run gives p = 0 and E = 0: nothing in the neighborhood says the value occurs.
     //   Why conditioned: in a quiet file the run's value is the commonest, so the share over all values understates p (white
     // noise of 0.3 codes rms per component: 0.68 over all values, 0.82 after (0, 0)) and E by orders of magnitude.
     //   Two passes, because other runs in the neighborhood bias p either way: a dropout beside it (N2GZ's fills come in
@@ -786,8 +789,8 @@ std::uint64_t injection_found_samples(const Injection& j, const std::vector<Repe
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// FT8 slot-grid timeline (ft8an.py and ft8fine.py, ported). x(t), the FT8 band's power in dB every 10 ms, is cut into
-// windows of nfold slots of P = 15 s; each window's profile (x less its median, averaged over its slots) is correlated with
+// FT8 slot-grid timeline (ft8an.py and ft8fine.py, ported). x(t), the FT8 band's power in dB re 1 FS² per bin every 10 ms,
+// is cut into windows of nfold slots of P = 15 s; each window's profile (x less its median, averaged over its slots) is correlated with
 // the template T = +1 where ((t - phi) mod 15 s) lies in [0.5, 13.14) s (an FT8 transmission starts 0.5 s into its slot and
 // lasts 12.64 s: the protocol's numbers, derived) and the rest -1, mean removed; phi_hat maximizes it on the 10 ms grid.
 // dev = phi_hat - phi_expected, wrapped to [-7.5, 7.5) s, phi_expected = (-start_utc_s) mod 15 s, is the file's time error
@@ -917,6 +920,7 @@ struct Change {
     std::size_t a = 0, b = 0;
     double lb = 0.0, la = 0.0;
     int nb = 0, na = 0;
+    std::vector<std::size_t> parts;  // q of each part, the pair (q - 1, q)
 };
 
 void place_changes(std::vector<Change>& ch, const std::vector<double>& dv, const std::vector<double>& tt, double thr,
@@ -970,6 +974,30 @@ void place_changes(std::vector<Change>& ch, const std::vector<double>& dv, const
         const std::size_t before_drop = ch.size();
         std::erase_if(ch, [&](const Change& c) { return std::fabs(c.la - c.lb) < thr || sign(c.la - c.lb) != c.sgn; });
         if (!moved && ch.size() == before_drop) break;
+    }
+    for (std::size_t k = 0; k < ch.size(); ++k) levels(k);
+    // Parts (added after the rec-check-1 re-review: two losses closer than about k windows fall in one detector run, and
+    // the fit above, one old level, one line, one new level, places a single sharp step at the larger). A part is a pair
+    // of adjacent windows (q - 1, q) whose change in the change's direction is at least the step threshold measured
+    // across both neighbors: the least of dev[j] - dev[i] over i in {q - 2, q - 1} and j in {q, q + 1}, times the sign
+    // (so one garbled window, or the second window after a sharp step, is not a part). Parts are looked for where the
+    // place was fitted (the detector's run, widened by 3 and 2 windows, inside the neighbors); the span is widened to
+    // cover every part, and the levels, so the size, are measured outside it again.
+    for (std::size_t k = 0; k < ch.size(); ++k) {
+        Change& c = ch[k];
+        const auto [lo, hi] = bounds(k);
+        const std::size_t r0 = std::max(lo, c.q0 >= 3 ? c.q0 - 3 : 0), r1 = std::min(hi, c.q1 + 2);
+        c.parts.clear();
+        for (std::size_t q = std::max<std::size_t>(r0 + 1, 1); q <= r1; ++q) {
+            double least = std::numeric_limits<double>::infinity();
+            for (const std::size_t i : {q >= 2 && q - 2 >= lo ? q - 2 : q - 1, q - 1})
+                for (const std::size_t j : {q, q + 1 <= hi ? q + 1 : q}) least = std::min(least, (dv[j] - dv[i]) * c.sgn);
+            if (least >= thr) c.parts.push_back(q);
+        }
+        if (!c.parts.empty()) {
+            c.a = std::min(c.a, c.parts.front() - 1);
+            c.b = std::max(c.b, c.parts.back());
+        }
     }
     for (std::size_t k = 0; k < ch.size(); ++k) levels(k);
 }
@@ -1122,6 +1150,7 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
         st.from_s = tt[c.a];
         st.to_s = tt[c.b];
         st.gradual = c.b > c.a + 1;
+        for (const std::size_t q : c.parts) st.parts.push_back({tt[q - 1], tt[q], dv[q] - dv[q - 1]});
         double best = -std::numeric_limits<double>::infinity();
         for (std::size_t q = c.a + 1; q <= c.b; ++q)
             if ((dv[q] - dv[q - 1]) * c.sgn > best) {
@@ -1387,6 +1416,23 @@ ReportHints report_hints(const RunReport& r, double rate_hz, std::uint64_t sampl
     return h;
 }
 
+std::string step_text(const TimelineStep& s, const RepeatResult* repeats, double rate_hz) {
+    auto f = [](double x, int p) {
+        char b[64];
+        std::snprintf(b, sizeof b, "%.*f", p, x);
+        return std::string(b);
+    };
+    std::string t = f(s.from_s, 1) + "-" + f(s.to_s, 1) + "s" + (s.gradual ? " gradual" : "") + ":" + f(s.size_s, 3) + "s+-" +
+                    f(s.size_err_s, 3) + "s";
+    if (s.parts.size() >= 2) {
+        t += " parts";
+        for (std::size_t i = 0; i < s.parts.size(); ++i)
+            t += (i ? "/" : " ") + f(s.parts[i].from_s, 0) + "-" + f(s.parts[i].to_s, 0) + ":" + f(s.parts[i].change_s, 2);
+    }
+    if (step_uncertain(s, repeats, rate_hz)) t += " uncertain";
+    return t;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The verdict. Thresholds (heuristics, set on the audit's 47 recordings, rec-audit-1, unless stated):
 //   kLossMinS = 0.3 s: twice the largest |net change| among the 27 clean spare-radio files (0.14 s), under the smallest
@@ -1396,11 +1442,13 @@ ReportHints report_hints(const RunReport& r, double rate_hz, std::uint64_t sampl
 //     max(kLossMinS, the step threshold); between the two, or a gain of time beyond it, is unknown.
 //   kPeriodLossPpm = -5 000 ppm: a fold period that much short of 15 s is samples missing evenly (N2GZ: -56 300 ppm);
 //     far beyond a sample clock's error (the RSP1A's measured within 20 ppm) and the scan's 2 ms step (133 ppm). The period
-//     alone gives a loss only when the timeline agrees in sign (net change <= -kLossMinS), or when the loss is too fast for
-//     the timeline to see: its fold of F slots smears the pattern by |e| x F x 15 s, and at kBlindSmearS = 1.18 s, half
-//     the 2.36 s off part of an FT8 slot (15 - 12.64 s, the protocol's numbers; the half is heuristic), its windows lose
-//     their contrast and its net change is no longer a measure. Otherwise the period disagrees with the timeline (a false
-//     peak, from weak FT8 or another periodic signal, is the likelier cause): unknown.
+//     gives a loss when the loss is too fast for the timeline to see (tested first): its fold of F slots smears the pattern
+//     by |e| x F x 15 s, and at kBlindSmearS = 1.18 s, half the 2.36 s off part of an FT8 slot (15 - 12.64 s, the
+//     protocol's numbers; the half is heuristic), its windows lose their contrast and its net change is no measure. Else
+//     only when the timeline agrees in size: net change <= -kLossMinS and at least kPeriodAgreeShare = 1/2 (heuristic) of
+//     the e x span the period implies (samples missing evenly at the share e lose e x span over the timeline's span).
+//     Otherwise the period disagrees with the timeline (a false peak, from weak FT8 or another periodic signal, is the
+//     likelier cause): unknown.
 //   kClockNotePpm = 300 ppm: a fold period off by more is noted (W3OA: +500 to +1 100 ppm), not judged.
 //   Dropouts: any zero or frozen run of kMinRun samples or more that starts after the first kStartupS and that chance
 //     does not explain, fewer than kChanceMax runs of its length expected by chance in the file (the coordinating
@@ -1466,7 +1514,10 @@ Verdict judge(const CheckInputs& in) {
             std::uint64_t n_late = 0, s_late = 0, n_early = 0, s_early = 0, n_chance = 0, s_chance = 0;
             double worst = 0.0, least = std::numeric_limits<double>::infinity();
             for (const CodeRun& r : *runs) {
-                if (r.start < startup) {
+                if (r.ends_file && r.start >= startup) {
+                    add(std::string("a ") + kind + " run of " + std::to_string(r.length) + " samples ends the file, " +
+                        f(static_cast<double>(r.length) / fs * 1000.0, 1) + " ms (truncation, not a dropout)");
+                } else if (r.start < startup) {
                     ++n_early;
                     s_early += r.length;
                 } else if (!is_dropout(r, fs)) {
@@ -1506,9 +1557,19 @@ Verdict judge(const CheckInputs& in) {
             s += " on the 2-slot timeline (too little FT8 for the 8-slot one)";
         if (!in.ft8->fine.steps.empty()) {
             s += ", steps";
-            for (const TimelineStep& st : in.ft8->fine.steps)
-                s += " " + f(st.from_s, 0) + "-" + f(st.to_s, 0) + " s " + sf(st.size_s, 2) + " +- " + f(st.size_err_s, 2) + " s" +
-                     (st.gradual ? " (gradual)" : "");
+            for (const TimelineStep& st : in.ft8->fine.steps) {
+                s += " " + f(st.from_s, 0) + "-" + f(st.to_s, 0) + " s " + sf(st.size_s, 2) + " +- " + f(st.size_err_s, 2) + " s";
+                std::string marks;
+                if (st.gradual) marks = "gradual";
+                if (st.parts.size() >= 2) {
+                    marks += std::string(marks.empty() ? "" : ", ") + std::to_string(st.parts.size()) + " parts";
+                    for (std::size_t i = 0; i < st.parts.size(); ++i)
+                        marks += (i ? ", " : " ") + f(st.parts[i].from_s, 0) + "-" + f(st.parts[i].to_s, 0) + " s " +
+                                 sf(st.parts[i].change_s, 2) + " s";
+                }
+                if (step_uncertain(st, in.repeats, fs)) marks += std::string(marks.empty() ? "" : ", ") + "uncertain";
+                if (!marks.empty()) s += " (" + marks + ")";
+            }
         }
         add(s);
         if (t.total_change_s <= -thr_loss) loss = true;
@@ -1517,18 +1578,22 @@ Verdict judge(const CheckInputs& in) {
         std::string ps = "fold period " + f(in.ft8->best_period_s, 4) + " s (" + sf(ppm, 0) + " ppm re 15 s)";
         if (ppm <= kPeriodLossPpm) {
             const double smear = std::fabs(ppm) * 1e-6 * t.fold_slots * kSlotS;
-            if (t.total_change_s <= -kLossMinS) {
+            const double implied = ppm * 1e-6 * t.span_s;  // the net change samples missing evenly would give, s
+            if (smear >= kBlindSmearS) {
                 loss = true;
                 undecided = false;
-                ps += ": samples missing throughout, as the timeline's net change agrees";
-            } else if (smear >= kBlindSmearS) {
+                ps += ": samples missing throughout, too fast for the timeline to measure (its " + std::to_string(t.fold_slots) +
+                      "-slot fold smears by " + f(smear, 2) + " s, so its net change is no measure)";
+            } else if (t.total_change_s <= -kLossMinS && t.total_change_s <= kPeriodAgreeShare * implied) {
                 loss = true;
                 undecided = false;
-                ps += ": samples missing throughout, too fast for the timeline (its " + std::to_string(t.fold_slots) +
-                      "-slot fold smears by " + f(smear, 2) + " s)";
+                ps += ": samples missing throughout; the timeline's net change is " +
+                      f(100.0 * t.total_change_s / implied, 0) + " % of the " + sf(implied, 2) + " s the period implies over " +
+                      f(t.span_s, 0) + " s";
             } else {
                 if (!loss) undecided = true;
-                ps += ": disagrees with the timeline's net change (a false peak is likelier), so unknown";
+                ps += ": the timeline's net change does not show the " + sf(implied, 2) + " s the period implies over " +
+                      f(t.span_s, 0) + " s (agreement needs half of it and -0.3 s; a false peak is likelier), so unknown";
             }
         } else if (std::fabs(ppm) >= kClockNotePpm && !loss) {
             ps += ": sample clock off, or losses spread out";

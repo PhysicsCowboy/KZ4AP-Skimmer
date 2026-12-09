@@ -269,8 +269,7 @@ int main(int argc, char** argv) {
             std::string steps;
             if (chosen)
                 for (const TimelineStep& s : chosen->fine.steps)
-                    steps += (steps.empty() ? "" : ";") + f(s.from_s, 1) + "-" + f(s.to_s, 1) + "s" + (s.gradual ? " gradual" : "") + ":" +
-                             f(s.size_s, 3) + "s+-" + f(s.size_err_s, 3) + "s";
+                    steps += (steps.empty() ? "" : ";") + step_text(s, repeats_on ? &rep : nullptr, rate);
             const auto [drop_runs, drop_samples] = dropouts(cheap, rate);
             char clip_share[32];
             std::snprintf(clip_share, sizeof clip_share, "%.2e", cheap.clipped_share());
@@ -323,7 +322,7 @@ int main(int argc, char** argv) {
         // NAME.runs.csv
         {
             std::ofstream o = open_out(out_dir / fs::path(name + ".runs.csv"));
-            o << "start_s,end_s,copy_of_start_s,lag_samples,lag_s,len_samples,len_ms,gain_dB,phase_deg,conj,resid_rms_codes,"
+            o << "start_s,end_s,copy_of_start_s,lag_samples,lag_s,len_samples,len_ms,gain_dB_re_unity,phase_deg,conj,resid_rms_codes,"
                  "signal_rms_codes,rel_resid_lag_m1,rel_resid_lag_p1\n";
             for (const RepeatRun& r : rep.runs)
                 o << f(static_cast<double>(r.start) / rate, 6) << ',' << f(static_cast<double>(r.end) / rate, 6) << ','
@@ -338,7 +337,8 @@ int main(int argc, char** argv) {
             std::ofstream o = open_out(out_dir / fs::path(name + ".timeline.csv"));
             std::ofstream s = open_out(out_dir / fs::path(name + ".steps.csv"));
             o << "dial_khz,orientation,fold_slots,step_slots,t_file_s,dev_s,contrast_dB_re_off,used\n";
-            s << "dial_khz,fold_slots,t_s,size_s,size_err_s,windows_before,windows_after,from_s,to_s,gradual,local_change_s\n";
+            s << "dial_khz,fold_slots,t_s,size_s,size_err_s,windows_before,windows_after,from_s,to_s,gradual,local_change_s,"
+                 "parts,uncertain\n";
             for (const Ft8Result& r : ft8) {
                 std::vector<const Timeline*> tls{&r.coarse};
                 if (r.fine.fold_slots != r.coarse.fold_slots) tls.push_back(&r.fine);
@@ -346,17 +346,22 @@ int main(int argc, char** argv) {
                     for (const TimelineRow& w : t->rows)
                         o << f(r.dial_khz, 0) << ',' << (r.mirrored ? "mirrored" : "normal") << ',' << t->fold_slots << ',' << t->step_slots
                           << ',' << f(w.t_s, 2) << ',' << f(w.dev_s, 3) << ',' << f(w.contrast_db, 2) << ',' << (w.used ? 1 : 0) << '\n';
-                    for (const TimelineStep& st : t->steps)
+                    for (const TimelineStep& st : t->steps) {
+                        std::string parts;  // from-to:change of each part, "/" between
+                        for (const TimelineStep::Part& p : st.parts)
+                            parts += (parts.empty() ? "" : "/") + f(p.from_s, 1) + "-" + f(p.to_s, 1) + ":" + f(p.change_s, 3);
                         s << f(r.dial_khz, 0) << ',' << t->fold_slots << ',' << f(st.t_s, 1) << ',' << f(st.size_s, 3) << ','
                           << f(st.size_err_s, 3) << ',' << st.windows_before << ',' << st.windows_after << ',' << f(st.from_s, 2)
-                          << ',' << f(st.to_s, 2) << ',' << (st.gradual ? 1 : 0) << ',' << f(st.local_change_s, 3) << '\n';
+                          << ',' << f(st.to_s, 2) << ',' << (st.gradual ? 1 : 0) << ',' << f(st.local_change_s, 3) << ','
+                          << parts << ',' << (step_uncertain(st, repeats_on ? &rep : nullptr, rate) ? 1 : 0) << '\n';
+                    }
                 }
             }
         }
         // NAME.code-runs.csv
         {
             std::ofstream o = open_out(out_dir / fs::path(name + ".code-runs.csv"));
-            o << "kind,start_s,len_samples,len_ms,p_equal,chance_expected,dropout\n";
+            o << "kind,start_s,len_samples,len_ms,p_equal,chance_expected,ends_file,dropout\n";
             for (const auto& [kind, runs] : {std::pair{"zero", &cheap.zero_runs}, std::pair{"frozen", &cheap.frozen_runs}})
                 for (std::size_t i = 0; i < runs->size() && i < 5000; ++i) {
                     const CodeRun& r = (*runs)[i];
@@ -364,12 +369,12 @@ int main(int argc, char** argv) {
                     std::snprintf(chance, sizeof chance, "%.3e", r.chance_expected);
                     o << kind << ',' << f(static_cast<double>(r.start) / rate, 6) << ',' << r.length << ','
                       << f(static_cast<double>(r.length) * 1000.0 / rate, 3) << ',' << f(r.p_equal, 4) << ',' << chance << ','
-                      << (is_dropout(r, rate) ? 1 : 0) << '\n';
+                      << (r.ends_file ? 1 : 0) << ',' << (is_dropout(r, rate) ? 1 : 0) << '\n';
                 }
         }
         if (!inj.empty()) {
             std::ofstream o = open_out(out_dir / fs::path(name + ".inject.csv"));
-            o << "src,dst,len,gain_dB,phase_deg,conj,found_samples\n";
+            o << "src,dst,len,gain_dB_re_unity,phase_deg,conj,found_samples\n";
             int found = 0;
             for (const Injection& j : inj) {
                 const std::uint64_t cov = injection_found_samples(j, rep.runs);

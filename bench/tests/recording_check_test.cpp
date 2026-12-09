@@ -339,8 +339,9 @@ TEST(RecordingCheck, IgnoresRunsAtStartUpAndJudgesClippingByItsShare) {
 
 TEST(RecordingCheck, TellsChanceRunsInAQuietFileFromAZeroFill) {
     // White noise of 0.3 codes rms per component: 90.4 % of the codes are 0, so a sample after (0, 0) is (0, 0) again with
-    // p = 0.904^2 = 0.82 and runs of 16 zeros occur by chance (N p^16 (1 - p), about 2 400 in 20 s); zero fills of 400
-    // samples do not (N p^399 is about 1e-29). In a loud file, zero fills 20 ms apart (the clusters N2GZ's file shows) stay
+    // p = 0.9044^2 = 0.818 and runs of 16 zeros occur by chance (N P(v) (1 - p) p^15 with P(v) = p, about 2 300 in 20 s);
+    // zero fills of 400 samples do not (N p^399 is about 1e-29). In a loud file, zero fills 20 ms apart (the clusters
+    // N2GZ's file shows) stay
     // dropouts: each lies in the other's neighborhood, where (0, 0) otherwise never occurs, and left in it would make p 1.
     Codes x;
     x.rate_hz = kRate;
@@ -358,7 +359,7 @@ TEST(RecordingCheck, TellsChanceRunsInAQuietFileFromAZeroFill) {
     CheapChecks c = cheap_checks(x);
     ASSERT_GE(c.zero_runs.size(), 100u);  // chance runs
     for (const CodeRun& r : c.zero_runs) {
-        EXPECT_NEAR(r.p_equal, 0.82, 0.03);
+        EXPECT_NEAR(r.p_equal, 0.818, 0.015);  // pass 1 alone gives about 0.79
         EXPECT_GT(r.chance_expected, 0.01) << r.start << " " << r.length;
     }
     Verdict v = judge({&c, &searched, nullptr, &none, kRate});
@@ -375,7 +376,7 @@ TEST(RecordingCheck, TellsChanceRunsInAQuietFileFromAZeroFill) {
         if (r.length >= 400) {
             ++fills;
             EXPECT_LT(r.chance_expected, 1e-20) << r.start;
-            EXPECT_NEAR(r.p_equal, 0.82, 0.03) << r.start;
+            EXPECT_NEAR(r.p_equal, 0.818, 0.015) << r.start;
         }
     EXPECT_EQ(fills, 2);
     EXPECT_EQ(dropouts(c, kRate).first, 2u);
@@ -400,8 +401,62 @@ TEST(RecordingCheck, TellsChanceRunsInAQuietFileFromAZeroFill) {
     EXPECT_EQ(v.verdict, "dropouts (no FT8 check)") << v.evidence;
 }
 
+TEST(RecordingCheck, JudgesFrozenRunsByTheirValuesChanceAndARunEndingTheFileAsATruncation) {
+    // Quiet noise about a DC offset: I = round(0.3 n + 1), Q = round(0.3 n), so (1, 0) is the commonest value, P = 0.818,
+    // and frozen runs of it occur by chance (p = 0.818 > 0). A frozen fill of 400 samples of (1, 0) at 10 s is a dropout
+    // (N p^399 about 1e-29); 320 samples of zeros ending the file are a truncation, reported, not a dropout.
+    Codes x;
+    x.rate_hz = kRate;
+    const std::uint64_t n = 20 * 16000;
+    x.iq.resize(2 * n);
+    std::mt19937_64 rng(9);
+    for (std::uint64_t k = 0; k < n; ++k) {
+        const double r = std::sqrt(-2.0 * std::log(1.0 - uniform01(rng))), a = 2 * std::numbers::pi * uniform01(rng);
+        x.iq[2 * k] = static_cast<std::int16_t>(std::lround(0.3 * r * std::cos(a) + 1.0));
+        x.iq[2 * k + 1] = static_cast<std::int16_t>(std::lround(0.3 * r * std::sin(a)));
+    }
+    RepeatResult searched;
+    searched.searched = true;
+    const ReportHints none;
+    CheapChecks c = cheap_checks(x);
+    ASSERT_GE(c.frozen_runs.size(), 100u);  // chance runs of (1, 0)
+    for (const CodeRun& r : c.frozen_runs) {
+        EXPECT_NEAR(r.p_equal, 0.818, 0.015) << r.start;
+        EXPECT_GT(r.chance_expected, 0.01) << r.start << " " << r.length;
+    }
+    EXPECT_EQ(judge({&c, &searched, nullptr, &none, kRate}).verdict, "clean (no FT8 check)");
+    for (std::uint64_t k = 10 * 16000; k < 10 * 16000 + 400; ++k) {
+        x.iq[2 * k] = 1;
+        x.iq[2 * k + 1] = 0;
+    }
+    x.iq[2 * (10 * 16000 + 400)] = 5;  // the fill's end
+    x.iq[2 * (10 * 16000 - 1)] = 5;    // and its start
+    for (std::uint64_t k = n - 320; k < n; ++k) x.iq[2 * k] = x.iq[2 * k + 1] = 0;
+    x.iq[2 * (n - 321)] = 5;
+    c = cheap_checks(x);
+    int fills = 0;
+    for (const CodeRun& r : c.frozen_runs)
+        if (r.length >= 400) {
+            ++fills;
+            EXPECT_NEAR(r.p_equal, 0.818, 0.015);  // the fill itself left out
+            EXPECT_LT(r.chance_expected, 1e-20);
+            EXPECT_TRUE(is_dropout(r, kRate));
+        }
+    EXPECT_EQ(fills, 1);
+    ASSERT_FALSE(c.zero_runs.empty());
+    const CodeRun& tail = c.zero_runs.back();
+    EXPECT_EQ(tail.start + tail.length, n);
+    EXPECT_TRUE(tail.ends_file);
+    EXPECT_FALSE(is_dropout(tail, kRate));
+    EXPECT_EQ(dropouts(c, kRate).first, 1u);
+    const Verdict v = judge({&c, &searched, nullptr, &none, kRate});
+    EXPECT_EQ(v.verdict, "dropouts (no FT8 check)") << v.evidence;
+    EXPECT_NE(v.evidence.find("a zero run of 320 samples ends the file, 20.0 ms (truncation, not a dropout)"), std::string::npos)
+        << v.evidence;
+}
+
 TEST(RecordingCheck, FindsTheStepOfAQuantizationScaledUpAndKeepsItsThreshold) {
-    // A recording scaled up after quantization (N2GZ's +32 dB) occupies every 8th code: q_eff is 8, and a copy rounded to
+    // A recording scaled up after quantization (N2GZ's +32 dB re unity gain) occupies every 8th code: q_eff is 8, and a copy rounded to
     // codes before the scaling leaves 8 x 0.41 = 3.3 codes rms per complex sample, over the 3 codes a step of 1 accepts.
     Codes x = make_band({.seconds = 30.0});
     const std::uint64_t dst = 10 * 16000, len = 8000, lag = 50000;
@@ -477,6 +532,47 @@ TEST(RecordingCheck, MeasuresStepsLessThan300sApartEachBetweenItsNeighbors) {
     EXPECT_NEAR(s0.size_s + s1.size_s, f->coarse.total_change_s, 0.06);
 }
 
+TEST(RecordingCheck, CoversLossesLessThanAWindowRunApartWithOneSpanAndListsTheParts) {
+    // 0.8 s lost at 210 s and 3.0 s at 255 s, 45 s apart (three windows, under the detector's 5): one detector run, which
+    // the level-line-level fit alone placed at the larger loss and sized as both (the HDSDR file, 210-315 s).
+    Codes x = make_band({.seconds = 540.0});
+    delete_samples(x, 255.0, 48000);
+    delete_samples(x, 210.0, 12800);
+    const Checked c = check_ft8(x);
+    const Ft8Result* f = c.chosen();
+    ASSERT_NE(f, nullptr);
+    ASSERT_EQ(f->fine.steps.size(), 1u) << c.verdict.evidence;
+    const TimelineStep& s = f->fine.steps[0];
+    EXPECT_TRUE(s.gradual);
+    EXPECT_NEAR(s.size_s, -3.8, 0.1);
+    EXPECT_LE(s.from_s, 210.0 + 1.0);  // the span covers both losses (the second at 254.2 s once the first is deleted)
+    EXPECT_GE(s.to_s, 254.2 - 1.0);
+    ASSERT_EQ(s.parts.size(), 2u) << c.verdict.evidence;
+    EXPECT_NEAR(s.parts[0].change_s, -0.8, 0.15);  // one window pair: its scatter, not a median's
+    EXPECT_NEAR(s.parts[1].change_s, -3.0, 0.15);
+    EXPECT_LE(s.parts[0].from_s, 210.0 + 1.0);
+    EXPECT_GE(s.parts[0].to_s, 210.0 - 1.0);
+    EXPECT_LE(s.parts[1].from_s, 254.2 + 1.0);
+    EXPECT_GE(s.parts[1].to_s, 254.2 - 1.0);
+    EXPECT_NE(c.verdict.evidence.find("2 parts"), std::string::npos) << c.verdict.evidence;
+    // Over 0.75 s, so certain on its own; the register's text lists the parts.
+    EXPECT_FALSE(step_uncertain(s, &c.repeats, kRate));
+    EXPECT_NE(step_text(s, &c.repeats, kRate).find(" parts "), std::string::npos) << step_text(s, &c.repeats, kRate);
+    // A change of 0.5 s is uncertain on its own, unless a repeated run lies within 15 s of its span.
+    TimelineStep small;
+    small.from_s = 300.0;
+    small.to_s = 315.0;
+    small.size_s = -0.5;
+    RepeatResult rr;
+    rr.searched = true;
+    EXPECT_TRUE(step_uncertain(small, &rr, kRate));
+    EXPECT_NE(step_text(small, &rr, kRate).find(" uncertain"), std::string::npos);
+    rr.runs.push_back({.start = 329 * 16000, .end = 330 * 16000});
+    EXPECT_FALSE(step_uncertain(small, &rr, kRate));
+    rr.runs[0] = {.start = 331 * 16000, .end = 332 * 16000};
+    EXPECT_TRUE(step_uncertain(small, &rr, kRate));
+}
+
 TEST(RecordingCheck, ReportsAGradualChangeAsOneSpan) {
     Codes x = make_band({.seconds = 420.0});
     for (int k = 5; k >= 0; --k) delete_samples(x, 150.0 + 15.0 * k, 1600);  // 0.1 s lost each slot from 150 to 224.5 s
@@ -517,7 +613,7 @@ TEST(RecordingCheck, UnwrapsTheCoarseTimelineSlotToSlot) {
 }
 
 // A timeline result made by hand, for the verdict's rules.
-Ft8Result synthetic_ft8(double net_s, double step_threshold_s, double period_ppm, int fold_slots = 8) {
+Ft8Result synthetic_ft8(double net_s, double step_threshold_s, double period_ppm, int fold_slots = 8, double span_s = 3600.0) {
     Ft8Result r;
     r.dial_khz = 14074;
     r.coarse.fold_slots = fold_slots;
@@ -525,6 +621,7 @@ Ft8Result synthetic_ft8(double net_s, double step_threshold_s, double period_ppm
     r.coarse.used = 100;
     r.coarse.step_threshold_s = step_threshold_s;
     r.coarse.total_change_s = net_s;
+    r.coarse.span_s = span_s;
     r.fine.fold_slots = 2;
     r.best_period_s = 15.0 * (1.0 + period_ppm * 1e-6);
     return r;
@@ -538,18 +635,27 @@ TEST(RecordingCheck, JudgesTheFoldPeriodOnlyWithTheTimeline) {
     auto verdict = [&](const Ft8Result& r) { return judge({&cheap, &searched, &r, &none, kRate}); };
     // A net change of -0.4 s with a step threshold of 0.2 s: past -0.3 s, short of the -0.6 s a loss needs alone.
     EXPECT_EQ(verdict(synthetic_ft8(-0.4, 0.2, 0.0)).verdict, "unknown");
-    // A fold period 6 000 ppm short agrees in sign: the loss is decided.
-    const Verdict agree = verdict(synthetic_ft8(-0.4, 0.2, -6000.0));
+    // A fold period 6 000 ppm short implies -0.72 s over 120 s of FT8: a net change of -0.4 s agrees in size (over half),
+    // so the loss is decided.
+    const Verdict agree = verdict(synthetic_ft8(-0.4, 0.2, -6000.0, 8, 120.0));
     EXPECT_EQ(agree.verdict, "losing samples") << agree.evidence;
-    EXPECT_NE(agree.evidence.find("as the timeline's net change agrees"), std::string::npos) << agree.evidence;
+    EXPECT_NE(agree.evidence.find("net change is 56 % of the -0.72 s the period implies over 120 s"), std::string::npos)
+        << agree.evidence;
+    // The same period over 3 600 s implies -21.6 s: -0.4 s agrees in sign only, so the period is doubted: unknown.
+    const Verdict small = verdict(synthetic_ft8(-0.4, 0.2, -6000.0));
+    EXPECT_EQ(small.verdict, "unknown") << small.evidence;
+    EXPECT_NE(small.evidence.find("does not show the -21.60 s the period implies over 3600 s"), std::string::npos)
+        << small.evidence;
     // The same period with no net change disagrees with the timeline (an 8-slot fold smears it by only 0.72 s): unknown.
     const Verdict disagree = verdict(synthetic_ft8(0.0, 0.1, -6000.0));
     EXPECT_EQ(disagree.verdict, "unknown") << disagree.evidence;
-    EXPECT_NE(disagree.evidence.find("disagrees with the timeline's net change"), std::string::npos) << disagree.evidence;
-    // 60 000 ppm short smears an 8-slot fold by 7.2 s: too fast for the timeline to see, so the period decides.
-    const Verdict blind = verdict(synthetic_ft8(0.0, 0.1, -60000.0));
-    EXPECT_EQ(blind.verdict, "losing samples") << blind.evidence;
-    EXPECT_NE(blind.evidence.find("too fast for the timeline"), std::string::npos) << blind.evidence;
+    // 60 000 ppm short smears an 8-slot fold by 7.2 s: too fast for the timeline to see, so the period decides, even where
+    // the net change is large (N2GZ's case: tested first, and said so, not "agrees").
+    for (const double net : {0.0, -75.0}) {
+        const Verdict blind = verdict(synthetic_ft8(net, 0.1, -60000.0));
+        EXPECT_EQ(blind.verdict, "losing samples") << blind.evidence;
+        EXPECT_NE(blind.evidence.find("too fast for the timeline to measure"), std::string::npos) << blind.evidence;
+    }
     // A gain of time, and a net change between clean and loss, are unknown; a clean timeline is clean.
     EXPECT_EQ(verdict(synthetic_ft8(+0.5, 0.1, 0.0)).verdict, "unknown");
     EXPECT_EQ(verdict(synthetic_ft8(-0.1, 0.1, 0.0)).verdict, "clean");

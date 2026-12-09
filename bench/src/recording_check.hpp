@@ -15,6 +15,7 @@
 
 #include "kz4ap/wav_reader.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <istream>
@@ -32,7 +33,9 @@ namespace kz4ap::reccheck {
 // (docs/plans/data/recording-register.csv, column checked_by). 2: dropouts and clipping in the verdict, steps measured
 // between their neighbors, the fold-period rule checked against the timeline, the coarse timeline unwrapped slot to slot.
 // 3: a zero or frozen run is a dropout only where chance is an unlikely explanation.
-inline constexpr const char* kToolVersion = "3";
+// 4: close changes as one span with its parts, changes marked uncertain, the fold period checked in size, a run ending the
+// file a truncation.
+inline constexpr const char* kToolVersion = "4";
 
 // A read-only view of the codes: sample k's I at p[stride k], its Q at p[stride k + 1] (0 for a mono file).
 struct CodeView {
@@ -77,12 +80,15 @@ Codes read_codes_copied(const std::filesystem::path& path, WavRecordingInfo* inf
 struct CodeRun {
     std::uint64_t start = 0;   // first sample
     std::uint64_t length = 0;  // samples
-    // The run's chance: p, the share of samples whose I and Q both equal their predecessor's within about 1 s either
-    // side (the run excluded), and N p^(L - 1), the number of runs of at least its length L expected by chance in the file's
-    // N samples (derived for independent equalities; adjacent equalities in band-limited audio are correlated, so this is
-    // an estimate).
+    // The run's chance: p, the share of samples equal (I and Q both) to a predecessor that holds the run's value v, about
+    // 1 s either side, the run and the runs judged dropouts left out (two passes, cheap_checks); and E = N p^(L - 1),
+    // which bounds the number of runs of at least L samples expected by chance in the file's N samples. For a first-order
+    // Markov chain that number is N P(v) (1 - p) p^(L - 1) (a run starts where the chain enters v, at a rate P(v) (1 - p),
+    // and lasts L samples with probability p^(L - 1)); for independent samples p = P(v), giving N (1 - p) p^L. E drops
+    // the factor P(v) (1 - p) <= 1/4, which needs no estimate of P(v) and errs toward calling a run chance.
     double p_equal = 0.0;
     double chance_expected = 0.0;
+    bool ends_file = false;  // the run reaches the file's last sample: a truncation, not a dropout
 };
 
 struct CheapChecks {
@@ -116,8 +122,9 @@ inline constexpr double kClipShareMax = 1e-5;
 // of a few codes or more p^15 is negligible and every run of 16 counts; in a file this quiet (the owner's K3 audio, 0.68
 // codes rms) runs of 16 equal codes occur by chance.
 inline constexpr double kChanceMax = 0.01;
+// A run that ends the file is a truncation (a writer padding or repeating its last buffer), reported but not a dropout.
 inline bool is_dropout(const CodeRun& r, double rate_hz) {
-    return r.start >= static_cast<std::uint64_t>(kStartupS * rate_hz) && r.chance_expected < kChanceMax;
+    return r.start >= static_cast<std::uint64_t>(kStartupS * rate_hz) && !r.ends_file && r.chance_expected < kChanceMax;
 }
 
 inline std::pair<std::uint64_t, std::uint64_t> dropouts(const CheapChecks& c, double rate_hz) {
@@ -134,7 +141,8 @@ inline std::pair<std::uint64_t, std::uint64_t> dropouts(const CheapChecks& c, do
 CheapChecks cheap_checks(const Codes& x);
 
 // The effective quantization step, codes: 2R + 1 over the codes occupied in [-R, R] of I, R = 1.5 x I's rms clamped to
-// [8, 1000] codes, when fewer than R of them are occupied (a recording scaled up after quantization, N2GZ's +32 dB); else 1.
+// [8, 1000] codes, when fewer than R of them are occupied (a recording scaled up after quantization, N2GZ's +32 dB re
+// unity gain); else 1.
 double effective_step(const Codes& x);
 
 // ---- Spectra: the noise floor (for the repeat search's threshold) and the FT8 band powers.
@@ -225,9 +233,32 @@ struct TimelineStep {
     int windows_before = 0, windows_after = 0;
     double from_s = 0.0;          // the change's place: the last window at the old level, s in the file
     double to_s = 0.0;            //   and the first at the new level
-    bool gradual = false;         // windows between from_s and to_s lie between the levels (a change over several windows)
+    bool gradual = false;         // windows lie between from_s and to_s (a change over several windows, or several parts)
     double local_change_s = 0.0;  // the largest change between two adjacent windows inside [from_s, to_s], s
+    struct Part {
+        double from_s = 0.0, to_s = 0.0;  // two adjacent windows, s in the file
+        double change_s = 0.0;            // the later's dev minus the earlier's, s
+    };
+    // The pairs of adjacent windows inside the span whose change, in the change's direction and across both neighbors,
+    // reaches the step threshold (place_changes); two or more mean separate losses less than about 75 s apart.
+    std::vector<Part> parts;
 };
+
+// A change is uncertain on its own unless it is larger than kStationMixS (0.75 s, heuristic: the largest change in a
+// clean spare-radio file in the version-2 register was 0.71 s, of either sign; which stations dominate a slot moves the
+// timeline that much) or a repeated run lies within one window (15 s) of its span. Uncertain changes still add up to
+// the net change; a damaged-window cut should include them.
+inline constexpr double kStationMixS = 0.75;
+inline bool step_uncertain(const TimelineStep& s, const RepeatResult* repeats, double rate_hz) {
+    if (std::abs(s.size_s) > kStationMixS) return false;
+    if (repeats)
+        for (const RepeatRun& r : repeats->runs)
+            if (static_cast<double>(r.end) / rate_hz >= s.from_s - 15.0 && static_cast<double>(r.start) / rate_hz <= s.to_s + 15.0)
+                return false;
+    return true;
+}
+// A change as the register writes it: "from-to s[ gradual]:size s+-error s[ parts from-to:change,...][ uncertain]".
+std::string step_text(const TimelineStep& s, const RepeatResult* repeats, double rate_hz);
 
 struct Timeline {
     int fold_slots = 0, step_slots = 0;  // slots folded per window, slots between windows
@@ -315,6 +346,7 @@ inline constexpr double kLossStepFactor = 3.0;
 inline constexpr double kPeriodLossPpm = -5000.0;
 inline constexpr double kClockNotePpm = 300.0;
 inline constexpr double kBlindSmearS = 1.18;
+inline constexpr double kPeriodAgreeShare = 0.5;
 
 // The FT8 result judged: the dial whose 15 s pattern is strongest among those whose coarse or fine timeline has statistics.
 const Ft8Result* chosen_dial(const std::vector<Ft8Result>& results);
