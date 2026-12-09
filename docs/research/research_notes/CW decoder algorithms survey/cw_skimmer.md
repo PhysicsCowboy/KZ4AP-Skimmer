@@ -1,5 +1,7 @@
 # CW Skimmer and CW Skimmer Server (Afreet Software, VE3NEA): decoding and spotting
 
+[2026-12-09: some passages below were reworded for tone at the owner's request (`docs/decision-log.md`, `tone-1`); no fact, number or source changed.]
+
 Labels used on each claim: **[fact]** = stated by VE3NEA or official Afreet docs (including VE3NEA statements relayed verbatim by RBN admins); **[secondhand]** = reported by others; **[inference]** = my reasoning.
 
 Primary sources used:

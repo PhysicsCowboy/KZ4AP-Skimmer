@@ -17,7 +17,7 @@ against the numbers. Several of these were found by review but are invisible
 to the current benchmark, which only has clean, well-separated signals of
 10–30 dB SNR (500 Hz, key-down).
 
-### "Digital" cutouts heard in Listen: splices in HDSDR's recording (owner, 2026-12-09; cause found the same day)
+### "Digital" cutouts heard in Listen: splices in the HDSDR recording (owner, 2026-12-09; cause found the same day)
 
 The owner hears cutouts that sound digital, not like analog noise, while
 listening to 7018.224 kHz in his HDSDR recording of 2026-11-04 (13:56:59Z,
@@ -50,7 +50,7 @@ itself is spliced. In 77 runs (9.49 s of the 367.53 s file, 0.25 ms to
 −129.6°): at 295.1385 s, correlation 0.9999 and a residual of 1.2 codes rms
 against a signal of 104 codes rms. Splice edges fall on a 63-sample grid. About
 9 s more are missing: the onsets of the FT8 segment drift against the 15 s slot
-grid by about 9.3 s, and the auxi chunk spans 377.29 s of wall clock for
+grid by about 9.3 s, and the auxi chunk (the file's own record of its start and stop times) spans 377.29 s of wall clock for
 367.53 s of samples. Every station jumps at each splice, so elements stop or
 start mid-element (the very short elements), and each cut through a strong
 signal is a click a few kHz wide (the streaks). The signature fits a 1.032 s ring
@@ -1980,8 +1980,8 @@ purpose.
   program can one day feed the RBN. An option shows signed calls only.
 - **The known-call list.** Optional and skimmer only; the program never ships one. The user either names their own
   file or presses a button that downloads MASTER.SCP for them; the app reaches the network only then.
-- **Extras.** New features are welcome. The survey's purpose is that no feature an operator would expect of a
-  skimmer is left out.
+- **Extras.** Features CW Skimmer lacks are welcome. The survey's purpose is that nothing of CW Skimmer's that we
+  want is left out.
 - *Done in `app-modes-1` (2026-11-18):* the first three, in the app (Mode, List and Known calls on the toolbar's third row;
   `--decoder-only`, `--signed-only`).
 - **The plain decoder is its own window (owner, 2026-11-19).** "The 'decoder-only' mode is intended almost as an

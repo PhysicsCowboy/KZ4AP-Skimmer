@@ -358,7 +358,7 @@ The only transmitter-side impairments are:
   - Deep_HandKey: 0.914 / 0.412 / 0.186 / 0.082 / 0.063
   - Skim_HandKey: 0.895 / 0.429 / 0.188 / 0.091 / 0.083
 
-  At f_D = 3 Hz the two differ most. For Paddle at ρ = 50 dB the CER is
+  At f_D = 3 Hz DeepCW holds up while Skimmer does not. For Paddle at ρ = 50 dB the CER is
   0.009 for DeepCW against 0.405 for Skimmer.
 - **Caveat.** VAL cell 4's only stored run, Paddle, 24 WPM, 0.1 Hz, dated
   2024-10-27, gives CER 0.951 … 0.019. The `Deep_Paddle_wpm_24_doppl_0.1` row in AC cell 2

@@ -1,5 +1,7 @@
 # Classical (non-neural) machine decoding of Morse code: literature notes
 
+[2026-12-09: some passages below were reworded for tone at the owner's request (`docs/decision-log.md`, `tone-1`); no fact, number or source changed.]
+
 Scope: probabilistic and signal-processing approaches to automatic Morse (CW) decoding, judged for a multi-channel skimmer whose per-station input is 1500 sample/s complex baseband limited to about ±150 Hz.
 
 Labels: **[fact]** = documented fact from a primary source (or the primary source's own abstract); **[secondhand]** = reported by a secondary source, or a summary of a long scanned document that I could not check line by line; **[inference]** = my own reasoning from the cited material.

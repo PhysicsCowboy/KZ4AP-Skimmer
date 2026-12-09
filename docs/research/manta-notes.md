@@ -229,7 +229,7 @@ Most instructive, in order:
    [SOURCES.md](https://github.com/HagaleTechnologies/manta/blob/main/crates/manta-spot/data/SOURCES.md)
    for the data files' own terms): a ready spec for KZ4AP's deferred
    callsign matching [inference]. The BEACON-exemption false spots (29
-   false spots in one overnight run) are an instructive example [fact].
+   in one overnight run) are an instructive example [fact].
 7. **SoapySDR RSP1B notes:** AGC must be disabled before setting gain, and
    SoapySDRPlay3 rejects overall gain 46–48 dB on the RSP1B while the named
    IFGR/RFGR elements work

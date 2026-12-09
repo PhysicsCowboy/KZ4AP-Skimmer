@@ -211,7 +211,7 @@ All of the following is [fact] from [generate_morse_dataset.py](https://github.c
 - **"SNR":** there is no physical SNR and no bandwidth. For `difficult`, the per-sample ratio of mean key-on power to noise variance is (12² + 1.34²)/4² ≈ 9.1, or about +9.6 dB per abstract sample. It is referenced to nothing physical and is not convertible to S₅₀₀ [inference: arithmetic].
 - **Reported accuracy:** the author reported 97.64% on baseline and 26.22% on difficult for his network, in blog comments. A commenter, "londumas," reported 98.43% and 48.04% [secondhand: blog comments]. The network architectures are not described in those comments.
 
-### Code compatibility notes
+### Code defects
 
 - The generator is Python 2 code. `Codebook.values()[n]` ([L60](https://github.com/souryadey/morse-dataset/blob/da296f40eb931337612b2fc48f89e4e880ebed13/generate_morse_dataset.py#L60)) fails in Python 3, and `np.load(...).item()` ([L38](https://github.com/souryadey/morse-dataset/blob/da296f40eb931337612b2fc48f89e4e880ebed13/generate_morse_dataset.py#L38)) needs `allow_pickle=True` on numpy ≥ 1.16.3. The README nonetheless says "Python 3" [fact for the code; inference that it errors].
 - The npz files store label indices only. The index-to-character map is the iteration order of the pickled dict in whatever interpreter generated them, and it is not stored. Recovering which one-hot column is which character requires assuming that order [inference].
