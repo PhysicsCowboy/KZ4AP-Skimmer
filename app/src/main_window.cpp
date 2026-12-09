@@ -1204,6 +1204,13 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
         }
         if (std::string_view(gap_detection(r, source.sample_rate())) == "off")
             parts << tr("<b>radio sample numbers not usable; gaps not detected</b>");
+        // The callback trace (--radio-trace), only when something is wrong with it.
+        if (const std::optional<RadioTraceStatus> trace = radio->radio_trace_status()) {
+            if (!trace->error.empty())
+                parts << tr("<b>radio trace: %1; %2 rows lost</b>").arg(QString::fromStdString(trace->error)).arg(trace->lost);
+            else if (trace->lost > 0)
+                parts << tr("radio trace: %1 rows lost").arg(trace->lost);
+        }
     }
     // Receiver audio: the same watch on the sound card's deliveries (its message on the receiver-audio row, update_rx_status).
     if (rx_on_ && rx_capture_) {
@@ -2119,6 +2126,7 @@ void MainWindow::write_report(const StreamStatus& status) {
             out << "radio_trace: " << QString::fromStdWString(trace->path.wstring()) << "\n";
             out << "radio_trace_rows: " << trace->rows << "\n";
             out << "radio_trace_lost_rows: " << trace->lost << "\n";
+            out << "radio_trace_error: " << (trace->error.empty() ? QStringLiteral("none") : QString::fromStdString(trace->error)) << "\n";
         } else {
             out << "radio_trace: none\n";
         }

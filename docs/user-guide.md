@@ -498,11 +498,12 @@ the reset flag and the driver's other flags; about 0.55 GB an hour at
 192 kHz), for finding out what the numbers mean. A recording gets a file
 beside it, the recording's name ending in `.gaps.csv` in place of
 `.wav` (band.wav: band.gaps.csv), with a line for each place it departs from
-the clock: `kind` (`skipped`: samples the radio skipped; `reset`: the radio's
-stream restarted, loss unknown; `renumbered`: the numbers jumped back, loss
-unknown; `disk`: the disk fell behind, samples missing from the file),
+the clock: `kind` (`skipped`: the radio's sample numbers skipped there,
+unverified, not known to be lost samples; `reset`: the radio's stream
+restarted, loss unknown; `renumbered`: the numbers jumped back, loss unknown; `disk`: the disk fell behind, samples missing from the file),
 `file_sample` and `file_s` (where in the file, in samples and seconds),
-`samples` and `ms` (how much is missing), `filled_samples` (how many samples
+`samples` and `ms` (how much is missing: for `skipped`, how far the numbers
+jumped), `filled_samples` (how many samples
 of silence stand in its place, 0 unless filling; fewer than `samples` if the disk could not take
 them all, which a `disk` line then shows) and `utc` (when, by the computer's
 clock). With no gaps it holds the header line alone. If the radio's numbers
@@ -515,7 +516,9 @@ not filled` or `unverified, filled`), `radio_skips`,
 `radio_gap_detection` (`on`, `off` or, in the first 5 s, `pending`), and one
 `radio_gap:` line for each of the first 100 places, with its time in the
 decoder's stream (s), its size (samples and ms) and UTC; and `radio_trace`
-(the trace's file, or `none`), `radio_trace_rows` and `radio_trace_lost_rows`.
+(the trace's file, or `none`), `radio_trace_rows`, `radio_trace_lost_rows` and
+`radio_trace_error` (`none`, or what went wrong writing it, also shown beside
+the buttons).
 
 ## Known limitations
 

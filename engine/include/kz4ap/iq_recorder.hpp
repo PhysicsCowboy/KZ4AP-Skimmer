@@ -64,10 +64,11 @@ public:
 
     // The gaps' sidecar (gaps_sidecar_path), written from the recording's start and brought up to date with the header: CSV,
     // a header line and then one row per gap in the file's order, the columns
-    //   kind         gap_kind_name: skipped, reset, renumbered, disk
+    //   kind         gap_kind_name: skipped (where the radio's sample numbers skipped: unverified, not known to be lost samples;
+    //                docs/decision-log.md, 2026-12-09), reset, renumbered, disk
     //   file_sample  the file's sample index where it falls (a filled gap's first zero; a disk loss's first sample after it)
     //   file_s       file_sample / the sample rate, s, to 1 µs
-    //   samples      the samples missing; empty when unknown (reset, renumbered)
+    //   samples      the samples missing (skipped: how far the numbers jumped); empty when unknown (reset, renumbered)
     //   ms           samples / the sample rate, ms, to 1 µs; empty when unknown
     //   filled_samples  the samples of exact zeros that stand in the file in their place, as the disk took them (push_zeros): 0
     //                for any but a filled skip; fewer than `samples` if the disk refused some, which a disk row then lists

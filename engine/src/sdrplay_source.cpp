@@ -574,7 +574,7 @@ std::vector<RadioGap> SdrplaySource::radio_gaps() const {
 
 std::optional<RadioTraceStatus> SdrplaySource::radio_trace_status() const {
     if (!trace_) return std::nullopt;
-    return RadioTraceStatus{trace_->path(), trace_->rows(), trace_->lost()};
+    return RadioTraceStatus{trace_->path(), trace_->rows(), trace_->lost(), trace_->error()};
 }
 
 IqRead SdrplaySource::read(std::span<Sample> out, std::chrono::milliseconds timeout) {

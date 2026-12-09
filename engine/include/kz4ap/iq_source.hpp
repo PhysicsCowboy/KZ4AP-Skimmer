@@ -89,6 +89,7 @@ struct RadioTraceStatus {
     std::filesystem::path path;
     std::uint64_t rows = 0;
     std::uint64_t lost = 0;
+    std::string error;  // empty while the file takes every write
 };
 
 // The controls of a live radio that do not end the stream. A radio can only receive: nothing here or anywhere else in this

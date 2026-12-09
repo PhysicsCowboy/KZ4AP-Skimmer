@@ -40,13 +40,23 @@ double performance_ticks_per_s() {
 #endif
 }
 
-RadioTrace::RadioTrace(const std::filesystem::path& path) : path_(path) {
+RadioTrace::RadioTrace(const std::filesystem::path& path, std::size_t max_pending) : path_(path), max_pending_(max_pending) {
 #ifdef _WIN32
     file_ = _wfsopen(path.c_str(), L"wb", _SH_DENYWR);  // others may read it as it grows
 #else
     file_ = std::fopen(path.c_str(), "wb");
 #endif
     if (file_ == nullptr) throw std::runtime_error("cannot create the radio trace " + path.string());
+    start();
+}
+
+RadioTrace::RadioTrace(std::FILE* file, const std::filesystem::path& path, std::size_t max_pending)
+    : path_(path), file_(file), max_pending_(max_pending) {
+    if (file_ == nullptr) throw std::invalid_argument("radio trace: no file");
+    start();
+}
+
+void RadioTrace::start() {
     std::setvbuf(file_, nullptr, _IOFBF, 1 << 20);
     ticks_per_s_ = performance_ticks_per_s();
     start_ticks_ = performance_ticks();
@@ -55,9 +65,19 @@ RadioTrace::RadioTrace(const std::filesystem::path& path) : path_(path) {
                "lna_gr_db,curr_gain_db,overload\n",
                file_);
     std::fprintf(file_, "start,0.0000000,,,,,,,,%s %.0f Hz,,,,,\n", utc_text(utc).c_str(), ticks_per_s_);
-    std::fflush(file_);
-    pending_.reserve(4096);
+    if (std::fflush(file_) != 0 || std::ferror(file_)) {
+        failed_ = true;
+        std::lock_guard lock(error_mutex_);
+        error_ = "writing the radio trace failed";
+    }
+    // Both buffers whole from the start: a callback never allocates (push), and a swap keeps their capacities.
+    pending_.reserve(max_pending_);
     writer_ = std::thread([this] { write_loop(); });
+}
+
+std::string RadioTrace::error() const {
+    std::lock_guard lock(error_mutex_);
+    return error_;
 }
 
 RadioTrace::~RadioTrace() {
@@ -73,7 +93,7 @@ RadioTrace::~RadioTrace() {
 void RadioTrace::push(Row row) {
     row.ticks = performance_ticks() - start_ticks_;
     std::lock_guard lock(mutex_);
-    if (pending_.size() >= kMaxPending) {
+    if (pending_.size() >= max_pending_) {
         ++lost_pending_;
         lost_.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -119,7 +139,7 @@ void RadioTrace::update(const char* what, int tuner) {
 
 void RadioTrace::write_loop() {
     std::vector<Row> rows;
-    rows.reserve(4096);
+    rows.reserve(max_pending_);
     for (;;) {
         std::uint64_t lost = 0;
         bool stopping = false;
@@ -130,13 +150,24 @@ void RadioTrace::write_loop() {
             lost = std::exchange(lost_pending_, 0);
             stopping = stop_;
         }
-        write(rows);
-        if (lost > 0) {
-            const double t = static_cast<double>(performance_ticks() - start_ticks_) / ticks_per_s_;
-            std::fprintf(file_, "lost,%.7f,,%llu,,,,,,,,,,,\n", t, static_cast<unsigned long long>(lost));
+        // A row counts as written only once its flush succeeded; after a failure every row is lost, and nothing more is written.
+        if (!failed_) {
+            write(rows);
+            if (lost > 0) {
+                const double t = static_cast<double>(performance_ticks() - start_ticks_) / ticks_per_s_;
+                std::fprintf(file_, "lost,%.7f,,%llu,,,,,,,,,,,\n", t, static_cast<unsigned long long>(lost));
+            }
+            if (std::fflush(file_) != 0 || std::ferror(file_)) {
+                failed_ = true;
+                std::lock_guard lock(error_mutex_);
+                error_ = "writing the radio trace failed (is the disk full?)";
+            }
         }
+        if (failed_)
+            lost_.fetch_add(rows.size(), std::memory_order_relaxed);
+        else
+            rows_.fetch_add(rows.size(), std::memory_order_relaxed);
         rows.clear();
-        std::fflush(file_);
         if (stopping) return;
     }
 }
@@ -166,7 +197,6 @@ void RadioTrace::write(const std::vector<Row>& rows) {
             case Kind::Update: std::fprintf(file_, "update,%.7f,,,,,,,,%s,%d,,,,\n", t, r.name, r.tuner); break;
         }
     }
-    rows_.fetch_add(rows.size(), std::memory_order_relaxed);
 }
 
 }  // namespace kz4ap

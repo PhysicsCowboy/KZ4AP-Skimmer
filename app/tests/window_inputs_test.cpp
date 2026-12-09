@@ -378,7 +378,10 @@ public:
     }
     std::optional<RadioTraceStatus> radio_trace_status() const override {
         if (settings_.trace_path.empty()) return std::nullopt;
-        return RadioTraceStatus{settings_.trace_path, 1234, 0};
+        // A trace named full.csv stands for one whose disk filled.
+        if (settings_.trace_path.filename() == "full.csv")
+            return RadioTraceStatus{settings_.trace_path, 1200, 34, "writing the radio trace failed (is the disk full?)"};
+        return RadioTraceStatus{settings_.trace_path, 1234, 0, ""};
     }
 
 private:
@@ -453,10 +456,32 @@ TEST(WindowInputs, FillingAndTracingTheRadioAreAskedFor) {
     const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
     for (const QString& line : {QStringLiteral("radio_numbering_gaps: unverified, filled"), QStringLiteral("radio_filled_samples: 960"),
                                 QStringLiteral("radio_trace: ") + automation.radio_trace_path,
-                                QStringLiteral("radio_trace_rows: 1234"), QStringLiteral("radio_trace_lost_rows: 0"),
+                                QStringLiteral("radio_trace_rows: 1234"), QStringLiteral("radio_trace_lost_rows: 0"), QStringLiteral("radio_trace_error: none"),
                                 QStringLiteral("radio_gap: skipped stream_s 1.000000 sample 192000 samples 960 ms 5.000 filled 1 utc "
                                                "2026-12-08T06:00:01.000Z")})
         EXPECT_TRUE(lines.contains(line)) << line.toStdString();
+}
+
+// A trace that cannot be written says so in the status line and the report.
+TEST(WindowInputs, ATraceThatCannotBeWrittenIsSaid) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    Automation automation;
+    automation.report_path = dir.filePath(QStringLiteral("report.txt"));
+    automation.transport.push_back({1.5, QStringLiteral("quit")});
+    automation.radio_trace_path = dir.filePath(QStringLiteral("full.csv"));
+    StandIns ins{noise_wav(dir, 5.0), {}};
+    MainWindow skimmer("segmental", 1, automation, skimmer_startup(), ins.factory());
+    skimmer.set_radio_factory([](const SdrplaySettings& s) { return std::unique_ptr<IqSource>(std::make_unique<GappyRadio>(true, s)); });
+    ASSERT_TRUE(skimmer.start_radio());
+    const QString expected_status = QStringLiteral("radio trace: writing the radio trace failed (is the disk full?); 34 rows lost");
+    EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(expected_status); }, 5000)) << skimmer.radio_status_text().toStdString();
+    ASSERT_TRUE(spin([&] { return QFileInfo::exists(automation.report_path); }, 10000));
+    QFile file(automation.report_path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    EXPECT_TRUE(lines.contains(QStringLiteral("radio_trace_lost_rows: 34")));
+    EXPECT_TRUE(lines.contains(QStringLiteral("radio_trace_error: writing the radio trace failed (is the disk full?)")));
 }
 
 // Sample numbers that never earned trust in 5 s of samples are not silent: the status line and the report say no gap can be found.
