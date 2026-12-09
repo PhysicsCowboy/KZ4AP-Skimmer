@@ -130,16 +130,29 @@ the FT8 grid decides). The scratch `audit.cpp` becomes a bench tool for this, an
 recording's verdict goes in a register beside the test-set lists.
 
 **Flawed recordings in scores (owner, 2026-12-09: "do we want to be making
-comparisons on flawed audio?"):** no. From the next measurement, N2GZ (about 6 %
-of its samples missing throughout) and the HDSDR file leave scoring, the
-CW Skimmer comparisons included; KC2LRC-1 (undecided, at most about 0.5 s
-missing) and KC2LRC-2 (probably 1.0–1.6 s missing) stay. In our four damaged
-files the windows the FT8 timeline located are cut out of scoring, 15–45 s each,
-the uncertain ones included (for 1855Z, 315–332 s and 540–556 s, which hold both
-its drops and its spliced runs), and the rest is scored. The location is
-approximate: a loss smaller than the timeline's scatter may stay in what is
-scored. The next checkpoint reports the D1a scores with and without the change
-once, so the effect is visible; the earlier checkpoints stand as recorded.
+comparisons on flawed audio?"):** no. From the next measurement, N2GZ (about 6 % of
+its samples missing throughout) and the HDSDR file leave scoring, the CW Skimmer
+comparisons included; KC2LRC-1 (undecided, at most about 0.5 s missing) and KC2LRC-2
+(probably 1.0–1.6 s missing) stay. The D1a scores count calls per recording, not
+seconds, so in our four damaged files the cut is by call: a call is dropped from
+every count (both programs' and the reference's) only when all reports of it by both
+programs and all RBN spots of it fall inside the same widened damaged window; a call
+heard anywhere else in the file stays. The damaged windows are the ones the FT8
+timeline located, 15–45 s each, the uncertain ones included (for 1855Z, 315–332 s
+and 540–556 s, which hold both its drops and its spliced runs), each widened by 30 s
+on both sides so that a call broken by the damage and reported just after it counts
+as inside (30 s is a heuristic). The times: ours from the calls file (`first_s`,
+`last_s`, file seconds); the RBN's from its whole-second UTC less the recording's
+start (off by at most the file's loss, 2.3 s); CW Skimmer's spot lines carry only
+HHMMZ (60 s), so a report of its counts as inside when its minute overlaps the
+widened window, unless finer times are recovered (checkpoint 5's `d1a-missed.csv`
+has file seconds, `cws_t_s`, from a scratch tool not in the repository). The
+location is approximate: a loss smaller than the timeline's scatter may stay in what
+is scored. Expected effect (conjecture): a few calls at most, since the located
+damage is 0.8–2.1 s per file and most stations are heard many times; the next
+checkpoint reports how many calls each file loses, and the D1a scores with and
+without the change once, so the effect is visible; the earlier checkpoints stand as
+recorded.
 
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
