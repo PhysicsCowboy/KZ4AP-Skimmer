@@ -141,7 +141,7 @@ and the reference's; a call heard anywhere else in the file stays. The damaged
 windows are the ones the FT8 timeline located, 15–45 s each, the uncertain ones
 included (for 1855Z, 315–332 s and 540–556 s, which hold both its drops and its
 spliced runs), each widened by 30 s on both sides so that a call broken by the
-damage and reported just after it counts as inside. The location is approximate:
+damage and reported just after it counts as inside (30 s is a heuristic). The location is approximate:
 a loss smaller than the timeline's scatter may stay in what is scored. Expected
 effect: a few calls at most, since the damage is 0.8–2.3 s in an hour or more;
 the next checkpoint reports how many calls each file loses. The next checkpoint reports the D1a scores with and without the change
