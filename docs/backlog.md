@@ -17,6 +17,37 @@ against the numbers. Several of these were found by review but are invisible
 to the current benchmark, which only has clean, well-separated signals of
 10–30 dB SNR (500 Hz, key-down).
 
+### "Digital" cutouts heard in Listen: the station, or the receive chain? (owner, 2026-12-09; the owner to look tonight)
+
+The owner hears cutouts that sound digital, not like analog noise, while
+listening to 7018.224 kHz in his HDSDR recording of 2026-11-04 (13:56:59Z,
+40 m, `--mirror`). He hears them at stream 285–298 s and in his own
+Windows capture of what played, at 14, 16, 22, 24, 28, 30 and 38 s of that
+capture (it starts at stream 272.5 s). He sees them coincide with short,
+bright, narrow streaks around the followed trace. Measured (scratch,
+`build/agc-1/`, git-ignored):
+
+- The app's listening chain run offline at a fixed frequency (no sound
+  device, no real-time buffer) reproduces the capture, correlation 0.989 on
+  5 ms RMS in dBFS, cutouts included. So these were not real-time losses.
+- The AGC is not pumping: its gain stays within 51–62 dB re unity through
+  those times, and the level before the AGC falls with the heard level.
+- The level steps between consecutive key-down elements under 150 ms apart.
+  For this station the 90th percentile is 8.2 dB and the largest 26 dB.
+  For a control station at 7029.007 kHz they are 3.0 dB and 10 dB, over
+  270–320 s. Each element itself is steady: a median s.d. of 1.8 dB (the
+  control's 1.1 dB). Twelve elements are under 40 ms, against a dot of
+  about 70 ms.
+
+My first reading blamed the transmitting station (he mentions a connector
+problem in the text). The owner is not convinced: he has heard similar
+cutouts on other stations. The next step is his examples from other
+stations and recordings (recording, frequency, stream time). Then the same
+measurements on them, and a search for the signature (steady elements, steps
+between them, shortened elements) over every strong station. Anything
+common to several stations at one instant would point to the receive chain
+(the radio, HDSDR's recording, or our reading of it), not to a transmitter.
+
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
 **Status (2026-12-02, `word-gap-2`): the spaces that go out are decided again after the search, from the sender's own two gap classes
