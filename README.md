@@ -32,9 +32,9 @@ an I/Q recording or a live SDRplay radio (receive only).
   [user guide](docs/user-guide.md#receiver-audio). So far tried on one
   recording of a K3's audio.
 - **Plain decoder window** (`--plain`): for receiver audio, a small window
-  with the text of one
-  to three signals. The first follows the signal at your CW pitch as the
-  stations in a QSO take turns. A button records the receiver's audio.
+  with the text of one to three signals. The first follows the signal at your
+  CW pitch as the stations in a QSO take turns. A button records the
+  receiver's audio.
 - Playback of I/Q recordings in WAV files.
 
 ## Building
