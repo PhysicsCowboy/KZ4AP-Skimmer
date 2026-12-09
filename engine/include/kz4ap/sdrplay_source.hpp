@@ -9,6 +9,7 @@
 #include "kz4ap/iq_ring.hpp"
 #include "kz4ap/iq_source.hpp"
 #include "kz4ap/live_start.hpp"
+#include "kz4ap/sample_numbering.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -81,7 +82,9 @@ public:
     std::optional<double> center_frequency_hz() const override { return center_hz_; }
     // None until the first block with samples arrives; then the system clock's time of that block's first sample, stamped once
     // (LiveStart, live_start.hpp): late by the radio's and its driver's buffering, a few ms to a few tens of ms (a heuristic
-    // estimate). After a gap (dropped_samples, a reset, a transfer lost uncounted) a character's UTC from it is early by the gap.
+    // estimate). A skip in the API's sample numbers up to SampleNumbering::kMaxFillS is filled with zeros and keeps stream time
+    // with wall time; after any other gap (dropped_samples, a reset, a larger skip, a loss the numbers do not show) a
+    // character's UTC from it is early by the gap.
     std::optional<std::int64_t> start_unix_ms() const override { return start_.unix_ms(); }
     IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override;
     void interrupt() override { interrupted_ = true; }
@@ -96,6 +99,7 @@ public:
 
     void set_gain(int if_gain_reduction_db, int lna_state) override;
     RadioStatus radio_status() const override;
+    std::vector<RadioGap> radio_gaps() const override;
 
     // The ring, at least this, s of stream: time for a loaded pipeline to catch up before samples are lost. Heuristic. SpscRing
     // rounds its capacity up to a power of two, so at each rate the radio offers (96, 192, 384, 768 kHz) it holds 2^k samples with
@@ -104,8 +108,10 @@ public:
 
 private:
     struct Api;
-    // The API's callbacks reach these.
-    void on_samples(const short* xi, const short* xq, unsigned int count, bool reset);
+    // The API's callbacks reach these. first_number: the block's firstSampleNum, if the API gave its parameters.
+    void on_samples(const short* xi, const short* xq, unsigned int count, std::optional<std::uint32_t> first_number, bool reset);
+    // Puts `count` samples of exact zeros into the pipeline's ring and the recorder, for samples the API skipped.
+    void fill(std::uint64_t count);
     void on_overload(bool detected);
     void on_gain(double gain_db);
     void on_lost(const std::string& message);
@@ -119,7 +125,19 @@ private:
     SpscRing<Sample> ring_;
     IqRecorder recorder_;
     std::vector<Sample> convert_;  // the API thread's
+    SampleNumbering numbering_;    // the API thread's
     std::atomic<std::uint64_t> received_{0};
+    std::atomic<std::uint64_t> filled_{0};
+    std::atomic<std::uint64_t> skips_{0};
+    std::atomic<std::uint64_t> skipped_{0};
+    std::atomic<std::uint64_t> renumberings_{0};
+    std::atomic<bool> numbers_trusted_{false};
+    std::atomic<bool> numbers_ever_trusted_{false};
+    std::atomic<std::uint64_t> numbered_steps_{0};
+    std::atomic<std::uint64_t> unmatched_steps_{0};
+    // Its own lock, never mutex_: set_gain holds mutex_ across the API's Update, which may wait for the API's threads.
+    mutable std::mutex gaps_mutex_;
+    std::vector<RadioGap> gaps_;  // under gaps_mutex_, the first kMaxRadioGapsKept
     LiveStart start_;  // stamped by the API's thread
     std::atomic<std::uint64_t> dropped_{0};
     // The ring overflowed. Samples lost a few at a time, every block the pipeline reads, cut a strong station's carrier into

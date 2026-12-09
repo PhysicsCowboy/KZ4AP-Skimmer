@@ -1,6 +1,7 @@
 #include "kz4ap/segmental/evidence.hpp"
 
 #include "kz4ap/segmental/fast_math.hpp"
+#include "kz4ap/types.hpp"
 #include "kz4ap/viterbi/observation.hpp"
 
 #include <algorithm>
@@ -420,6 +421,16 @@ ChannelFloor::ChannelFloor(const SegmentalConfig& config) {
 
 double ChannelFloor::sigma2(double e_fs, double hiss_sigma2_fs2) {
     if (!on_) return hiss_sigma2_fs2;
+    // Filler (kFillRunSamples, types.hpp): from the 64th sample of e = 0 exactly in a row, no value of the floor's and no step of its
+    // clock. Every shorter run is signal.
+    if (e_fs == 0.0) {
+        if (++zero_run_ >= kFillRunSamples) {
+            zero_run_ = kFillRunSamples;  // saturates
+            return std::max(hiss_sigma2_fs2, floor_);
+        }
+    } else {
+        zero_run_ = 0;
+    }
     ++count_;
     if (count_ % stride_ == 0) ring_[written_++ % capacity_] = e_fs * e_fs;
     if (count_ % refresh_ == 0 && written_ >= minimum_) {

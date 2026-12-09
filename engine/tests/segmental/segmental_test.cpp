@@ -1377,6 +1377,28 @@ TEST(ChannelFloor, ForgetsWhatLeavesItsWindow) {
     EXPECT_NEAR(last, 4.0 * std::pow(10.0, -0.3), 0.6);
 }
 
+TEST(ChannelFloor, TakesNothingFromARunOfZerosPastItsSixtyThirdAndAllFromShorterRuns) {
+    // Noise with isolated zeros and runs of zeros up to kFillRunSamples - 1 (signal: counted and kept as any sample), then a radio's
+    // filler, 750 samples (2 s) of zeros: the floor takes the first 63 of the filler as signal, then stands as it was, and the
+    // samples after it go on as if only those 63 had been there.
+    SegmentalConfig config;
+    ChannelFloor with_fill(config), without(config);
+    std::mt19937 rng(13);
+    std::exponential_distribution<double> power(1.0 / 4.0);
+    std::vector<double> e(3000);
+    for (double& v : e) v = std::sqrt(power(rng));
+    for (std::size_t k = 100; k < 2000; k += 37) e[k] = 0.0;                  // isolated zeros
+    std::fill(e.begin() + 500, e.begin() + 500 + (kFillRunSamples - 1), 0.0);  // the longest run that is signal
+    for (std::size_t k = 0; k < 2000; ++k) EXPECT_EQ(with_fill.sigma2(e[k], 1e-6), without.sigma2(e[k], 1e-6)) << k;
+    double last = 0.0;
+    for (std::size_t k = 0; k + 1 < kFillRunSamples; ++k) {
+        last = with_fill.sigma2(0.0, 1e-6);
+        EXPECT_EQ(last, without.sigma2(0.0, 1e-6)) << k;
+    }
+    for (int k = 0; k < 750 - static_cast<int>(kFillRunSamples - 1); ++k) EXPECT_EQ(with_fill.sigma2(0.0, 1e-6), last) << k;
+    for (std::size_t k = 2000; k < e.size(); ++k) EXPECT_EQ(with_fill.sigma2(e[k], 1e-6), without.sigma2(e[k], 1e-6)) << k;
+}
+
 TEST(ChannelFloor, IsLeftOutAtAWindowOfZeroAndRefusesWhatCannotBe) {
     SegmentalConfig off;
     off.channel_floor_window_s = 0.0;

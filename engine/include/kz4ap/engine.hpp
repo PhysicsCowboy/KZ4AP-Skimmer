@@ -338,7 +338,9 @@ private:
         double envelope_noise_fs2 = -1.0;  // that envelope's hiss, the latest block's (Decoder::block_noise_fs2)
     };
 
-    void process_hop(std::span<const Sample> hop);
+    // input: hop.size() samples of the stream; the rest, finish()'s padding to a whole hop, blocked as signal (as before the fill rule).
+    void process_hop(std::span<const Sample> hop, std::size_t input);
+    void process_hop(std::span<const Sample> hop) { process_hop(hop, hop.size()); }
     void process_channel(std::uint32_t id, Channel& channel, const Channelizer::Block& block);
     // One block through the channel's cut, follower and decoder: the current block, or a past one (replay).
     DecodeUpdate decode_block(std::uint32_t id, Channel& channel, const Channelizer::Block& block, const Channelizer::Past* past);
@@ -379,6 +381,7 @@ private:
     std::complex<double> dc_ = 0.0;
     double dc_alpha_ = 0.0;
     std::vector<Sample> dc_hop_;
+    std::size_t zero_run_ = 0;  // exact 0 + 0j input samples in a row, up to the last (kFillRunSamples)
     std::vector<Sample> pending_;
     std::map<std::uint32_t, Channel> channels_;
     bool oracle_ = false;

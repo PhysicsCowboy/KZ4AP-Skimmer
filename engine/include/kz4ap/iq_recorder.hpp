@@ -4,6 +4,7 @@
 #pragma once
 
 #include "kz4ap/iq_ring.hpp"
+#include "kz4ap/sample_numbering.hpp"
 
 #include <array>
 #include <atomic>
@@ -11,8 +12,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace kz4ap {
 
@@ -24,7 +27,16 @@ struct RecordingStatus {
     std::uint64_t dropped = 0;  // lost because the disk could not keep up: a gap in time in the file
     bool full = false;          // stopped at the form's limit of 4 GiB of data
     std::string error;          // stopped by a write that failed
+    // The places the file departs from wall time (StreamGap: the radio's skips, filled or not, its resets and renumberings, the
+    // disk's losses), each a row of the sidecar at gaps_path (IqRecorder, "The gaps' sidecar").
+    std::uint64_t gaps = 0;
+    std::uint64_t filled = 0;  // samples of exact zeros put in for samples the radio skipped
+    std::filesystem::path gaps_path;
 };
+
+// The recording's sidecar of gaps for a recording at `recording`: its name with the extension ".gaps.csv" in place of its own
+// (band.wav: band.gaps.csv).
+std::filesystem::path gaps_sidecar_path(const std::filesystem::path& recording);
 
 class IqRecorder {
 public:
@@ -43,6 +55,27 @@ public:
 
     // The producer: one block, I and Q as the driver gives them, returning at once. Nothing happens unless recording.
     void push(const short* xi, const short* xq, std::size_t count);
+    // The producer: `count` samples of exact zeros, in place of samples the radio skipped (SampleNumbering), after note_gap noted
+    // that skip: its row counts the zeros the ring took (filled_samples); those it refused are a disk row after it.
+    void push_zeros(std::size_t count);
+    // The producer: a gap at the file's next sample (gap.at_sample is replaced by it), before any zeros that fill it are pushed.
+    // utc_unix_ms: wall time of that place, ms since 1970 UTC, if known. Returns at once; a mutex held only to append.
+    void note_gap(StreamGap gap, std::optional<std::int64_t> utc_unix_ms);
+
+    // The gaps' sidecar (gaps_sidecar_path), written from the recording's start and brought up to date with the header: CSV,
+    // a header line and then one row per gap in the file's order, the columns
+    //   kind         gap_kind_name: skipped, reset, renumbered, disk
+    //   file_sample  the file's sample index where it falls (a filled gap's first zero; a disk loss's first sample after it)
+    //   file_s       file_sample / the sample rate, s, to 1 µs
+    //   samples      the samples missing; empty when unknown (reset, renumbered)
+    //   ms           samples / the sample rate, ms, to 1 µs; empty when unknown
+    //   filled_samples  the samples of exact zeros that stand in the file in their place, as the disk took them (push_zeros): 0
+    //                for any but a filled skip; fewer than `samples` if the disk refused some, which a disk row then lists
+    //   utc          wall time of the place, ISO 8601 with ms: the system clock at the radio's first block (LiveStart) plus the
+    //                samples the radio made before the place over the rate; empty if unknown (a disk row)
+    // Past kMaxGapsListed rows, a last row "not_listed" gives in its samples column how many more there were. A disk loss at the
+    // same place as the one before, with no other gap between, adds to it, listed or not, and is no new gap.
+    static constexpr std::size_t kMaxGapsListed = 10000;  // heuristic: about 0.6 MB of sidecar
 
     // The most of a file's data, bytes: the form's 32-bit sizes, with room for its header.
     static constexpr std::uint64_t kMaxDataBytes = 0xFFFFFF00ull;
@@ -53,7 +86,16 @@ public:
 
 private:
     using Pair = std::array<short, 2>;
+    struct NotedGap {
+        StreamGap gap;
+        std::optional<std::int64_t> utc_unix_ms;
+        std::uint64_t filled_samples = 0;  // the zeros the ring took for it
+    };
     void write_loop(std::filesystem::path path);
+    void push_pairs(std::size_t count);  // scratch_'s first count pairs
+    void add_gap(const NotedGap& noted);
+    // Writes the sidecar whole; false if it could not.
+    bool write_gaps(const std::filesystem::path& gaps_path) const;
 
     int sample_rate_;
     SpscRing<Pair> ring_;
@@ -62,6 +104,19 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<std::uint64_t> samples_{0};
     std::atomic<std::uint64_t> dropped_{0};
+    std::atomic<std::uint64_t> accepted_{0};  // samples taken into the ring since the start: the next sample's index in the file
+    std::atomic<std::uint64_t> filled_{0};
+    mutable std::mutex gaps_mutex_;  // gaps_ and what goes with it below; never held across a wait
+    std::vector<NotedGap> gaps_;
+    std::uint64_t gaps_seen_ = 0;
+    std::uint64_t gaps_version_ = 0;  // changes with every gap noted or grown, so the writer knows to write the sidecar again
+    static constexpr std::size_t kNoRow = static_cast<std::size_t>(-1);
+    std::size_t fill_row_ = kNoRow;  // the row push_zeros fills: the last gap noted, if listed
+    // The last disk loss's place in the file, while no other gap has been noted since, and its row if listed: kept apart from the
+    // rows, so that a loss at the same place adds to it past kMaxGapsListed too.
+    std::optional<std::uint64_t> last_disk_at_;
+    std::size_t last_disk_row_ = kNoRow;
+    std::filesystem::path gaps_path_;
     std::atomic<bool> full_{false};
     mutable std::mutex mutex_;
     std::filesystem::path path_;

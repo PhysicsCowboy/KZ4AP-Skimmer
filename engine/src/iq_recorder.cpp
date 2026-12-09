@@ -1,5 +1,6 @@
 #include "kz4ap/iq_recorder.hpp"
 
+#include "kz4ap/utc_time.hpp"
 #include "kz4ap/wav_reader.hpp"
 
 #include <algorithm>
@@ -47,6 +48,12 @@ std::FILE* open_for_writing(const std::filesystem::path& path) {
 
 }  // namespace
 
+std::filesystem::path gaps_sidecar_path(const std::filesystem::path& recording) {
+    std::filesystem::path path = recording;
+    path.replace_extension(".gaps.csv");
+    return path;
+}
+
 IqRecorder::IqRecorder(int sample_rate)
     : sample_rate_(sample_rate), ring_(static_cast<std::size_t>(kRingS * sample_rate)) {
     if (sample_rate <= 0) throw std::invalid_argument("recorder: the sample rate must be positive (samples/s)");
@@ -64,10 +71,24 @@ void IqRecorder::start(const std::filesystem::path& path) {
     if (probe == nullptr) throw std::runtime_error("cannot create " + path_text(path));
     write_header(probe, sample_rate_, 0);
     std::fclose(probe);
+    const std::filesystem::path gaps_path = gaps_sidecar_path(path);
+    {
+        std::lock_guard gaps_lock(gaps_mutex_);
+        gaps_.clear();
+        gaps_seen_ = 0;
+        gaps_version_ = 0;
+        fill_row_ = kNoRow;
+        last_disk_at_.reset();
+        last_disk_row_ = kNoRow;
+        gaps_path_ = gaps_path;
+    }
+    if (!write_gaps(gaps_path)) throw std::runtime_error("cannot create " + path_text(gaps_path));
     path_ = path;
     error_.clear();
     samples_ = 0;
     dropped_ = 0;
+    accepted_ = 0;
+    filled_ = 0;
     full_ = false;
     stop_requested_ = false;
     ring_.clear();
@@ -91,6 +112,10 @@ RecordingStatus IqRecorder::status() const {
     s.dropped = dropped_.load();
     s.full = full_.load();
     s.error = error_;
+    s.filled = filled_.load();
+    std::lock_guard gaps_lock(gaps_mutex_);
+    s.gaps = gaps_seen_;
+    s.gaps_path = gaps_path_;
     return s;
 }
 
@@ -99,10 +124,100 @@ void IqRecorder::push(const short* xi, const short* xq, std::size_t count) {
     for (std::size_t done = 0; done < count;) {
         const std::size_t n = std::min(count - done, scratch_.size());
         for (std::size_t i = 0; i < n; ++i) scratch_[i] = Pair{xi[done + i], xq[done + i]};
-        const std::size_t taken = ring_.push(std::span<const Pair>(scratch_.data(), n));
-        if (taken < n) dropped_.fetch_add(n - taken, std::memory_order_relaxed);
+        push_pairs(n);
         done += n;
     }
+}
+
+void IqRecorder::push_zeros(std::size_t count) {
+    if (!accepting_.load(std::memory_order_acquire)) return;
+    scratch_.fill(Pair{0, 0});
+    for (std::size_t done = 0; done < count;) {
+        const std::size_t n = std::min(count - done, scratch_.size());
+        const std::uint64_t before = accepted_.load(std::memory_order_relaxed);
+        push_pairs(n);
+        const std::uint64_t taken = accepted_.load(std::memory_order_relaxed) - before;
+        filled_.fetch_add(taken, std::memory_order_relaxed);
+        if (taken > 0) {
+            std::lock_guard gaps_lock(gaps_mutex_);
+            if (fill_row_ != kNoRow) {
+                gaps_[fill_row_].filled_samples += taken;
+                ++gaps_version_;
+            }
+        }
+        done += n;
+    }
+}
+
+void IqRecorder::push_pairs(std::size_t count) {
+    const std::size_t taken = ring_.push(std::span<const Pair>(scratch_.data(), count));
+    accepted_.fetch_add(taken, std::memory_order_relaxed);
+    if (taken < count) {
+        dropped_.fetch_add(count - taken, std::memory_order_relaxed);
+        add_gap({StreamGap{StreamGap::Kind::Disk, accepted_.load(std::memory_order_relaxed), count - taken, false}, std::nullopt});
+    }
+}
+
+void IqRecorder::note_gap(StreamGap gap, std::optional<std::int64_t> utc_unix_ms) {
+    if (!accepting_.load(std::memory_order_acquire)) return;
+    gap.at_sample = accepted_.load(std::memory_order_relaxed);
+    add_gap({gap, utc_unix_ms});
+}
+
+void IqRecorder::add_gap(const NotedGap& noted) {
+    std::lock_guard gaps_lock(gaps_mutex_);
+    ++gaps_version_;
+    const bool listed = gaps_.size() < kMaxGapsListed;
+    if (noted.gap.kind == StreamGap::Kind::Disk) {
+        // A full ring refuses every block until the writer catches up: one loss, at one place in the file, not a row per block.
+        if (last_disk_at_ == noted.gap.at_sample) {
+            if (last_disk_row_ != kNoRow) gaps_[last_disk_row_].gap.samples += noted.gap.samples;
+            return;
+        }
+        ++gaps_seen_;
+        last_disk_at_ = noted.gap.at_sample;
+        last_disk_row_ = listed ? gaps_.size() : kNoRow;
+        if (listed) gaps_.push_back(noted);
+        return;
+    }
+    ++gaps_seen_;
+    last_disk_at_.reset();
+    last_disk_row_ = kNoRow;
+    fill_row_ = listed ? gaps_.size() : kNoRow;
+    if (listed) gaps_.push_back(noted);
+}
+
+bool IqRecorder::write_gaps(const std::filesystem::path& gaps_path) const {
+    std::vector<NotedGap> gaps;
+    std::uint64_t seen = 0;
+    {
+        std::lock_guard gaps_lock(gaps_mutex_);
+        gaps = gaps_;
+        seen = gaps_seen_;
+    }
+#if defined(_WIN32)
+    std::FILE* file = _wfsopen(gaps_path.c_str(), L"wb", _SH_DENYWR);
+#else
+    std::FILE* file = std::fopen(gaps_path.c_str(), "wb");
+#endif
+    if (file == nullptr) return false;
+    std::fputs("kind,file_sample,file_s,samples,ms,filled_samples,utc\n", file);
+    const double rate = sample_rate_;
+    for (const NotedGap& noted : gaps) {
+        const StreamGap& g = noted.gap;
+        const bool known = g.kind == StreamGap::Kind::Skipped || g.kind == StreamGap::Kind::Disk;
+        std::fprintf(file, "%s,%llu,%.6f,", gap_kind_name(g.kind), static_cast<unsigned long long>(g.at_sample),
+                     static_cast<double>(g.at_sample) / rate);
+        if (known)
+            std::fprintf(file, "%llu,%.3f,", static_cast<unsigned long long>(g.samples), static_cast<double>(g.samples) * 1000.0 / rate);
+        else
+            std::fputs(",,", file);
+        std::fprintf(file, "%llu,%s\n", static_cast<unsigned long long>(noted.filled_samples), noted.utc_unix_ms ? utc_text(*noted.utc_unix_ms).c_str() : "");
+    }
+    if (seen > gaps.size())
+        std::fprintf(file, "not_listed,,,%llu,,0,\n", static_cast<unsigned long long>(seen - gaps.size()));
+    const bool ok = std::fflush(file) == 0;
+    return std::fclose(file) == 0 && ok;
 }
 
 void IqRecorder::write_loop(std::filesystem::path path) {
@@ -122,10 +237,18 @@ void IqRecorder::write_loop(std::filesystem::path path) {
     std::uint64_t data_bytes = 0;
     std::uint64_t since_header = 0;
     const auto header_every = static_cast<std::uint64_t>(kHeaderEveryS * sample_rate_);
+    const std::filesystem::path gaps_path = gaps_sidecar_path(path);
+    std::uint64_t gaps_written = 0;  // start() wrote the sidecar with none
     const auto bring_header_up_to_date = [&] {
         write_header(file, sample_rate_, data_bytes);
         std::fseek(file, 0, SEEK_END);
         std::fflush(file);
+        std::uint64_t seen = 0;
+        {
+            std::lock_guard gaps_lock(gaps_mutex_);
+            seen = gaps_version_;
+        }
+        if (seen != gaps_written && write_gaps(gaps_path)) gaps_written = seen;
     };
     for (;;) {
         const bool stopping = stop_requested_.load();  // before the read: what came before the stop gets written

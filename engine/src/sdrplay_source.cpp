@@ -79,13 +79,15 @@ struct SdrplaySource::Api {};
 std::vector<SdrplayDevice> list_sdrplay_devices(const std::filesystem::path&) { throw std::runtime_error(kNoHeaders); }
 
 SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesystem::path&)
-    : settings_(settings), sample_rate_(settings.sample_rate), center_hz_(settings.center_hz), ring_(2), recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1) {
+    : settings_(settings), sample_rate_(settings.sample_rate), center_hz_(settings.center_hz), ring_(2), recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1),
+      numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1) {
     check_sdrplay_settings(settings);
     throw std::runtime_error(kNoHeaders);
 }
 
 SdrplaySource::~SdrplaySource() = default;
-void SdrplaySource::on_samples(const short*, const short*, unsigned int, bool) {}
+void SdrplaySource::on_samples(const short*, const short*, unsigned int, std::optional<std::uint32_t>, bool) {}
+void SdrplaySource::fill(std::uint64_t) {}
 void SdrplaySource::on_overload(bool) {}
 void SdrplaySource::on_gain(double) {}
 void SdrplaySource::on_lost(const std::string&) {}
@@ -297,8 +299,10 @@ struct SdrplaySource::Api : ApiLibrary {
 
 // The API calls these on its own threads, with the source as the context.
 struct SdrplayCallbacks {
-    static void stream(short* xi, short* xq, sdrplay_api_StreamCbParamsT*, unsigned int count, unsigned int reset, void* context) {
-        static_cast<SdrplaySource*>(context)->on_samples(xi, xq, count, reset != 0);
+    static void stream(short* xi, short* xq, sdrplay_api_StreamCbParamsT* params, unsigned int count, unsigned int reset, void* context) {
+        const std::optional<std::uint32_t> first =
+            params != nullptr ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(params->firstSampleNum)) : std::nullopt;
+        static_cast<SdrplaySource*>(context)->on_samples(xi, xq, count, first, reset != 0);
     }
     static void stream_b(short*, short*, sdrplay_api_StreamCbParamsT*, unsigned int, unsigned int, void*) {}
     static void event(sdrplay_api_EventT id, sdrplay_api_TunerSelectT tuner, sdrplay_api_EventParamsT* params, void* context) {
@@ -325,6 +329,7 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
       center_hz_(settings.center_hz),
       ring_(static_cast<std::size_t>(kRingS * (settings.sample_rate > 0 ? settings.sample_rate : 1))),
       recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1),
+      numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1),
       api_(std::make_unique<Api>()) {
     check_sdrplay_settings(settings);
     const SdrplayRatePlan plan = *sdrplay_rate_plan(settings.sample_rate);
@@ -401,9 +406,41 @@ SdrplaySource::~SdrplaySource() {
     api_.reset();
 }
 
-void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int count, bool reset) {
+void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int count, std::optional<std::uint32_t> first_number,
+                               bool reset) {
     // The API sets reset on its first block as well: only a later one is a restart of the stream.
     if (reset && received_.load(std::memory_order_relaxed) > 0) resets_.fetch_add(1, std::memory_order_relaxed);
+    if (first_number) {
+        // The stream's index of this block's first sample, the filler before it counted: its time is that over the rate.
+        const std::uint64_t at = received_.load(std::memory_order_relaxed) + filled_.load(std::memory_order_relaxed);
+        const std::uint64_t zeros = numbering_.on_block(*first_number, count, reset, at);
+        numbers_trusted_.store(numbering_.trusted(), std::memory_order_relaxed);
+        numbers_ever_trusted_.store(numbering_.ever_trusted(), std::memory_order_relaxed);
+        numbered_steps_.store(numbering_.steps_checked(), std::memory_order_relaxed);
+        unmatched_steps_.store(numbering_.steps_unmatched(), std::memory_order_relaxed);
+        if (const std::optional<StreamGap>& event = numbering_.event()) {
+            // Where the decoder meets it: its stream time counts the samples it was given (StreamRunner), so the ones the ring
+            // has dropped by now are not counted. Its UTC is the wall clock's: from every sample the radio made, filler included.
+            const std::uint64_t dropped = dropped_.load(std::memory_order_relaxed);
+            RadioGap gap{*event, 0.0, std::nullopt};
+            gap.gap.at_sample = at > dropped ? at - dropped : 0;
+            gap.stream_s = static_cast<double>(gap.gap.at_sample) / sample_rate_;
+            if (const std::optional<std::int64_t> start = start_.unix_ms())
+                gap.utc_unix_ms = *start + static_cast<std::int64_t>(std::llround(static_cast<double>(at) * 1000.0 / sample_rate_));
+            if (event->kind == StreamGap::Kind::Skipped) {
+                skips_.fetch_add(1, std::memory_order_relaxed);
+                skipped_.fetch_add(event->samples, std::memory_order_relaxed);
+            } else if (event->kind == StreamGap::Kind::Renumbered) {
+                renumberings_.fetch_add(1, std::memory_order_relaxed);
+            }
+            {
+                std::lock_guard lock(gaps_mutex_);
+                if (gaps_.size() < kMaxRadioGapsKept) gaps_.push_back(gap);
+            }
+            recorder_.note_gap(*event, gap.utc_unix_ms);
+        }
+        if (zeros > 0) fill(zeros);
+    }
     received_.fetch_add(count, std::memory_order_relaxed);
     // The stream's start, once: the system clock at its first block with samples, less that block's length (LiveStart).
     start_.on_block(count, sample_rate_, system_unix_ms);
@@ -415,6 +452,23 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
     if (taken < count) {
         dropped_.fetch_add(count - taken, std::memory_order_relaxed);
         overflowed_.store(true, std::memory_order_release);
+    }
+}
+
+void SdrplaySource::fill(std::uint64_t count) {
+    // Exact zeros, 0 FS: a silence of the gap's length, so that stream time stays with wall time (docs/signal-processing.md, A.9b,
+    // "Gaps in the radio's stream").
+    filled_.fetch_add(count, std::memory_order_relaxed);
+    recorder_.push_zeros(static_cast<std::size_t>(count));
+    std::fill(convert_.begin(), convert_.end(), Sample{});
+    for (std::uint64_t done = 0; done < count;) {
+        const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(count - done, convert_.size()));
+        const std::size_t taken = ring_.push(std::span<const Sample>(convert_.data(), n));
+        if (taken < n) {
+            dropped_.fetch_add(n - taken, std::memory_order_relaxed);
+            overflowed_.store(true, std::memory_order_release);
+        }
+        done += n;
     }
 }
 
@@ -459,10 +513,23 @@ RadioStatus SdrplaySource::radio_status() const {
     if (have_gain_.load()) status.gain_db = gain_db_.load();
     status.resets = resets_.load();
     status.received = received_.load();
+    status.skips = skips_.load();
+    status.skipped_samples = skipped_.load();
+    status.filled_samples = filled_.load();
+    status.renumberings = renumberings_.load();
+    status.numbers_trusted = numbers_trusted_.load();
+    status.numbers_ever_trusted = numbers_ever_trusted_.load();
+    status.numbered_steps = numbered_steps_.load();
+    status.unmatched_steps = unmatched_steps_.load();
     std::lock_guard lock(mutex_);
     status.if_gain_reduction_db = settings_.if_gain_reduction_db;
     status.lna_state = settings_.lna_state;
     return status;
+}
+
+std::vector<RadioGap> SdrplaySource::radio_gaps() const {
+    std::lock_guard lock(gaps_mutex_);
+    return gaps_;
 }
 
 IqRead SdrplaySource::read(std::span<Sample> out, std::chrono::milliseconds timeout) {

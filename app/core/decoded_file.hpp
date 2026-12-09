@@ -29,7 +29,8 @@ struct DecodedFileInfo {
     double stream_s = 0;  // the stream's time when the file is written, s: the end of a row still live
     // The system clock when the file is written, ms since 1970 UTC: "written_utc". For a live stream,
     // (written_utc − stream_start_utc) − stream_s is the stream's total lag behind the clock at writing: the samples lost or
-    // never counted (a radio's reset, a USB transfer lost uncounted), the backlog not yet decoded, and the sample clock's drift
+    // never counted (a radio's reset, a skip in its sample numbers over 2 s, a loss they do not show: the skips up to 2 s are
+    // filled, SampleNumbering), the backlog not yet decoded, and the sample clock's drift
     // against the system clock (about 1.8 ms per hour at 0.5 ppm, an estimate), less the start's own lateness (its buffering).
     std::int64_t written_unix_ms = 0;
     // Samples the pipeline lost, as the report's pipeline_lost_samples (a gap in stream time each): "lost_samples".

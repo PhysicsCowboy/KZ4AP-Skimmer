@@ -73,6 +73,7 @@ add_library(kz4ap_engine_core OBJECT
   src/segmental_decoder.cpp
   src/worker_pool.cpp
   src/iq_recorder.cpp
+  src/sample_numbering.cpp
   src/sdrplay_source.cpp
   src/segmental/error_sign.cpp
   src/segmental/evidence.cpp
@@ -157,6 +158,8 @@ add_executable(kz4ap_engine_tests
   tests/callsign_test.cpp
   tests/worker_pool_test.cpp
   tests/iq_recorder_test.cpp
+  tests/sample_numbering_test.cpp
+  tests/gap_fill_test.cpp
   tests/live_start_test.cpp
   tests/matched_front_end_test.cpp
   tests/frequency_tracker_test.cpp
@@ -180,6 +183,10 @@ set_tests_properties(SpotSnr.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMEN
 # a receiver-audio WAV for its whole-pipeline part. Labeled measurement (without KZ4AP_MEASUREMENT the test skips).
 add_test(NAME ReceiverAudioCpu.Measurement COMMAND kz4ap_engine_tests --gtest_filter=ReceiverAudioCpu.MsPerSecondOfStream)
 set_tests_properties(ReceiverAudioCpu.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMENT=1 LABELS measurement)
+# A gap in a radio's stream filled with zeros or spliced out, scored in the 5 s after it (docs/signal-processing.md, A.9b, "Gaps in
+# the radio's stream"), printed. Labeled measurement (without KZ4AP_MEASUREMENT the test skips).
+add_test(NAME GapFill.Measurement COMMAND kz4ap_engine_tests --gtest_filter=GapFill.Measurement)
+set_tests_properties(GapFill.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMENT=1 LABELS measurement)
 
 # SdrplaySource against a stand-in for the API's library: where the API's headers are, on Windows, with no service or radio
 # needed.

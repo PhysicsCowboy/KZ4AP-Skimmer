@@ -311,8 +311,9 @@ void Engine::process(std::span<const Sample> samples) {
 
 void Engine::finish() {
     if (!pending_.empty()) {
+        const std::size_t input = pending_.size();
         pending_.resize(static_cast<std::size_t>(hop_), Sample{});
-        process_hop(pending_);
+        process_hop(pending_, input);
         pending_.clear();
     }
     for (auto& [id, channel] : channels_) {
@@ -326,7 +327,7 @@ void Engine::finish() {
     }
 }
 
-void Engine::process_hop(std::span<const Sample> hop) {
+void Engine::process_hop(std::span<const Sample> hop, std::size_t input) {
     double mark = thread_cpu_precise_seconds();
     // Seconds since the last call, added to one stage's total.
     const auto lap = [&mark](double& stage_s) {
@@ -339,6 +340,18 @@ void Engine::process_hop(std::span<const Sample> hop) {
         // as a carrier at 0 Hz for about dc_block_s, about 21 dB below a station of +10 dB S500 at 48 kHz.)
         dc_hop_.resize(hop.size());
         for (std::size_t i = 0; i < hop.size(); ++i) {
+            // Filler (kFillRunSamples, types.hpp): from the 64th exact 0 + 0j in a row, a sample passes as 0 and leaves the average
+            // alone, so that the spectrum, the hiss estimate and the channels see exact zeros there. Every shorter run is signal. finish()'s
+            // padding to a whole hop (from `input` on) is blocked as any sample, as before the rule.
+            if (hop[i] == Sample{} && i < input) {
+                if (++zero_run_ >= kFillRunSamples) {
+                    zero_run_ = kFillRunSamples;  // saturates
+                    dc_hop_[i] = Sample{};
+                    continue;
+                }
+            } else {
+                zero_run_ = 0;
+            }
             const std::complex<double> x(hop[i]);
             dc_ += dc_alpha_ * (x - dc_);
             dc_hop_[i] = Sample(static_cast<float>(x.real() - dc_.real()), static_cast<float>(x.imag() - dc_.imag()));

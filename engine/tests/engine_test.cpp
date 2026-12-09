@@ -1,4 +1,5 @@
-﻿#include "kz4ap/engine.hpp"
+﻿#include "kz4ap/decoder_name.hpp"
+#include "kz4ap/engine.hpp"
 
 #include "test_signals.hpp"
 
@@ -1063,6 +1064,99 @@ TEST(EngineDetector, TheDcBlockerTakesARadiosOffsetOut) {
     engine.finish();
     ASSERT_GT(dc_db.size(), 100u);
     EXPECT_LT(dc_db.back(), dc_db.front() - 25.0f);
+}
+
+TEST(EngineDetector, TheDcBlockerPassesExactZerosAsMissingData) {
+    // 0.05 FS of DC in noise, then 1 s of exact zeros (a radio's filler, A.9b): past the blocker the zeros stay exact, so the band's
+    // frames inside the gap read 1e-20 FS^2 (the analyzer's floor, -200 dBFS) in every bin, the 0 Hz bin too. Without the rule the
+    // blocker's output there is minus its average, about 0.05 FS at 0 Hz.
+    EventBus bus;
+    std::vector<float> loudest_db;
+    bus.subscribe([&](const Event& e) {
+        if (const auto* f = std::get_if<SpectrumFrame>(&e))
+            loudest_db.push_back(*std::max_element(f->power_db.begin(), f->power_db.end()));
+    });
+    EngineConfig config = matched_config(48000);
+    config.dc_block_s = 2.0;
+    Engine engine(config, bus);
+    std::vector<Sample> x = test::keyed_signal("E", 25.0, 48000.0, 8.0, 3000.0, 0.0, kNoiseSigma, 11);
+    for (Sample& s : x) s += Sample(0.04f, -0.03f);
+    std::fill(x.begin() + 4 * 48000, x.begin() + 5 * 48000, Sample{});
+    engine.process(x);
+    engine.finish();
+    ASSERT_GT(loudest_db.size(), 100u);
+    EXPECT_LT(*std::min_element(loudest_db.begin(), loudest_db.end()), -199.0f);
+}
+
+TEST(EngineDetector, TheDcBlockerTakesShorterRunsOfZerosAsSignal) {
+    // Isolated exact zeros (a 16-bit recording holds them in quantity) and runs up to kFillRunSamples - 1: the blocker treats them
+    // as any sample, d <- d + alpha (0 - d), y = -d. The band's spectrum is bit for bit that of the same input blocked here by that
+    // formula with the engine's blocker off.
+    std::vector<Sample> x = test::keyed_signal("E", 25.0, 48000.0, 3.0, 3000.0, 0.0, kNoiseSigma, 12);
+    x.resize(35 * 4096);  // whole hops: finish()'s padding, blocked as signal, has no counterpart in the input blocked here
+    for (Sample& s : x) s += Sample(0.04f, -0.03f);
+    for (std::size_t n = 1000; n < x.size(); n += 97) x[n] = Sample{};
+    for (std::size_t start : {20000u, 70000u, 120000u})
+        std::fill(x.begin() + static_cast<std::ptrdiff_t>(start), x.begin() + static_cast<std::ptrdiff_t>(start + kFillRunSamples - 1),
+                  Sample{});
+    const auto frames_of = [](const EngineConfig& config, const std::vector<Sample>& input) {
+        EventBus bus;
+        std::vector<std::vector<float>> frames;
+        bus.subscribe([&](const Event& e) {
+            if (const auto* f = std::get_if<SpectrumFrame>(&e)) frames.push_back(f->power_db);
+        });
+        Engine engine(config, bus);
+        engine.process(input);
+        engine.finish();
+        return frames;
+    };
+    EngineConfig on = matched_config(48000);
+    on.dc_block_s = 2.0;
+    EngineConfig off = on;
+    off.dc_block_s = 0.0;
+    const double alpha = 1.0 - std::exp(-1.0 / (on.dc_block_s * 48000.0));
+    std::vector<Sample> blocked(x.size());
+    std::complex<double> d = 0.0;
+    for (std::size_t n = 0; n < x.size(); ++n) {
+        const std::complex<double> v(x[n]);
+        d += alpha * (v - d);
+        blocked[n] = Sample(static_cast<float>(v.real() - d.real()), static_cast<float>(v.imag() - d.imag()));
+    }
+    const auto got = frames_of(on, x);
+    const auto want = frames_of(off, blocked);
+    ASSERT_GT(got.size(), 50u);
+    ASSERT_EQ(got.size(), want.size());
+    for (std::size_t f = 0; f < got.size(); ++f) {
+        ASSERT_EQ(got[f].size(), want[f].size());
+        for (std::size_t k = 0; k < got[f].size(); ++k) ASSERT_EQ(got[f][k], want[f][k]) << "frame " << f << ", bin " << k;
+    }
+}
+
+TEST(EngineDetector, OnTheAppsPathAFillersChannelIsExactZeros) {
+    // Whether ChannelFloor can see e = 0 at all: the segmental path (the app's), a station at 3 kHz with a radio's filler of 2 s of
+    // exact zeros in it. The channel's stream (the decoder's input, before its FIR front filter) holds a run of exact zeros long
+    // enough that the front filter's output, read every 4th sample, is exactly 0 for kFillRunSamples envelope samples and more:
+    // 4 (kFillRunSamples - 1) + the taps, under 400 channel samples at any of segmental's filter widths (derived; 1 000 asked).
+    std::vector<Sample> x = test::keyed_signal("TEST TEST TEST", 20.0, 48000.0, 10.0, 3000.0, amplitude_48k(25.0), kNoiseSigma, 14);
+    for (Sample& s : x) s += Sample(0.014f, -0.014f);
+    std::fill(x.begin() + 4 * 48000, x.begin() + 6 * 48000, Sample{});
+    EventBus bus;
+    EngineConfig config = engine_config_for_decoder("segmental");
+    config.sample_rate = 48000;
+    Engine engine(config, bus);
+    std::map<std::uint32_t, std::size_t> run, longest;
+    engine.set_channel_tap([&](const ChannelBlock& b) {
+        for (const Sample& s : b.samples) {
+            run[b.track_id] = s == Sample{} ? run[b.track_id] + 1 : 0;
+            longest[b.track_id] = std::max(longest[b.track_id], run[b.track_id]);
+        }
+    });
+    engine.process(x);
+    engine.finish();
+    ASSERT_FALSE(longest.empty());
+    std::size_t most = 0;
+    for (const auto& [id, n] : longest) most = std::max(most, n);
+    EXPECT_GE(most, 1000u) << "the longest run of exact zeros in a channel, channel samples at " << engine.channel_rate() << " /s";
 }
 
 TEST(EngineDetector, AStrongFastStationMakesOneTrackNotOneForEachSideband) {

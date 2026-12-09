@@ -481,6 +481,31 @@ file name, which this format does not otherwise hold. Center and rate are
 locked while recording, and a pipeline that falls behind ("pipeline lost"
 beside the buttons) leaves no gap in the file.
 
+The radio's driver numbers its samples, and the program checks the numbers.
+Where samples never arrived, "radio skipped N ms in K gaps" shows beside the
+buttons. A gap of up to 2 s is filled with silence (samples of exact zero),
+both in the decoding and in a recording, so the times of the text, the spots
+and the recording stay true to the clock; a longer one is counted but not
+filled ("… ms not filled"), and later times are then early by it. A recording
+gets a file beside it, the recording's name ending in `.gaps.csv` in place of
+`.wav` (band.wav: band.gaps.csv), with a line for each place it departs from
+the clock: `kind` (`skipped`: samples the radio skipped; `reset`: the radio's
+stream restarted, loss unknown; `renumbered`: the numbers jumped back, loss
+unknown; `disk`: the disk fell behind, samples missing from the file),
+`file_sample` and `file_s` (where in the file, in samples and seconds),
+`samples` and `ms` (how much is missing), `filled_samples` (how many samples
+of silence stand in its place; fewer than `samples` if the disk could not take
+them all, which a `disk` line then shows) and `utc` (when, by the computer's
+clock). With no gaps it holds the header line alone. If the radio's numbers
+never follow on within 5 s of starting, "radio sample numbers not usable; gaps
+not detected" shows beside the buttons: no gap can then be found or filled.
+With `--report` the same counts appear as `radio_skips`,
+`radio_skipped_samples`, `radio_filled_samples`, `radio_renumberings`,
+`radio_numbers_trusted` (`never` if the numbers never followed on),
+`radio_gap_detection` (`on`, `off` or, in the first 5 s, `pending`), and one
+`radio_gap:` line for each of the first 100 places, with its time in the
+decoder's stream (s), its size (samples and ms) and UTC.
+
 ## Known limitations
 
 - The track list holds rows of data and speech signals that read as

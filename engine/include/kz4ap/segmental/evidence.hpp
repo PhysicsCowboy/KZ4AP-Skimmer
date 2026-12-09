@@ -296,6 +296,7 @@ public:
     // Throws std::invalid_argument for a setting outside its range, a stride or a refresh that is not a whole number of samples.
     explicit ChannelFloor(const SegmentalConfig& config);
     // One envelope sample, e_fs, FS; hiss_sigma2_fs2, the hiss at the front filter's output, FS^2. What the sample's noise is: FS^2.
+    // From the kFillRunSamples-th sample of a run of e = 0 exactly on (filler, types.hpp), a sample is neither kept nor counted.
     double sigma2(double e_fs, double hiss_sigma2_fs2);
 
 private:
@@ -310,6 +311,7 @@ private:
     std::size_t written_ = 0;
     std::int64_t count_ = 0;  // samples
     double floor_ = 0.0;      // FS^2; 0 until it is used
+    std::size_t zero_run_ = 0;  // samples of e = 0 exactly in a row, up to kFillRunSamples
 };
 
 // The channel's Doppler spread from the widest filter's complex output (text-fast-1). A run is the samples above echo_run_db re

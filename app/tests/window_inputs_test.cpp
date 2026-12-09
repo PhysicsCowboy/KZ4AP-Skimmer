@@ -12,6 +12,7 @@
 
 #include "kz4ap/engine.hpp"
 #include "kz4ap/listen.hpp"
+#include "kz4ap/utc_time.hpp"
 #include "kz4ap/wav_reader.hpp"
 
 #include "test_signals.hpp"
@@ -333,6 +334,102 @@ TEST(WindowInputs, ASoundCardSendingOnlyZerosIsWarnedOf) {
     backend->set_zeros(false);
     EXPECT_TRUE(spin([&] { return !says("only zeros"); }, 5000)) << plain->status_text().toStdString();
     plain->close();
+}
+
+namespace {
+
+// A live radio, as StubRadio, whose sample numbers have skipped: two skips (one filled, one too long to fill) and a reset.
+class GappyRadio final : public IqSource, public RadioControl {
+public:
+    // usable: whether its sample numbers were ever trusted; it has received 6 s of samples either way.
+    explicit GappyRadio(bool usable = true) : usable_(usable) {}
+    int sample_rate() const override { return 192000; }
+    std::string description() const override { return "gappy radio"; }
+    std::optional<double> center_frequency_hz() const override { return 7030000.0; }
+    IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override {
+        if (interrupted_) return {};
+        std::this_thread::sleep_for(std::min(timeout, std::chrono::milliseconds(10)));
+        const std::size_t n = std::min<std::size_t>(out.size(), 1920);
+        std::fill_n(out.begin(), n, Sample(1e-3f, 0.0f));
+        return IqRead{n, false};
+    }
+    void interrupt() override { interrupted_ = true; }
+    RadioControl* radio() override { return this; }
+    void set_gain(int, int) override {}
+    RadioStatus radio_status() const override {
+        RadioStatus s;
+        s.resets = 1;
+        s.skips = 2;
+        s.skipped_samples = 960 + 500000;
+        s.filled_samples = 960;
+        s.numbers_trusted = s.numbers_ever_trusted = usable_;
+        s.received = 6 * 192000;
+        s.numbered_steps = 5000;
+        s.unmatched_steps = 3;
+        return s;
+    }
+    std::vector<RadioGap> radio_gaps() const override {
+        const std::int64_t start = unix_ms_from_civil(2026, 12, 8, 6, 0, 0, 0);
+        return {{{StreamGap::Kind::Skipped, 192000, 960, true}, 1.0, start + 1000},
+                {{StreamGap::Kind::Reset, 384960, 0, false}, 384960 / 192000.0, std::nullopt},
+                {{StreamGap::Kind::Skipped, 960000, 500000, false}, 5.0, start + 5000}};
+    }
+
+private:
+    bool usable_;
+    std::atomic<bool> interrupted_{false};
+};
+
+}  // namespace
+
+// The radio's skipped samples in its status line and in the report, a line for each place.
+TEST(WindowInputs, TheRadiosSkippedSamplesShowInItsStatusAndTheReport) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    Automation automation;
+    automation.report_path = dir.filePath(QStringLiteral("report.txt"));
+    automation.transport.push_back({1.5, QStringLiteral("quit")});
+    StandIns ins{noise_wav(dir, 5.0), {}};
+    MainWindow skimmer("segmental", 1, automation, skimmer_startup(), ins.factory());
+    skimmer.set_radio_factory([](const SdrplaySettings&) { return std::unique_ptr<IqSource>(std::make_unique<GappyRadio>()); });
+    ASSERT_TRUE(skimmer.start_radio());
+    const QString expected_status = QStringLiteral("radio skipped 2609.2 ms in 2 gaps, 2604.2 ms not filled");  // 500 960 and 500 000 samples
+    EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(expected_status); }, 5000)) << skimmer.radio_status_text().toStdString();
+    ASSERT_TRUE(spin([&] { return QFileInfo::exists(automation.report_path); }, 10000));
+    QFile file(automation.report_path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    for (const char* line :
+         {"radio_resets: 1", "radio_skips: 2", "radio_skipped_samples: 500960", "radio_filled_samples: 960", "radio_renumberings: 0",
+          "radio_numbers_trusted: yes", "radio_gap_detection: on", "radio_numbered_steps: 5000", "radio_unmatched_steps: 3",
+          "radio_gap: skipped stream_s 1.000000 sample 192000 samples 960 ms 5.000 filled 1 utc 2026-12-08T06:00:01.000Z",
+          "radio_gap: reset stream_s 2.005000 sample 384960 samples unknown ms unknown filled 0 utc none",
+          "radio_gap: skipped stream_s 5.000000 sample 960000 samples 500000 ms 2604.167 filled 0 utc 2026-12-08T06:00:05.000Z",
+          "recording_gaps: 0", "recording_filled_samples: 0"})
+        EXPECT_TRUE(lines.contains(QString::fromUtf8(line))) << line;
+    for (const QString& line : lines) EXPECT_FALSE(line.startsWith(QStringLiteral("radio_gaps_not_listed"))) << line.toStdString();
+    EXPECT_FALSE(skimmer.radio_status_text().contains(QStringLiteral("not usable")));
+}
+
+// Sample numbers that never earned trust in 5 s of samples are not silent: the status line and the report say no gap can be found.
+TEST(WindowInputs, UnusableSampleNumbersAreSaid) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    Automation automation;
+    automation.report_path = dir.filePath(QStringLiteral("report.txt"));
+    automation.transport.push_back({1.5, QStringLiteral("quit")});
+    StandIns ins{noise_wav(dir, 5.0), {}};
+    MainWindow skimmer("segmental", 1, automation, skimmer_startup(), ins.factory());
+    skimmer.set_radio_factory([](const SdrplaySettings&) { return std::unique_ptr<IqSource>(std::make_unique<GappyRadio>(false)); });
+    ASSERT_TRUE(skimmer.start_radio());
+    EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(QStringLiteral("radio sample numbers not usable; gaps not detected")); }, 5000))
+        << skimmer.radio_status_text().toStdString();
+    ASSERT_TRUE(spin([&] { return QFileInfo::exists(automation.report_path); }, 10000));
+    QFile file(automation.report_path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    EXPECT_TRUE(lines.contains(QStringLiteral("radio_numbers_trusted: never")));
+    EXPECT_TRUE(lines.contains(QStringLiteral("radio_gap_detection: off")));
 }
 
 int main(int argc, char** argv) {
