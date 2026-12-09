@@ -70,6 +70,48 @@ sample-count-1) loses about 1.44 s in its hour, with no repeats: check
 recordings made since sample-count-3 the same way, as an independent test of
 the clock check.
 
+**Recording audit (2026-12-09, scratch `build/rec-audit-1/`, git-ignored):** every
+recording a result relied on (47) was checked by a repeat search invariant to gain
+and phase, the FT8 15 s slot grid, and the files' own clocks against their lengths.
+Measured:
+
+- **Our 20 m recording of 2026-11-18 1855Z is spliced too:** 19 runs, 1.735 s in
+  all, equal bit for bit (residual 0.00–0.01 codes rms against 100–200 codes rms)
+  to the samples exactly 193 536 samples (1.008 s) earlier, at 330.56–331.65 s and
+  554.70–555.71 s; it also lost 2.3 s net at the same two places.
+- **Three more of ours lost samples, with no repeats found:** 20 m 2026-11-17 1400Z
+  (1.79 s), 40 m 2026-11-17 1230Z (1.47 s), 80 m 2026-11-17 1013Z (0.79 s). In all
+  four the app counted no loss (`pipeline_lost_samples` and `recording_dropped` 0):
+  the radio never delivered these samples. The run reports already show it, as wall
+  time minus delivered samples / 192 kHz (+1.80, +2.29, +1.53, +0.82 s against
+  0.00–0.08 s in every other report).
+- **N2GZ (2017) is about 6 % short of its wall time** (FT8 period 14.155 s instead
+  of 15 s; about 105–110 s missing over 1863 s of file), while its frequency
+  offsets agree with W3OA's to a scale of 1.001: samples are missing, not a
+  mislabeled rate. KC2LRC-2 probably lost 1.0–1.6 s.
+- The rest are clean, including the held-out set, W1AW, real30, live2 and the K3
+  file.
+
+Where the fault lies (conjecture, strong): the SDRplay API's ring of 3 072 USB
+packets (1.008 s at 192 kHz). Its sample numbers jump by exactly that length
+(`docs/plans/2026-12-09-radio-numbering-trace.md`), and 1855Z now shows it
+delivering stale audio at that lag. The HDSDR splices also fall on the 63-sample
+packet grid (lag 258 048 samples at 250 kHz).
+
+What the flaws touch: the D1a comparisons at checkpoints 5 and 6 and the false-call
+ear sets A/B/C read our four damaged files, the HDSDR file, N2GZ and KC2LRC-2; both
+programs read the same files, so the parity comparison stands. Any speed statistic
+from N2GZ reads about 6 % high. N2GZ's RBN window (`d1a-windows.csv`, from the file
+length) ends about 107 s early: give it the true wall span at the next D1a
+measurement. Ear clip ear17 (20 m 1400Z, 1198–1233 s) may cross a gap of about
+0.8 s.
+
+**Next: detect repeated radio data in the app.** The clock check of sample-count-3
+counts net loss; a ring lap that delivers stale blocks in place of fresh ones keeps
+the count and goes unseen. Hash each delivered block and compare it against the
+blocks of the last 2 s (a repeat of a whole block of 63 nonzero samples is
+otherwise vanishingly unlikely); count repeats in the report and the gaps sidecar.
+
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
 **Status (2026-12-02, `word-gap-2`): the spaces that go out are decided again after the search, from the sender's own two gap classes
