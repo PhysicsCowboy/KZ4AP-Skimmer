@@ -335,9 +335,10 @@ CheapChecks cheap_checks(const Codes& xc) {
     //   Why conditioned: in a quiet file the run's value is the commonest, so the share over all values understates p (white
     // noise of 0.3 codes rms per component: 0.68 over all values, 0.82 after (0, 0)) and E by orders of magnitude.
     //   Two passes, because other runs in the neighborhood bias p either way: a dropout beside it (N2GZ's fills come in
-    // clusters 24 ms apart) makes p near 1, and leaving out the chance runs of a quiet file makes p too low (0.79 instead of
-    // 0.82 above). Pass 1 leaves out every run of kMinRun or more; pass 2 leaves out the run itself and the runs pass 1
-    // judged dropouts (E < kChanceMax), and its E is the run's.
+    // clusters with gaps of 3 to 29 ms) makes p near 1, and leaving out the chance runs of a quiet file makes p too low
+    // (0.79 instead of 0.82 above). Pass 1 leaves out every run of kMinRun or more; pass 2 leaves out the run itself and
+    // the runs pass 1 judged dropouts (E < kChanceMax), and its E is the run's. p is a one-step estimate: in band-limited
+    // audio a run that has lasted may be likelier to go on than p says, so E may be low there (a known limitation).
     //   Neighborhood, by the later sample k of each pair: zero runs, the whole 0.1 s blocks from the run's first block less
     // 10 to its last plus 10 (1 to 1.1 s either side; counted per block in the loop above); frozen runs, 1 s either side by a
     // direct scan for the run's value (frozen runs are few: a value other than (0, 0) is rarely common enough for chance

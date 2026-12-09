@@ -393,10 +393,31 @@ stated):
   0.3 s or more. *spliced, loss unknown* combines the first and this;
 - *dropouts* is added ("clean" becomes "dropouts", "losing samples" becomes
   "losing samples, dropouts") for any zero or frozen run of 16 samples or
-  more that starts after the first 0.1 s (the coordinating session's ruling
-  of 2026-12-09: a driver that fills a lost buffer with zeros loses samples
-  without moving the time; the first 0.1 s is start-up, the owner's K3 file
-  has 25 ms of such runs there);
+  more that starts after the first 0.1 s and that chance does not explain
+  (the coordinating session's rulings of 2026-12-09: a driver that fills a
+  lost buffer with zeros loses samples without moving the time; the first
+  0.1 s is start-up, the owner's K3 file has 25 ms of such runs there; in a
+  quiet file runs of 16 equal codes occur by chance). For a run of L samples
+  of value v = (I, Q), p is the share of pairs of samples (k − 1, k) with
+  sample k − 1 equal to v whose sample k equals v too, counted 1 s either
+  side of the run (1 to 1.1 s for zero runs, which are counted in 0.1 s
+  blocks); E = N p^(L − 1), N the file's samples, is the expected number of
+  runs of at least L samples by chance (an upper bound on N (1 − p) p^(L − 1)
+  for independent samples; derived). The run counts if E < 0.01
+  (heuristic). p is conditioned on v because in a quiet file v is the
+  commonest value: in white noise of 0.3 codes rms per component a sample
+  equals its predecessor 68 % of the time over all values but 82 % after
+  (0, 0). With no pair from v outside the run, p = 0 and the run counts.
+  Other runs beside it would bias p: another dropout makes it near 1 (N2GZ's
+  fills come in clusters with gaps of 3 to 29 ms, in a file where (0, 0) is
+  otherwise rare), while leaving out a quiet file's chance runs makes it too
+  low (0.79 instead of 0.82 above). So p is estimated twice: first with every run of
+  16 samples or more left out, then with only the run itself and the runs
+  the first pass counted left out; the second gives E. p is a one-step
+  (first-order) estimate: in band-limited audio, where neighboring samples
+  are correlated, a run that has lasted may be likelier to go on than p
+  says, so E may be low there (a known limitation). E and p are in
+  `NAME.code-runs.csv`;
 - *clipping* is added when more than 10⁻⁵ of the codes are at full scale
   (heuristic: about 4 clipped codes a second at 192 kHz, single impulses
   below it; the gain tests' 1 and 4 clipped codes are 2.6 × 10⁻⁷ and
@@ -416,7 +437,8 @@ numbers, including `cpu_s`; `options`, every option given that can change a
 result; `checked_by`, the tool's version), `NAME.runs.csv` (each repeat:
 start, end, lag, gain dB re unity, phase, residual and signal codes rms),
 `NAME.timeline.csv` and `NAME.steps.csv` (both folds), `NAME.code-runs.csv`
-(zero and frozen runs). Every dB column names its reference:
+(zero and frozen runs: start, length, `p_equal`, `chance_expected` and
+`dropout`, 1 if the run counts). Every dB column names its reference:
 `contrast_dB_re_off`, `ft8_period_contrast_dB_re_p5`,
 `ft8_fold_contrast_dB_re_p5`, `repeat_margin_dB_re_accept`. `--inject K SEED`
 adds K random copies to the samples in memory as a positive control and
