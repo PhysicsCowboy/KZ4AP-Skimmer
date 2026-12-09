@@ -49,6 +49,14 @@ the settings and the list.
   signal's text as it is decoded, with its frequency in kHz, speed in WPM and
   whether it is still live. It keeps following the station when its track ends
   and a new one starts within 30 Hz.
+- **Clicking a signal before it has a marker:** a new signal gets its marker
+  and its row only once its text reads as plausible, typically a few seconds
+  after it starts (with the segmental decoder). Click it on the waterfall
+  anyway, where no marker is within 8 pixels: a white dashed line marks the
+  frequency clicked, the pane says "Waiting for a signal at" that frequency in
+  kHz, and the pane follows the first track listed within 30 Hz of it as soon
+  as there is one. A click on a marker, on the track list or on the call list
+  ends the wait.
 - **Calls on the waterfall** (skimmer mode): each call in the call list whose own station
   was heard at its frequency (within 300 Hz) in the last 60 s of stream is
   written at the top of the waterfall beside that frequency: white if heard in
@@ -105,7 +113,9 @@ below its center, still in its flat part. Automatic gain control holds
 signals at one level, and the **Volume** sets the sound below it (dB re that
 level; default −10 dB). Click another signal on the waterfall, in the
 track list or in the call list, and the sound switches to it; when a station
-drifts, the sound follows it as the text pane does. The sound device is opened
+drifts, the sound follows it as the text pane does. While the pane waits at a
+frequency clicked on the waterfall, the sound plays that frequency, and moves
+to the track's own frequency (at most 30 Hz away) once it is listed. The sound device is opened
 only while Listen is ticked.
 
 A recording is heard at 1x speed only: at other speeds, or paused, listening is
