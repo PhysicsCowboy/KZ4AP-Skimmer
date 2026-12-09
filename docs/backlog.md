@@ -133,12 +133,18 @@ recording's verdict goes in a register beside the test-set lists.
 comparisons on flawed audio?"):** no. From the next measurement, N2GZ (about 6 %
 of its samples missing throughout) and the HDSDR file leave scoring, the
 CW Skimmer comparisons included; KC2LRC-1 (undecided, at most about 0.5 s
-missing) and KC2LRC-2 (probably 1.0–1.6 s missing) stay. In our four damaged
-files the windows the FT8 timeline located are cut out of scoring, 15–45 s each,
-the uncertain ones included (for 1855Z, 315–332 s and 540–556 s, which hold both
-its drops and its spliced runs), and the rest is scored. The location is
-approximate: a loss smaller than the timeline's scatter may stay in what is
-scored. The next checkpoint reports the D1a scores with and without the change
+missing) and KC2LRC-2 (probably 1.0–1.6 s missing) stay. The D1a scores count calls per recording, not
+seconds, so in our four damaged files the cut is by call: a call whose evidence
+lies only inside a damaged window (every report of it by either program, and every
+RBN spot of it, falls inside one) is dropped from every count, both programs'
+and the reference's; a call heard anywhere else in the file stays. The damaged
+windows are the ones the FT8 timeline located, 15–45 s each, the uncertain ones
+included (for 1855Z, 315–332 s and 540–556 s, which hold both its drops and its
+spliced runs), each widened by 30 s on both sides so that a call broken by the
+damage and reported just after it counts as inside. The location is approximate:
+a loss smaller than the timeline's scatter may stay in what is scored. Expected
+effect: a few calls at most, since the damage is 0.8–2.3 s in an hour or more;
+the next checkpoint reports how many calls each file loses. The next checkpoint reports the D1a scores with and without the change
 once, so the effect is visible; the earlier checkpoints stand as recorded.
 
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
