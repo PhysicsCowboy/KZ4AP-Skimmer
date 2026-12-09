@@ -113,6 +113,10 @@ void stream_loop() {
         // "unnumbered": firstSampleNum 0 in every block, numbers that count nothing.
         params.firstSampleNum = which == "unnumbered" ? 0u : number;
         params.numSamples = kBlock;
+        // "gaps": the API's change flags, one each, for the callback trace (RadioTrace) to show.
+        params.grChanged = which == "gaps" && block == 25 ? 1 : 0;
+        params.rfChanged = which == "gaps" && block == 26 ? 1 : 0;
+        params.fsChanged = which == "gaps" && block == 27 ? 1 : 0;
         callbacks.StreamACbFn(xi.data(), xq.data(), &params, kBlock, reset ? 1 : 0, context);
         number += kBlock;
         ++block;

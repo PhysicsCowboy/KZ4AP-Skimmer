@@ -236,6 +236,17 @@ int main(int argc, char* argv[]) {
         QStringLiteral("volume"), QStringLiteral("The listening volume, -60 to 0 dB re the AGC's level (default: the saved one, else -10)."),
         QStringLiteral("dB"));
     parser.addOptions({listen_option, listen_wav_option, pitch_option, listen_width_option, volume_option});
+    const QCommandLineOption radio_fill_option(
+        QStringLiteral("radio-fill-gaps"),
+        QStringLiteral("Fill the skips the SDRplay radio's sample numbers show, up to 2 s each, with silence, to keep the times with the clock. "
+                       "Off by default: on the first radio run the numbers showed skips the received samples did not bear out, so they "
+                       "are reported as unverified."));
+    const QCommandLineOption radio_trace_option(
+        QStringLiteral("radio-trace"),
+        QStringLiteral("Write a CSV line for every SDRplay stream callback and event to this file: the performance counter's time, the "
+                       "sample number, the sample count, the reset flag and the API's other flags (about 0.55 GB an hour at 192 kHz)."),
+        QStringLiteral("path"));
+    parser.addOptions({radio_fill_option, radio_trace_option});
     const QCommandLineOption spot_server_option(
         QStringLiteral("spot-server"),
         QStringLiteral("Start with the spot server on: logging programs connect to it by telnet for the call list's spots (needs a "
@@ -368,6 +379,8 @@ int main(int argc, char* argv[]) {
     // In the plain decoder they turn on its own Listen (a WAV file's audio), not the skimmer's.
     if (given.listen_on && parser.isSet(plain_option)) given.plain_listen_on = true;
     automation.listen_wav_path = parser.isSet(listen_wav_option) ? QFileInfo(parser.value(listen_wav_option)).absoluteFilePath() : QString();
+    automation.radio_fill_gaps = parser.isSet(radio_fill_option);
+    automation.radio_trace_path = parser.isSet(radio_trace_option) ? QFileInfo(parser.value(radio_trace_option)).absoluteFilePath() : QString();
     // Whole numbers, as the controls take them.
     const auto listen_number = [&](const QCommandLineOption& option, double low, double high) -> std::optional<double> {
         bool ok = false;

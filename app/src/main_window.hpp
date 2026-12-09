@@ -83,6 +83,10 @@ struct Automation {
     bool mirror = false;
     // Listening goes to this WAV file instead of the sound device (--listen-wav): no device is opened.
     QString listen_wav_path;
+    // The radio: fill the skips its sample numbers show with zeros (--radio-fill-gaps; SdrplaySettings::fill_gaps, off by default), and
+    // trace its API's callbacks to this CSV (--radio-trace; RadioTrace). Diagnostics, not saved between runs.
+    bool radio_fill_gaps = false;
+    QString radio_trace_path;
     bool active() const {
         return !screenshot_path.isEmpty() || !report_path.isEmpty() || !decoded_path.isEmpty() || !calls_path.isEmpty() || quit_at_end || quit_at_s ||
                !transport.empty();

@@ -80,7 +80,8 @@ std::vector<SdrplayDevice> list_sdrplay_devices(const std::filesystem::path&) { 
 
 SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesystem::path&)
     : settings_(settings), sample_rate_(settings.sample_rate), center_hz_(settings.center_hz), ring_(2), recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1),
-      numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1) {
+      numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1),
+      fill_gaps_(settings.fill_gaps) {
     check_sdrplay_settings(settings);
     throw std::runtime_error(kNoHeaders);
 }
@@ -300,18 +301,49 @@ struct SdrplaySource::Api : ApiLibrary {
 // The API calls these on its own threads, with the source as the context.
 struct SdrplayCallbacks {
     static void stream(short* xi, short* xq, sdrplay_api_StreamCbParamsT* params, unsigned int count, unsigned int reset, void* context) {
+        auto* source = static_cast<SdrplaySource*>(context);
+        if (source->trace_) {
+            if (params != nullptr)
+                source->trace_->block(true, params->firstSampleNum, count, params->numSamples, reset != 0, params->grChanged, params->rfChanged,
+                                      params->fsChanged);
+            else
+                source->trace_->block(false, 0, count, 0, reset != 0, 0, 0, 0);
+        }
         const std::optional<std::uint32_t> first =
             params != nullptr ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(params->firstSampleNum)) : std::nullopt;
-        static_cast<SdrplaySource*>(context)->on_samples(xi, xq, count, first, reset != 0);
+        source->on_samples(xi, xq, count, first, reset != 0);
     }
     static void stream_b(short*, short*, sdrplay_api_StreamCbParamsT*, unsigned int, unsigned int, void*) {}
+    static void trace_event(RadioTrace& trace, sdrplay_api_EventT id, sdrplay_api_TunerSelectT tuner, const sdrplay_api_EventParamsT* params) {
+        const int t = static_cast<int>(tuner);
+        switch (id) {
+            case sdrplay_api_GainChange:
+                if (params != nullptr)
+                    trace.event("gain_change", t, params->gainParams.gRdB, params->gainParams.lnaGRdB, params->gainParams.currGain);
+                else
+                    trace.event("gain_change", t);
+                break;
+            case sdrplay_api_PowerOverloadChange:
+                trace.event("power_overload_change", t, std::nullopt, std::nullopt, std::nullopt,
+                            params == nullptr ? nullptr
+                            : params->powerOverloadParams.powerOverloadChangeType == sdrplay_api_Overload_Detected ? "detected"
+                                                                                                                 : "corrected");
+                break;
+            case sdrplay_api_DeviceRemoved: trace.event("device_removed", t); break;
+            case sdrplay_api_RspDuoModeChange: trace.event("rspduo_mode_change", t); break;
+            case sdrplay_api_DeviceFailure: trace.event("device_failure", t); break;
+            default: trace.event("event_other", t); break;
+        }
+    }
     static void event(sdrplay_api_EventT id, sdrplay_api_TunerSelectT tuner, sdrplay_api_EventParamsT* params, void* context) {
         auto* source = static_cast<SdrplaySource*>(context);
+        if (source->trace_) trace_event(*source->trace_, id, tuner, params);
         switch (id) {
             case sdrplay_api_PowerOverloadChange: {
                 const bool detected = params->powerOverloadParams.powerOverloadChangeType == sdrplay_api_Overload_Detected;
                 source->on_overload(detected);
                 // The API asks for an acknowledgment of each change (specification, section 3.17).
+                if (source->trace_) source->trace_->update("overload_ack", static_cast<int>(tuner));
                 source->api_->update(source->api_->device.dev, tuner, sdrplay_api_Update_Ctrl_OverloadMsgAck, sdrplay_api_Update_Ext1_None);
                 break;
             }
@@ -330,6 +362,7 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
       ring_(static_cast<std::size_t>(kRingS * (settings.sample_rate > 0 ? settings.sample_rate : 1))),
       recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1),
       numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1),
+      fill_gaps_(settings.fill_gaps),
       api_(std::make_unique<Api>()) {
     check_sdrplay_settings(settings);
     const SdrplayRatePlan plan = *sdrplay_rate_plan(settings.sample_rate);
@@ -384,6 +417,7 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
     control.decimation.wideBandSignal = 1;  // the half-band filters, flat over the span, not the cheap box
 
     convert_.resize(4096);
+    if (!settings.trace_path.empty()) trace_ = std::make_unique<RadioTrace>(settings.trace_path);
     sdrplay_api_CallbackFnsT callbacks{};
     callbacks.StreamACbFn = SdrplayCallbacks::stream;
     callbacks.StreamBCbFn = SdrplayCallbacks::stream_b;
@@ -413,12 +447,16 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
     if (first_number) {
         // The stream's index of this block's first sample, the filler before it counted: its time is that over the rate.
         const std::uint64_t at = received_.load(std::memory_order_relaxed) + filled_.load(std::memory_order_relaxed);
-        const std::uint64_t zeros = numbering_.on_block(*first_number, count, reset, at);
+        // The zeros the numbers call for, put in only if filling is on (SdrplaySettings::fill_gaps; off by default).
+        std::uint64_t zeros = numbering_.on_block(*first_number, count, reset, at);
+        if (!fill_gaps_) zeros = 0;
         numbers_trusted_.store(numbering_.trusted(), std::memory_order_relaxed);
         numbers_ever_trusted_.store(numbering_.ever_trusted(), std::memory_order_relaxed);
         numbered_steps_.store(numbering_.steps_checked(), std::memory_order_relaxed);
         unmatched_steps_.store(numbering_.steps_unmatched(), std::memory_order_relaxed);
-        if (const std::optional<StreamGap>& event = numbering_.event()) {
+        std::optional<StreamGap> event = numbering_.event();
+        if (event && !fill_gaps_) event->filled = false;
+        if (event) {
             // Where the decoder meets it: its stream time counts the samples it was given (StreamRunner), so the ones the ring
             // has dropped by now are not counted. Its UTC is the wall clock's: from every sample the radio made, filler included.
             const std::uint64_t dropped = dropped_.load(std::memory_order_relaxed);
@@ -495,6 +533,7 @@ void SdrplaySource::set_gain(int if_gain_reduction_db, int lna_state) {
     std::lock_guard lock(mutex_);
     api_->channel->tunerParams.gain.gRdB = if_gain_reduction_db;
     api_->channel->tunerParams.gain.LNAstate = static_cast<unsigned char>(lna_state);
+    if (trace_) trace_->update("gain", static_cast<int>(api_->device.tuner));
     const sdrplay_api_ErrT error =
         api_->update(api_->device.dev, api_->device.tuner, sdrplay_api_Update_Tuner_Gr, sdrplay_api_Update_Ext1_None);
     if (error != sdrplay_api_Success) {
@@ -517,6 +556,7 @@ RadioStatus SdrplaySource::radio_status() const {
     status.skipped_samples = skipped_.load();
     status.filled_samples = filled_.load();
     status.renumberings = renumberings_.load();
+    status.fills_gaps = fill_gaps_;
     status.numbers_trusted = numbers_trusted_.load();
     status.numbers_ever_trusted = numbers_ever_trusted_.load();
     status.numbered_steps = numbered_steps_.load();
@@ -530,6 +570,11 @@ RadioStatus SdrplaySource::radio_status() const {
 std::vector<RadioGap> SdrplaySource::radio_gaps() const {
     std::lock_guard lock(gaps_mutex_);
     return gaps_;
+}
+
+std::optional<RadioTraceStatus> SdrplaySource::radio_trace_status() const {
+    if (!trace_) return std::nullopt;
+    return RadioTraceStatus{trace_->path(), trace_->rows(), trace_->lost()};
 }
 
 IqRead SdrplaySource::read(std::span<Sample> out, std::chrono::milliseconds timeout) {

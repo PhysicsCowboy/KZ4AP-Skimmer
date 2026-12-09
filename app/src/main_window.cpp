@@ -954,6 +954,8 @@ bool MainWindow::start_radio() {
         settings.sample_rate = rate_box_->currentData().toInt();
         settings.if_gain_reduction_db = if_gain_box_->value();
         settings.lna_state = lna_box_->value();
+        settings.fill_gaps = automation_.radio_fill_gaps;
+        settings.trace_path = automation_.radio_trace_path.toStdWString();
         std::unique_ptr<IqSource> source = radio_factory_(settings);
         current_path_.clear();
         origin_s_ = 0.0;
@@ -1188,15 +1190,18 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
         if (r.gain_db) parts << tr("Gain %1 dB").arg(*r.gain_db, 0, 'f', 1);
         if (r.overload) parts << tr("<b>ADC OVERLOAD: more gain reduction</b>");
         if (r.resets > 0) parts << tr("stream restarted %1 times").arg(r.resets);
-        // Samples the radio's driver never delivered, found by its sample numbers: up to 2 s each filled with silence, so the
-        // times stay right.
-        if (r.skips > 0) {
-            QString line = tr("radio skipped %1 ms in %2 gaps").arg(static_cast<double>(r.skipped_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1).arg(r.skips);
-            if (r.filled_samples < r.skipped_samples)
-                line += tr(", %1 ms not filled").arg(static_cast<double>(r.skipped_samples - r.filled_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1);
+        // Jumps in the radio's sample numbers (SampleNumbering), unverified: on the first real radio run they did not match the wall
+        // clock (docs/decision-log.md, 2026-12-09). Filled with silence only with --radio-fill-gaps.
+        if (r.skips > 0 || r.renumberings > 0) {
+            QString line = tr("radio numbering gaps, unverified: %1 ms in %2 skips").arg(static_cast<double>(r.skipped_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1).arg(r.skips);
+            if (r.renumberings > 0) line += tr(", %1 steps back").arg(r.renumberings);
+            if (r.fills_gaps) {
+                line += tr(", %1 ms filled").arg(static_cast<double>(r.filled_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1);
+            } else {
+                line += tr(", not filled");
+            }
             parts << line;
         }
-        if (r.renumberings > 0) parts << tr("radio's sample numbers broke %1 times").arg(r.renumberings);
         if (std::string_view(gap_detection(r, source.sample_rate())) == "off")
             parts << tr("<b>radio sample numbers not usable; gaps not detected</b>");
     }
@@ -2080,8 +2085,10 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "radio_silent_s: " << delivery_.silent_s() << "\n";
         out << "radio_overload_now: " << radio.overload << "\n";
         out << "radio_resets: " << radio.resets << "\n";
-        // The API's sample numbers (SampleNumbering): the places they skipped and the samples skipped, the zeros put in for
-        // those up to 2 s, the times they stepped back; whether they were ever trusted, and the blocks that did not follow on.
+        // The API's sample numbers (SampleNumbering), unverified (docs/decision-log.md, 2026-12-09): whether skips are filled
+        // (--radio-fill-gaps), the places they skipped and the samples skipped, the zeros put in for those up to 2 s if filling, the
+        // times they stepped back; whether they were ever trusted, and the blocks that did not follow on.
+        out << "radio_numbering_gaps: unverified, " << (radio.fills_gaps ? "filled" : "not filled") << "\n";
         out << "radio_skips: " << radio.skips << "\n";
         out << "radio_skipped_samples: " << radio.skipped_samples << "\n";
         out << "radio_filled_samples: " << radio.filled_samples << "\n";
@@ -2107,6 +2114,14 @@ void MainWindow::write_report(const StreamStatus& status) {
         const std::uint64_t listed = std::min<std::uint64_t>(gaps.size(), kMaxReportedGaps);
         const std::uint64_t found = radio.skips + radio.renumberings + radio.resets;
         if (found > listed) out << "radio_gaps_not_listed: " << found - listed << "\n";
+        // The API callback trace (--radio-trace): its file, the rows written and those it could not keep.
+        if (const std::optional<RadioTraceStatus> trace = runner_->source().radio()->radio_trace_status()) {
+            out << "radio_trace: " << QString::fromStdWString(trace->path.wstring()) << "\n";
+            out << "radio_trace_rows: " << trace->rows << "\n";
+            out << "radio_trace_lost_rows: " << trace->lost << "\n";
+        } else {
+            out << "radio_trace: none\n";
+        }
     }
     out << "recording_samples: " << last_recording_.samples << "\n";
     out << "recording_dropped: " << last_recording_.dropped << "\n";

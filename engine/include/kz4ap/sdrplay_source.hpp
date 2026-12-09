@@ -9,6 +9,7 @@
 #include "kz4ap/iq_ring.hpp"
 #include "kz4ap/iq_source.hpp"
 #include "kz4ap/live_start.hpp"
+#include "kz4ap/radio_trace.hpp"
 #include "kz4ap/sample_numbering.hpp"
 
 #include <atomic>
@@ -48,6 +49,13 @@ struct SdrplaySettings {
     int sample_rate = 192000;
     int if_gain_reduction_db = 40;  // dB, the IF's gain reduction; AGC is off, so a level stays a level
     int lna_state = 0;              // the LNA's gain reduction state: 0 is the most gain
+    // Fill a forward skip in the API's sample numbers (up to SampleNumbering::kMaxFillS) with exact zeros. Off by default: on the
+    // first run on a real radio (2026-12-09, 32 min at 192 kHz) the numbers showed 22 skips, 5.07 s, while the samples received
+    // fell short of the wall clock by at most 0.66 s; the skips are reported, unverified, and stream time counts the samples
+    // received.
+    bool fill_gaps = false;
+    // A CSV trace of every stream callback and event (RadioTrace, radio_trace.hpp), or empty for none.
+    std::filesystem::path trace_path;
 };
 // Throws std::invalid_argument, saying what is out of range.
 void check_sdrplay_settings(const SdrplaySettings& settings);
@@ -82,9 +90,9 @@ public:
     std::optional<double> center_frequency_hz() const override { return center_hz_; }
     // None until the first block with samples arrives; then the system clock's time of that block's first sample, stamped once
     // (LiveStart, live_start.hpp): late by the radio's and its driver's buffering, a few ms to a few tens of ms (a heuristic
-    // estimate). A skip in the API's sample numbers up to SampleNumbering::kMaxFillS is filled with zeros and keeps stream time
-    // with wall time; after any other gap (dropped_samples, a reset, a larger skip, a loss the numbers do not show) a
-    // character's UTC from it is early by the gap.
+    // estimate). Stream time counts the samples received (and, with SdrplaySettings::fill_gaps, the zeros
+    // filled for skips up to SampleNumbering::kMaxFillS); after a gap not filled (dropped_samples, a reset, a skip, a loss the
+    // numbers do not show) a character's UTC from it is early by the gap.
     std::optional<std::int64_t> start_unix_ms() const override { return start_.unix_ms(); }
     IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override;
     void interrupt() override { interrupted_ = true; }
@@ -99,6 +107,8 @@ public:
 
     void set_gain(int if_gain_reduction_db, int lna_state) override;
     RadioStatus radio_status() const override;
+    // The trace's file, rows written and rows lost, if tracing.
+    std::optional<RadioTraceStatus> radio_trace_status() const override;
     std::vector<RadioGap> radio_gaps() const override;
 
     // The ring, at least this, s of stream: time for a loaded pipeline to catch up before samples are lost. Heuristic. SpscRing
@@ -126,6 +136,8 @@ private:
     IqRecorder recorder_;
     std::vector<Sample> convert_;  // the API thread's
     SampleNumbering numbering_;    // the API thread's
+    const bool fill_gaps_;         // SdrplaySettings::fill_gaps
+    std::unique_ptr<RadioTrace> trace_;  // SdrplaySettings::trace_path's, or null; made before the stream starts
     std::atomic<std::uint64_t> received_{0};
     std::atomic<std::uint64_t> filled_{0};
     std::atomic<std::uint64_t> skips_{0};
