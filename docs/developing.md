@@ -252,18 +252,27 @@ Every recording is checked once, offline, before any result relies on it
 in the register `docs/plans/data/recording-register.csv`: one row per
 recording with its file name, verdict, key numbers, and the date and tool
 version that checked it (no paths). The tool ports the scratch audit of
-2026-12-09 (rec-audit-1) to the bench, its thresholds unchanged:
+2026-12-09 (rec-audit-1) to the bench with the audit's thresholds; where it
+departs from the audit, the code says "Departure:".
 
     build\windows\bench\Release\kz4ap-recording-check.exe REC.wav --out build\rec-check\out
 
-It reads the whole 16-bit WAV (stereo I/Q, or mono audio) into memory,
-4 bytes per sample (2.8 GB for an hour at 192 kHz) plus about 0.4 GB, so run
-one at a time, at Idle priority. CPU: about 5 min (293 s, 267 s of it the
+It maps the 16-bit WAV (stereo I/Q, or mono audio) read-only, so the file's
+pages are the operating system's cache, dropped and read again as needed; the
+tool's own memory is about 0.5 GB for files up to about 1.5 h at 192 kHz
+(measured on the Linux server over the 47 registered recordings: at most
+0.47 GB of private memory, for 4 800 s at 192 kHz, while 3.6 GB of the file
+sat in the cache; the repeat search's table, 0.4 GB, doubles beyond 1.5 h),
+and `--inject` adds 4 bytes a sample (the codes are copied so they can be
+changed). Run it at Idle priority. CPU: about 5 min (293 s, 267 s of it the
 repeat search) per hour of 192 kHz recording on the desktop (40 m 2026-11-17
-1230Z, a real recording); about 5.5 min of wall time at Idle from the network
-folder. Beside `REC.wav` it
-reads our app's note `REC.txt` (`recording_start_utc`, `center_khz`) and run
-report `REC-report.txt`. The center frequency comes from `--center-hz`, else
+1230Z, a real recording); on the Linux server, a median of 188 s per hour
+(124 to 381 s) over the 33 recordings of 192 kHz longer than 1 000 s. Beside `REC.wav` it reads the note `REC.txt`
+(written beside the spare radio's recordings by the script that recorded them
+with our app, outside the repository: `center_khz`, and
+`recording_start_utc`, the app's launch time plus the run report's wall time
+to the record step, about 0.1 s uncertain, which moves the timeline's start
+by as much) and our app's run report `REC-report.txt`. The center frequency comes from `--center-hz`, else
 the `auxi` chunk (HDSDR's and CW Skimmer's header), else the file name
 (`14050kHz`), else the note, else the report; the start UTC from
 `--start-utc`, else the note, else the report's `stream_start_utc` plus the
@@ -303,8 +312,13 @@ record step's stream time, else the `auxi` chunk. Codes are the file's
    Windows under 3 q_eff rms, or with more than one tie among their energies,
    are not searched (`--min-rms` lowers the first: the quiet 2017 KC2LRC files
    needed 1 code). A repeat of 588 samples (3.1 ms at 192 kHz) or more always
-   holds an indexed window; shorter ones may be missed. `repeat_margin_dB`
-   is the smallest rejected residual in dB re r_acc.
+   holds an indexed window; shorter ones may be missed. A lag under 528
+   samples (2.75 ms at 192 kHz) is never found: an indexed window must lie
+   wholly before the window looked up. `repeat_margin_dB_re_accept` is the
+   smallest rejected residual in dB re r_acc; it means something only in a
+   file with no runs (in a spliced file it measures the near misses beside
+   the true runs, 0.2 dB re r_acc in 20 m 1855Z, and it can be negative,
+   since candidates rejected by the 5 % bound alone count too).
 4. **FT8 slot-grid timeline**, where an FT8 dial (1 840, 3 573, 5 357, 7 074,
    10 136, 14 074, 18 100, 21 074, 24 915, 28 074 or 50 313 kHz) lies in the
    span. FT8 stations transmit in 15 s UTC slots, from 0.5 s into the slot for
@@ -315,47 +329,103 @@ record step's stream time, else the `auxi` chunk. Codes are the file's
    4; each window's profile is fitted with that on/off template, and
    dev = the fitted phase minus the one the start UTC predicts is the file's
    time error there (minus the samples missing so far over the rate, plus
-   the stations' common clock offset). Windows with under 1.5 dB of contrast
-   are not used (heuristic). The **net change** is the median dev of the last
-   W minus the first W, W = min(300 s, span / 5) (heuristic); a loss shows as
-   a negative change. A **step** is a change of medians of 5 windows each
-   side by at least max(0.1 s, 5 × 1.2533 σ_w √(2/5)), σ_w a window's scatter
-   (5 standard errors, derived; 0.1 s heuristic), that persists in 300 s
-   medians; its place is the adjacent pair of windows with the largest change
-   (about 15 s). The **fold period** is the period (12 to 18 s, by 2 ms, then
-   0.1 ms) that best folds the band power; a sample-rate error e shows as
-   15 s × (1 + e), samples missing evenly as a shorter period. Resolution:
-   about ±0.1 s per hour in our files and ±0.5 s in the 2017 files (which
-   stations dominate a slot is a systematic effect, not noise). It needs
-   about 2 min of FT8.
-5. **The run report**, a hint only (the pipeline's delay at stop shows there
-   too; the FT8 grid decides): wall time minus `radio_received_samples` /
-   rate, and wall time from `record` to `stoprecord` minus the file's
-   length.
+   the stations' common clock offset). A window's contrast is the mean band
+   level over the template's on part minus that over its off part, so dB re
+   the off part's level; windows under 1.5 dB re that level are not used
+   (heuristic). **Unwrapping:** each change between used windows is read
+   modulo 15 s, in [−7.5, 7.5) s. The 2-slot windows are one slot apart; each
+   8-slot window is moved by the multiple of 15 s that brings it nearest the
+   2-slot windows within its span, so the losses are followed slot to slot.
+   What stays ambiguous is a single loss of 7.5 s or more within one slot
+   pair (or across a stretch of unused 2-slot windows): it reads 15 s less
+   (a loss of 9 s as a gain of 6 s, a loss of 15 s as none). Losses in our
+   files arrive in pieces far under that; the cross-checks are the run
+   report's wall time and the `auxi` chunk's span, each minus the file's
+   length (step 5). The **net change** is the median dev of the last W minus
+   the first W, W = min(300 s, span / 5) (heuristic), on the 8-slot timeline
+   (the 2-slot one when FT8 is too brief for the 8-slot one's statistics); a
+   loss shows as a negative change. A **change** is found where medians of 5
+   windows each side differ by at least max(0.1 s, 5 × 1.2533 σ_w √(2/5)),
+   σ_w a window's scatter (5 standard errors, derived; 0.1 s heuristic), and
+   persists in medians over 300 s (the audit's detector, on the 2-slot
+   timeline). Its **place**, `from_s` to `to_s`, runs from the center of the
+   last window at the old level to the center of the first at the new one:
+   the old level, a straight line and the new level are fitted to the
+   windows near the detector's run (least absolute deviations; each window
+   between the levels costs one window's scatter, a heuristic). A sudden loss
+   gives adjacent windows, 15 s apart, and lies between their centers, give
+   or take the few seconds within which a window centered near the loss reads
+   either level; a change over several windows is one span, marked
+   *gradual*, with its total. Its **size** is the median dev of the windows
+   after it minus that of the windows before it, each side up to 300 s and
+   never past a neighboring change, so changes less than 300 s apart are not
+   counted twice: the sizes add up to the net change, less any drift between
+   the changes. Its standard error is 1.2533 σ_w √(1/n_before + 1/n_after),
+   n the windows each side. The **fold period** is the period (12 to 18 s,
+   by 2 ms, then 0.1 ms) that best folds the band power (the folded
+   profile's 95th minus 5th percentile, dB re the 5th percentile's level); a
+   sample-rate error e shows as 15 s × (1 + e), samples missing evenly as a
+   shorter period. Resolution: about ±0.1 s per hour in our files and
+   ±0.5 s in the 2017 files (which stations dominate a slot is a systematic
+   effect, not noise). It needs about 2 min of FT8.
+5. **Hints**, which decide nothing while the FT8 timeline is there: the run
+   report's wall time minus `radio_received_samples` / rate, and its wall
+   time from `record` to `stoprecord` minus the file's length (the
+   pipeline's delay at stop shows there too); the `auxi` chunk's stop minus
+   start minus the file's length.
 
-**Verdict** (heuristic thresholds, set on the audit's 47 recordings):
-*spliced* if any repeat is found; *losing samples* if the net change is at
-most −max(0.3 s, 3 × the step threshold) or the fold period is 5 000 ppm or
-more short of 15 s; *unknown* if the net change is otherwise beyond
-±max(0.3 s, the step threshold), or, with no FT8, if the report shows 0.3 s or
-more; *clean* otherwise, *clean (repeat search and cheap checks only)* with no
-FT8. 0.3 s is twice the largest |net change| of the 27 clean spare-radio
-files (0.14 s) and under the smallest loss found (0.77 s); the factor 3 asks
-about 0.6 to 1.2 s of the 2017 files' coarser timelines; 5 000 ppm is far
-beyond a sample clock's error (the RSP1A within 20 ppm) and the scan's step.
-A fold period off by 300 ppm or more is noted, not judged.
+**Verdict** (heuristic thresholds, set on the audit's 47 recordings unless
+stated):
+
+- *spliced* if any repeat is found;
+- *losing samples* if the net change is at most −max(0.3 s, 3 × the step
+  threshold); or if the fold period is 5 000 ppm or more short of 15 s and
+  either the net change is at most −0.3 s (the timeline agrees in sign) or
+  the loss is too fast for the timeline to see: a fold of F slots smears
+  the pattern by |e| × F × 15 s, and at 1.18 s or more (half the 2.36 s off
+  part of an FT8 slot, 15 − 12.64 s; the half is heuristic) the net change
+  is no longer a measure;
+- *unknown* if the net change is otherwise beyond ±max(0.3 s, the step
+  threshold); if the fold period says a loss the timeline does not show (a
+  false peak, from weak FT8 or another periodic signal, is the likelier
+  cause); if a hinted loss is 7.5 s or more beyond the timeline's (a single
+  loss the timeline may read 15 s less); or, with no FT8, if a hint shows
+  0.3 s or more. *spliced, loss unknown* combines the first and this;
+- *dropouts* is added ("clean" becomes "dropouts", "losing samples" becomes
+  "losing samples, dropouts") for any zero or frozen run of 16 samples or
+  more that starts after the first 0.1 s (the coordinating session's ruling
+  of 2026-12-09: a driver that fills a lost buffer with zeros loses samples
+  without moving the time; the first 0.1 s is start-up, the owner's K3 file
+  has 25 ms of such runs there);
+- *clipping* is added when more than 10⁻⁵ of the codes are at full scale
+  (heuristic: about 4 clipped codes a second at 192 kHz, single impulses
+  below it; the gain tests' 1 and 4 clipped codes are 2.6 × 10⁻⁷ and
+  3.5 × 10⁻⁷ of theirs); the count and the share are always reported;
+- *clean* otherwise. A check that did not run is named: *(no FT8 check)*,
+  *(no repeat search)*. An `--inject` run's verdict reads *injected test
+  (K copies), not a verdict: …*.
+
+0.3 s is twice the largest |net change| of the 27 clean spare-radio files
+(0.14 s) and under the smallest loss found (0.77 s); the factor 3 asks about
+0.6 to 1.2 s of the 2017 files' coarser timelines; 5 000 ppm is far beyond a
+sample clock's error (the RSP1A within 20 ppm) and the scan's step. A fold
+period off by 300 ppm or more is noted, not judged.
 
 **Output** in `--out`: `NAME.check.csv` (one row: verdict, evidence and the
-numbers, including `cpu_s`), `NAME.runs.csv` (each repeat: start, end, lag,
-gain dB re unity, phase, residual and signal codes rms), `NAME.timeline.csv`
-and `NAME.steps.csv` (both folds), `NAME.code-runs.csv` (zero and frozen
-runs). `--inject K SEED` adds K random copies to the samples in memory as a
-positive control and writes `NAME.inject.csv`. In the register, a row
-checked by the tool takes its numbers from `NAME.check.csv`, its
-`ft8_steps` the located steps of the 2-slot timeline (`from-to s:size s`);
-a row from the audit (`checked_by` rec-audit-1) gives the steps of the
-coarse timeline at the detector's place (`t s:size s`). Not ported from the audit:
-the JT65 timeline, the per-second level table and the near-miss list.
+numbers, including `cpu_s`; `options`, every option given that can change a
+result; `checked_by`, the tool's version), `NAME.runs.csv` (each repeat:
+start, end, lag, gain dB re unity, phase, residual and signal codes rms),
+`NAME.timeline.csv` and `NAME.steps.csv` (both folds), `NAME.code-runs.csv`
+(zero and frozen runs). Every dB column names its reference:
+`contrast_dB_re_off`, `ft8_period_contrast_dB_re_p5`,
+`ft8_fold_contrast_dB_re_p5`, `repeat_margin_dB_re_accept`. `--inject K SEED`
+adds K random copies to the samples in memory as a positive control and
+writes `NAME.inject.csv`. In the register, a row checked by the tool takes
+its numbers from `NAME.check.csv` (`dropout_runs` and `options` among them)
+and its `checked_by` adds the commit; its
+`ft8_steps` are the changes of the 2-slot timeline
+(`from-to s[ gradual]:size s+-error s`). Not ported from the audit: the JT65
+timeline, the per-second level table and the near-miss list.
 
 ## Named suites
 
