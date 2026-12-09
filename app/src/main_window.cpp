@@ -417,7 +417,7 @@ void MainWindow::build_call_controls() {
     list_box_ = new QComboBox;
     list_box_->addItem(tr("All calls"));
     list_box_->addItem(tr("Signed calls only"));
-    list_box_->setToolTip(tr("All calls: every call found, signed, bare or named, as CW Skimmer lists them. Signed calls only: the calls "
+    list_box_->setToolTip(tr("All calls: every call found, whether signed, bare or named. Signed calls only: the calls "
                              "sent at least once after DE, CQ or TEST, or before K, KN or AR."));
     connect(list_box_, &QComboBox::currentIndexChanged, this, [this](int index) { set_signed_only(index == 1); });
     skimmer_controls_.push_back(bar->addWidget(list_box_));

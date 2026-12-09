@@ -395,7 +395,7 @@ Off-air tape recordings, 4 kHz IF, about 50 s per cut, context-free text, high S
   - 2.14 bits/letter is the entropy Bell quotes from Shannon [5] for **"a model which produces equally likely words of text"** [fact, p. 29]. It is not a general "English with context" figure.
   - Intermediate figures: 4.76 (equiprobable letters), 4.03 (letter frequencies), 3.32 (first-order), 3.1 (second-order) [fact, p. 29].
 
-## 7. Unfinished work and weaknesses
+## 7. Unfinished work and limitations
 
 **Stated by Bell:**
 

@@ -1198,7 +1198,7 @@ KnownCalls KnownCalls::read(std::istream& in) {
     std::size_t calls = 0;  // lines whose first word has a call's form
     while (std::getline(in, line)) {
         if (line.find('\0') != std::string::npos)
-            throw std::runtime_error("the known-call list is not text (it holds NUL bytes); CW Skimmer's MASTER.DTA is binary: give a list of one call a line, such as MASTER.SCP");
+            throw std::runtime_error("the known-call list is not text (it holds NUL bytes), and a binary list such as MASTER.DTA cannot be read: give a list of one call a line, such as MASTER.SCP");
         std::istringstream words(line);
         std::string first;
         if (!(words >> first)) continue;

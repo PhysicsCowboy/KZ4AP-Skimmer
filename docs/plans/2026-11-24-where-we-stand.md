@@ -5,7 +5,7 @@ where we've come, and where we still want to go". He also asked for a decoder mi
 smaller and smaller incremental gains (I'm not saying these small gains aren't worthwhile, just that at some point I'd
 like to pursue them in parallel with other improvements to the app which have nothing to do with decoding accuracy)".
 
-**Where we started** (design, 2026-09-25). The project is an open alternative to CW Skimmer. The order of work after the
+**Where we started** (design, 2026-09-25). The project is an open-source CW decoder, skimmer and skimmer server. The order of work after the
 first pipeline was:
 1. decoder robustness;
 2. the live display;

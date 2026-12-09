@@ -139,7 +139,7 @@ blend of text sources, w); R1.5 schedules their plans for topic 9.
 - Citations: one wrong reference (the spec's "§5, step 5" is §4.1, item 5); Lowerre supports the beam but not the
   maximum count (that is Steinbiss, Tran and Ney's histogram pruning); Ney and Ortmanns support pruning relative to
   the best, not "divided by the best" as such; public log-checking reports exist only for top-scoring stations; and
-  Bell himself flagged the independence assumption that the notes call "the mistake of Bell's receiver chain".
+  Bell himself flagged the independence assumption in his receiver chain (the notes' section 6.1).
 - Farnsworth on the air: since 2001 W1AW's slow code practice uses 15 WPM characters, a stretch of at most 6.26
   (at 5 WPM), against the design's 8.00 and the development set's 15.7 (section 4.1).
 
@@ -294,7 +294,7 @@ dashes and letter gaps and 0.2 for element and word gaps in its hand-key style, 
 elements in its computer style; it gives no measurement behind these values [DeepCW] (code read).
 
 **Gains and losses.** As in 3.2: a broad σ weakens timing evidence (by 4 times against σ = 0.15) but rarely kills
-the right hypothesis on a sloppy fist; a narrow σ does the opposite (hence the heavy tail, T2.4b). Setting σ from
+the right hypothesis on an irregular fist; a narrow σ does the opposite (hence the heavy tail, T2.4b). Setting σ from
 the generator that also makes the development set is circular, which the notes say (T2.6).
 
 **Reason given.** Yes ("as forgiving as the generator's hand style"), but no measurement plan yet. IZ4KBW's
@@ -566,7 +566,7 @@ qualification that matters), **wrong**, or **not checkable here** (outside the f
 |---|---|---|---|---|
 | Bell (1977), via "Bell had one" pause element | T1.3 | Bell had a separate pause | Table I lists six symbols, the last "Pause 14" (elements) [Bell1977] (text) | Confirmed |
 | Bell (1977), "Bell's choice at its start" | T1.2b | Bell decides dot or dash when the mark begins | Bell makes the key-state transition probability depend on "the type of Morse symbol being keyed" (dot, dash, ...), each symbol with its own duration density, extended "for one more sample interval" at a time [Bell1977] (text) | Confirmed |
-| Bell (1977), "the mistake of Bell's receiver chain" | T4.7 | Bell's chain treats correlated samples as independent, making the decoder overconfident | Bell states the condition for independent samples (interval at least 1/(2B), B the band-pass width) and that his chosen interval "may render the independent noise assumption invalid", its "effect ... minimized" by making the interval as large as other constraints allow [Bell1977] (text). He knew; whether the result was overconfident is the project's finding | Partly (the overconfidence is not checkable here) |
+| Bell (1977), the independence assumption in Bell's receiver chain | T4.7 | Bell's chain treats correlated samples as independent, making the decoder overconfident | Bell states the condition for independent samples (interval at least 1/(2B), B the band-pass width) and that his chosen interval "may render the independent noise assumption invalid", its "effect ... minimized" by making the interval as large as other constraints allow [Bell1977] (text). He knew; whether the result was overconfident is the project's finding | Partly (the overconfidence is not checkable here) |
 | Bell (1977), "Without them the decoder can stay lost, as Bell's did" | T5.3 | Bell's decoder did not recover | Not in the parts of Bell I read; it refers to the project's port (`docs/plans/`) | Not checkable here |
 | VE3NEA's DeepCW generator | T2.4 | Log-normal length factor; "no source shows that it was measured on real keying"; hand-style medians 4.48 dots (dashes, letter gaps) and 7.39 dots (word gaps) | Code: "element lengths have log-normal distrubution, so we take an exp() of a normal r.v."; hand-key means of ln-length 1.50 and 2 (e^1.5 = 4.48, e^2 = 7.39 dots); no source for the timing values. The notebook says its data have "statistical properties of the real-world messages", but documents a measurement only for character frequencies and word lengths, "collected from ... CW messages decoded with CW Skimmer" [DeepCW] (code) | Confirmed |
 | The ARRL timing rule | T2.3 | Gaps 7.84 times nominal for 18 WPM letters at 5 WPM overall | Bloom's formulas t_a = (60c − 37.2s)/(sc), t_c = 3t_a/19, t_w = 7t_a/19 give 7.84 (C9) [Bloom1990] (text) | Confirmed |
@@ -677,7 +677,7 @@ in a way that changes a classification, followed by smaller additions.
 7. **Bell's sampling (P1(f)).** Step 1 says Bell's 5 ms samples were "chosen so that noise samples are independent".
    Bell's own text is more cautious: independence holds if the interval is at least 1/(2B) and the post-detection
    low-pass is wider than 2B, and the chosen value "may render the independent noise assumption invalid"
-   [Bell1977] (text). This bears on the notes' phrase "the mistake of Bell's receiver chain" (section 6.1).
+   [Bell1977] (text). This bears on the notes' description of Bell's receiver chain (section 6.1).
 8. **Farnsworth on the air (P2.7).** Step 1 gives the 1990 ARRL rule (18 WPM characters). Since July 2001 the ARRL
    VEC and W1AW's code practice use 15 WPM characters [ARRL2001] (search extract), so the largest stretch in that
    on-air use is 6.26 at 5 WPM, below the design's 8.00 and far below the development set's 15.7. This matters for

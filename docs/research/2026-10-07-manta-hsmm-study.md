@@ -398,9 +398,9 @@ neighbor reference), and writes every event to a `.jsonl` file next to the strea
 | 1 s, at 12 WPM | `E MTWT MMTO M T TTT G MTM TMWMMM TM MTTMT MTMT` (never locks) |
 | 4 hops, at 12, 18, 35, 45 WPM | correct |
 
-manta's own end-to-end tests prepend 4 hops of floor, because without them the first character failed; their
+manta's own end-to-end tests prepend 4 hops of floor, because without them the first character was not decoded; their
 comment calls a stream that starts marking on its first sample "not a real-world scenario"
-(`decoder.rs:1392–1417`). The sweep above shows that a lead-in longer than about one dit fails too, in another
+(`decoder.rs:1392–1417`). The sweep above shows that a lead-in longer than about one dit also causes errors, in another
 way. In manta's live engine a decoder starts when the detector promotes the track, after the station's first
 marks have held the detector's 40 ms average up for 19 hops (`docs/SPEC-decode-core.md:183–192`), so a long
 silent lead-in is rare there [I]; in an oracle window, at the start of a recording, or for a new over on a
@@ -726,7 +726,7 @@ reference check.
 
 1. **Port target.** manta at commit `1555009ce5c1` (hsmm code of 2026-09-10), in the oracle configuration
    (fixed channel, a = √P, no neighbor reference, refiner off), as manta's gate measured it: agreed?
-2. **Faithful includes the defects.** Should the port reproduce, before any change, the behaviors of §3
+2. **Faithful includes every behavior.** Should the port reproduce, before any change, the behaviors of §3
    (cold-start seeding, noise decoded as text, the last character withheld during a pause and then committed
    twice, phantom marks after 80 dits, no re-seed after a silence although manta's specification asks for
    one), so that the first comparison is manta's behavior and each fix is a measured change?

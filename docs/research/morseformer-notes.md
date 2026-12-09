@@ -58,7 +58,7 @@ Symbols used throughout:
 
 - **Author:** GitHub user `sderhy`, the only contributor (98 of 98 commits) [fact]. The README
   acknowledgements name "Sébastien Derhy", while the model card's BibTeX says "Derhy, Serge"
-  ([R/README.md](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/README.md) "Acknowledgements"; [R/MODEL_CARD.md](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/MODEL_CARD.md) "Citation") [fact]. The given name is inconsistent between the two, so cite the handle.
+  ([R/README.md](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/README.md) "Acknowledgements"; [R/MODEL_CARD.md](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/MODEL_CARD.md) "Citation") [fact]. The two give different given names, so cite the handle.
 - **License:** SPDX **`Apache-2.0`**. Sources: GitHub license detection; the full Apache 2.0
   text in `LICENSE`; `pyproject.toml` `license = { text = "Apache-2.0" }`; the Hugging Face
   card `license: apache-2.0`. The README says "The released model weights are distributed
@@ -98,8 +98,8 @@ filterbank [fact]:
 
 The output shape is `[T, 1]`: a 6 s window gives T = 3000 frames. The checkpoint stores the
 same front-end config: `tone_freq 600, bandwidth 200, frame_rate 500, log_floor 1e-6`
-[measured, read from checkpoint]. The model card's "600 Hz ± 250 Hz" is wrong for the
-shipped path; 250 Hz is the half-width of the 500 Hz receiver filter used in training
+[measured, read from checkpoint]. The model card's "600 Hz ± 250 Hz" differs from the
+shipped path's 600 ± 100 Hz; 250 Hz is the half-width of the 500 Hz receiver filter used in training
 synthesis [fact]. The `contest` preset narrows B_fe to 100 Hz at inference only; the model
 was trained at 200 Hz ([R/morseformer/cli/presets.py](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/morseformer/cli/presets.py) L98–111) [fact].
 
@@ -153,7 +153,7 @@ engine can only tell them apart from timing or context [inference].
   offline `prose` preset [fact]. It is fully separable [fact].
 - **GPT character model** (4.76 M parameters, `lm_phase5_2`): shallow fusion into RNN-T
   greedy decoding. Offline only, and dropped from all presets since v0.6.3 "because it hurt
-  amateur jargon". Streaming fusion is described as broken ([R/MODEL_CARD.md](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/MODEL_CARD.md) "Limitations" 6; presets.py docstring) [fact].
+  amateur jargon". The model card lists streaming fusion as not working ([R/MODEL_CARD.md](https://github.com/sderhy/morseformer/blob/cbfd1416a762e3c4f781fef6ea85f1e12512ca16/MODEL_CARD.md) "Limitations" 6; presets.py docstring) [fact].
 - For a skimmer, neither is needed: the word splitter is tuned for ragchew prose, and the
   project's callsign posterior would replace both [inference].
 
@@ -299,7 +299,7 @@ checkpoint:**
   `../testlive/g3ses` recordings by `prepare_real_qso.py` and `force_align_real_qso.py`. So
   8.45% is largely in-training-set; the author also calls it "speaker-specific overfitting"
   [inference from code paths; author's caveat is fact].
-- **The held-out figure, 28.6% CER, is the honest real-audio number** [inference].
+- **The held-out figure, 28.6% CER, is the representative real-audio number** [inference].
 - The corpus is unpublished and its SNR, receiver and band are not stated, so it **cannot be
   converted to S₅₀₀**.
 - Two g6pz clips with carriers at +138/+190 Hz were excluded from training prep. Whether
@@ -451,7 +451,7 @@ equivalent to a **low-pass at ±100 Hz on the complex baseband followed by |·|*
 2. **Speed range 16–28 WPM** [fact]: contest CW at 30–40 WPM is out of distribution and
    untested.
 3. **4 s latency and a fixed 6 s window** [fact].
-4. **Weak real-audio evidence:** 28.6% CER on one held-out operator, an unpublished corpus,
+4. **Limited real-audio evidence:** 28.6% CER on one held-out operator, an unpublished corpus,
    no shipped-model SNR curve, and an SNR definition that is discontinuous in duty cycle
    [fact/inference].
 5. **False positives on noise** (~1 character per 6 s in the gate test) multiplied across
@@ -478,8 +478,8 @@ equivalent to a **low-pass at ±100 Hz on the complex baseband followed by |·|*
 **Verdict** [inference]:
 - morseformer brings two things option 2 lacks: **ready weights** and **some real-audio
   evidence**.
-- It loses decisively on cost, streaming, speed coverage and controlled evidence, and those
-  are the constraints the survey ranked highest.
+- It ranks well below option 2 on cost, streaming, speed coverage and controlled evidence,
+  and those are the constraints the survey ranked highest.
 - It should **not** replace or precede option 2.
 - It **is** worth adding as a separate, clearly experimental decoder option, in two steps:
   1. **Now (cheap):** wrap the ONNX model in the Python evaluation harness as a reference

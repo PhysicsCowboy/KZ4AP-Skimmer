@@ -56,7 +56,7 @@ users connect to, fed by the RBN. **HamSCI** is the Ham Radio Science Citizen In
    spotted by one skimmer only, 3 870 only once. Quality tags (CT1BOH's V/B/Q/?) and de-duplication are done by retail
    cluster nodes (AR-Cluster, VE7CC), not the RBN.
 9. **Answering and S&P stations are not meant to be spotted on HF**; callers spotted as runners are a known, long-
-   standing defect (RBN blog 2011-12-06, 2012-04-25; "The RBN and You", 2014). K1MK (2026) measured the RTTY caller
+   standing limitation (RBN blog 2011-12-06, 2012-04-25; "The RBN and You", 2014). K1MK (2026) measured the RTTY caller
    share at a 0.8% median for 2023–2025.
 10. **"TU <call>" alone:** nothing authoritative. A runner who CQs now and then stays spotted through the 256-character
     buffer. One third-party CW Skimmer 2.1 replay (SparkGap issue 48, 2026-10-15) did not spot CY0S from about seven

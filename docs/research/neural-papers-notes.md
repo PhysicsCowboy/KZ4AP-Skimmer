@@ -70,8 +70,8 @@ for model 3 stays under about 0.05, consistent with the table's 4%]. The
 paper calls model 3 the best result because of its 95% training accuracy
 and presents it as the paper's headline number, but its validation accuracy
 (4%) is the *worst* of the three configurations, i.e., **more training made
-generalization worse**, a textbook overfitting signature the paper does not
-discuss or explain [inference from the table].
+generalization worse**, a pattern typical of overfitting, which the paper
+does not discuss [inference from the table].
 
 ### Data and SNR definition
 
@@ -79,7 +79,7 @@ Synthetic only: 2,300 training `.wav` files and 500 validation/test `.wav`
 files, generated from an online "English alphabet text to Morse code audio
 generator website" (morsecode.world), each file containing one or two
 English words [fact, p. 395]. Fixed format: 16 kHz, 16-bit, **5 WPM**
-(words per minute) — a single, very slow, beginner-level speed with no
+(words per minute) — a single slow speed with no
 stated speed variation [fact, p. 395]. **SNR is not stated anywhere in the
 paper.** There is no noise-injection step described in the preprocessing or
 dataset sections, and no SNR value, noise bandwidth, or noise model appears
@@ -97,7 +97,7 @@ conclusion explicitly says WER calculation is future work: "the system is
 still in progress on calculation of word error rate and calculation the
 performance of same dataset using similar approaches" [fact, p. 397]. The
 only reported metrics are the Keras training/validation loss and
-classification accuracy in Table I above. Given the 5 WPM/clean-audio/tiny
+classification accuracy in Table I above. Given the 5 WPM/clean-audio/small
 two-word-sample setup and the overfitting shown by model 3, this paper
 provides **no usable CER-vs-SNR evidence** for the project's benchmark.
 
@@ -132,7 +132,7 @@ document (searched "LSTM-CTC", "10181830", "MFCC").
   verify — the paper never defines or reports an SNR at all, and reports no
   CER/WER figures of any kind, only training/validation loss and accuracy
   on clean 5 WPM synthetic audio. This gap can be closed, but the
-  corrected content is "this paper contributes nothing to a CER-vs-SNR
+  corrected content is "this paper reports no figures for a CER-vs-SNR
   comparison," not a numeric result to add to the project's conversion
   table.
 - **`decoder-survey.md`**: **NOT IN DOCUMENT.** No line in `decoder-survey.md`
@@ -143,12 +143,11 @@ document (searched "LSTM-CTC", "10181830", "MFCC").
 
 ### [inference] Effect on ranking or benchmark plan
 
-No change. This paper is weaker evidence than what the survey already uses
+No change. This paper offers less evidence than what the survey already uses
 for the same architecture family: no SNR sweep, no CER/WER, a single fixed
-5 WPM speed, a tiny two-word-clip synthetic dataset, and a headline result
-(95% training accuracy) that is actually the most overfit of its three
-configurations (4% validation accuracy, worse than the other two models'
-7%). It does not add or contradict any figure in the survey's SNR
+5 WPM speed, a small two-word-clip synthetic dataset, and a headline result
+(95% training accuracy) whose validation accuracy is the lowest of its three
+configurations (4%, against the other two models' 7%). It does not add or contradict any figure in the survey's SNR
 conversion table or in the ranked-candidates table, and it gives no
 architecture detail (parameter count, MFCC dimension) precise enough to
 compare against VE3NEA's DeepCW or morseformer. It is best read as a
@@ -220,8 +219,8 @@ generically that "as the signal-to-noise ratio decreases the noise and
 jitter makes it more difficult to produce accurate timing information" and
 that "some CW stations don't comply with dit/dah timing standards" [fact],
 but gives no numbers for either effect. The lengthy reader-comment thread
-that follows the article (roughly 30 of the "35 pages") is off-topic — it
-is almost entirely an unrelated argument between commenters about learning
+that follows the article (roughly 30 of the "35 pages") is outside this
+document's scope — it is mostly a discussion between commenters about learning
 CW versus using decoders, plus one tangential later comment (unrelated
 commenter) mentioning "-12.2 dB SNR" wavelet experiments on NCDXF/IARU
 beacons — not part of this article and not attributed to AG1LE, so it is
@@ -278,6 +277,6 @@ CER, WER, or SNR numbers, already effectively represented in the project's
 survey through the fldigi SOM-codebook citations it is a companion piece
 to. It confirms detail (7×7/14-character/BMU) already in
 `hobbyist_decoders.md` rather than adding new quantitative evidence, and it
-predates and is far weaker than the CNN+LSTM+CTC and Bayesian/HMM work the
+predates, and carries far less quantitative evidence than, the CNN+LSTM+CTC and Bayesian/HMM work the
 current ranking (dit-matched filter → CNN+LSTM+CTC → Bell-style HMM →
 hybrids) is actually based on.

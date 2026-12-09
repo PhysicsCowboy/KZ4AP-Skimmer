@@ -17,7 +17,7 @@ against the numbers. Several of these were found by review but are invisible
 to the current benchmark, which only has clean, well-separated signals of
 10–30 dB SNR (500 Hz, key-down).
 
-### "Digital" cutouts heard in Listen: the station, or the receive chain? (owner, 2026-12-09; the owner to look tonight)
+### "Digital" cutouts heard in Listen: splices in HDSDR's recording (owner, 2026-12-09; cause found the same day)
 
 The owner hears cutouts that sound digital, not like analog noise, while
 listening to 7018.224 kHz in his HDSDR recording of 2026-11-04 (13:56:59Z,
@@ -39,14 +39,36 @@ bright, narrow streaks around the followed trace. Measured (scratch,
   control's 1.1 dB). Twelve elements are under 40 ms, against a dot of
   about 70 ms.
 
-My first reading blamed the transmitting station (he mentions a connector
-problem in the text). The owner is not convinced: he has heard similar
-cutouts on other stations. The next step is his examples from other
-stations and recordings (recording, frequency, stream time). Then the same
-measurements on them, and a search for the signature (steady elements, steps
-between them, shortened elements) over every strong station. Anything
-common to several stations at one instant would point to the receive chain
-(the radio, HDSDR's recording, or our reading of it), not to a transmitter.
+My first reading attributed the cutouts to the transmitting station (its
+text mentions a connector problem). The owner was not convinced: he has
+heard similar cutouts on other stations.
+
+**Cause found (2026-12-09, scratch `build/cutouts-1/`):** the HDSDR file
+itself is spliced. In 77 runs (9.49 s of the 367.53 s file, 0.25 ms to
+1.032 s each), the 250 kHz I/Q equals the samples exactly 258 048 samples
+(1.032192 s) later or earlier, up to one constant complex factor (|c| = 1.000,
+−129.6°): at 295.1385 s, correlation 0.9999 and a residual of 1.2 codes rms
+against a signal of 104 codes rms. Splice edges fall on a 63-sample grid. About
+9 s more are missing: the onsets of the FT8 segment drift against the 15 s slot
+grid by about 9.3 s, and the auxi chunk spans 377.29 s of wall clock for
+367.53 s of samples. Every station jumps at each splice, so elements stop or
+start mid-element (the very short elements), and each cut through a strong
+signal is a click a few kHz wide (the streaks). The signature fits a 1.032 s ring
+buffer whose read and write positions lap (conjecture; where it lives, HDSDR,
+its ExtIO or the driver, is unknown). The owner's 22, 24 and 28 s fall on
+splices; his 14 s is a fade of that station alone (the investigation's reading).
+The level staircase above is fading, not correlated between stations.
+
+What follows: that recording is a flawed test asset (2.6% misplaced samples,
+about 9 s lost), not to be used for try-its or scoring from now on. It was in
+checkpoint 4's windows (`docs/plans/data/2026-11-15-checkpoint-4/windows.csv`)
+and checkpoint 5's CW Skimmer replays (`cws-replays.csv`); both programs read the
+same file there, so those comparisons stand, but its absolute scores carry the
+splices. Separately, by the same
+FT8-grid check our own recording of 2026-11-17 (40 m, 7030 kHz, before
+sample-count-1) loses about 1.44 s in its hour, with no repeats: check
+recordings made since sample-count-3 the same way, as an independent test of
+the clock check.
 
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
@@ -253,14 +275,15 @@ evidence per CPU cycle, is:
      2–3 Mflop/s per channel at about 200 samples/s.
    Change from Bell: feed it option 1's matched-filter likelihoods instead
    of his 100 Hz filter's envelope, work in log probabilities, and add an
-   interference/impulse state (his field failures came from interference).
+   interference/impulse state (the errors in his field tests came from
+   interference).
    **Lessons from manta's `hsmm` decoder**, a built and tested
    explicit-duration decoder of this kind (`docs/research/manta-notes.md`,
    sections 3–5):
    - it models element durations as **log-normal** (standard deviation of
      ln(duration) 0.22, durations admitted only within 0.6–1.5 × nominal),
      not Laplacian as Bell does; compare the two on benchmark category C
-     (poor fists);
+     (irregular fists);
    - **one speed per hypothesis:** each token carries its own dit length,
      updated by an exponential average (weight 0.2 per element) within
      8–60 WPM and seeded at 5 speeds (about 12–50 WPM); tokens merge on
@@ -1957,8 +1980,8 @@ purpose.
   program can one day feed the RBN. An option shows signed calls only.
 - **The known-call list.** Optional and skimmer only; the program never ships one. The user either names their own
   file or presses a button that downloads MASTER.SCP for them; the app reaches the network only then.
-- **Extras.** Features CW Skimmer lacks are welcome. The survey's purpose is that nothing of CW Skimmer's that we
-  want is left out.
+- **Extras.** New features are welcome. The survey's purpose is that no feature an operator would expect of a
+  skimmer is left out.
 - *Done in `app-modes-1` (2026-11-18):* the first three, in the app (Mode, List and Known calls on the toolbar's third row;
   `--decoder-only`, `--signed-only`).
 - **The plain decoder is its own window (owner, 2026-11-19).** "The 'decoder-only' mode is intended almost as an

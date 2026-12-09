@@ -118,14 +118,14 @@ coded by hand and cross-checked against the coherent/noncoherent table already i
   waterfall display" [read]. These sit in the manual's audio-output DSP section. Whether the decoders see the blanker's
   output is not stated [gap].
 - **Frequency.** No statement on AFC, chirp or drift was found. RBN asks senders not to "change frequency enough to
-  confuse the software" and to send clean, constant-speed code [read: RBN sender guide]. G4ILO found Skimmer "fussy"
-  about tuning and MRP40's AFC better at following drifting stations [secondary: G4ILO 2012, as recorded in
+  confuse the software" and to send clean, constant-speed code [read: RBN sender guide]. G4ILO found Skimmer needed
+  exact tuning and MRP40's AFC better at following drifting stations [secondary: G4ILO 2012, as recorded in
   `docs/research/g4ilo-2012-notes.md`].
 - **RBN.** RBN CW nodes run CW Skimmer / Skimmer Server, so the RBN's practice is Skimmer's [read: RBN sender guide].
 - **Measured behavior in fading.** VE3NEA's own benchmark: Skimmer's character error stays near 40% at f_D = 3 Hz
   even at S₅₀₀ = +27.8 dB, while DeepCW reaches 1% there [secondary: VE3NEA DeepCW `accuracy_charts.ipynb`, as
-  tabulated in `docs/research/decoder-survey.md`]. Fast fading defeats even the market-leading decoder. The cause is
-  not documented.
+  tabulated in `docs/research/decoder-survey.md`]. Fast fading is hard even for the most widely used skimmer decoder.
+  The cause is not documented.
 
 ### 2.2 fldigi's CW decoder (W1HKJ; current `master`)
 
@@ -202,7 +202,7 @@ Decoding*) [read, Internet Archive text]:
 - **Fading.** Training uses flat Rayleigh at 0.1 to 3 Hz, so fading is learned. There are no chirp, clicks, QRN or
   drift [secondary, same notes].
 - **Detection.** Noncoherent (magnitude) on about 30 Hz bins, with the network doing the rest.
-- **Result.** It is the decoder that survives f_D = 3 Hz in VE3NEA's benchmark (section 2.1).
+- **Result.** It is the decoder that keeps a low error at f_D = 3 Hz in VE3NEA's benchmark (section 2.1).
 
 ### 2.5 MRP40 and Morse Expert
 

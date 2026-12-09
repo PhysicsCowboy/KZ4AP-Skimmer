@@ -94,8 +94,8 @@ superseded by plan D17's 76 Hz filter.
   2017-12-22, hosted by K0PIR]. This 2 ms default conflicts with the 4 ms of Icom's other current rigs, and I did
   not check it in Icom's manual.
 - **Yaesu FTDX10.** "CW WAVE SHAPE: Sets the rise and fall times of the keying envelope": 4/6/8 ms, default 6 ms
-  [S: FTDX10 Operation Manual, 2021]. A third-party guide (cw599.com) gives the start value as 4 ms [2]. That is
-  wrong against the manual.
+  [S: FTDX10 Operation Manual, 2021]. A third-party guide (cw599.com) gives the start value as 4 ms [2]. That
+  differs from the manual.
 - **Yaesu FTDX101D/MP.** ARRL tested them at "the default rise time setting" but did not state its value [S: *QST*
   November 2019 and December 2020]. Earlier Yaesu rigs offered "4, 6, and 8 ms" [S: *QST* August 2023, on "some
   prior Yaesu rigs"].
