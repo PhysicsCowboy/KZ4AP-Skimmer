@@ -137,9 +137,10 @@ comparisons included; KC2LRC-1 (undecided, at most about 0.5 s missing) and KC2L
 seconds, so in our four damaged files the cut is by call: a call is dropped from
 every count (both programs' and the reference's) only when all reports of it by both
 programs and all RBN spots of it fall inside the same widened damaged window; a call
-heard anywhere else in the file stays. The damaged windows are the ones the FT8
-timeline located, 15–45 s each, the uncertain ones included (for 1855Z, 315–332 s
-and 540–556 s, which hold both its drops and its spliced runs), each widened by 30 s
+heard anywhere else in the file stays. The damaged windows are the spans the offline
+check lists for the file in `docs/plans/data/recording-register.csv` (column
+`ft8_steps`, every change, the ones marked uncertain included; for 1855Z, 300–330 s
+and 525–555 s, which hold both its drops and its spliced runs), each widened by 30 s
 on both sides so that a call broken by the damage and reported just after it counts
 as inside (30 s is a heuristic). The times: ours from the calls file (`first_s`,
 `last_s`, file seconds); the RBN's from its whole-second UTC less the recording's
@@ -149,7 +150,7 @@ widened window, unless finer times are recovered (checkpoint 5's `d1a-missed.csv
 has file seconds, `cws_t_s`, from a scratch tool not in the repository). The
 location is approximate: a loss smaller than the timeline's scatter may stay in what
 is scored. Expected effect (conjecture): a few calls at most, since the located
-damage is 0.8–2.1 s per file and most stations are heard many times; the next
+damage is 0.8–2.2 s per file (the register's net changes) and most stations are heard many times; the next
 checkpoint reports how many calls each file loses, and the D1a scores with and
 without the change once, so the effect is visible; the earlier checkpoints stand as
 recorded.
