@@ -122,7 +122,7 @@ void DeliveryClock::finish() {
         }
     }
     if (candidate_) take_step();
-    release(true);  // what is still held is judged on the evidence there is: no catch-up came before the end
+    release(true);  // what is still held is judged on the evidence there is (release: only a confirmed one can be a loss)
 }
 
 void DeliveryClock::release(bool all) {
@@ -136,8 +136,15 @@ void DeliveryClock::release(bool all) {
             if (candidate_ && candidate_->sign < 0 && candidate_->first <= p.boundary + kReverseWindows) break;
         }
         ClockLoss loss = p.loss;
+        const bool held = compared >= p.boundary + kReverseWindows;
         pending_.pop_front();
         loss.confirmed = loss.numbering_ms > 0.0 && std::abs(loss.numbering_ms - loss.ms) <= kSizeToleranceMs;
+        if (!held && !loss.confirmed && loss.ms > kClockOnlyThresholdMs) {
+            // The stream ended before a catch-up could undo it (a process starved up to the end looks the same): not a loss.
+            ++unjudged_;
+            unjudged_ms_ += loss.ms;
+            continue;
+        }
         if (loss.ms <= (loss.confirmed ? kThresholdMs : kClockOnlyThresholdMs)) {
             ++dismissed_;
             continue;

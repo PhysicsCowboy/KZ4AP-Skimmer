@@ -180,31 +180,59 @@ TEST(DeliveryClock, FindsARealLossAmongARiseOfTheLatencyAndAStarvation) {
     EXPECT_GE(clock.dismissed(), 2u);  // the rise and the starvation, at least
 }
 
-TEST(DeliveryClock, FinishJudgesALossNearTheEndAndNoneInTheLast10S) {
+TEST(DeliveryClock, FinishJudgesAConfirmedLossNearTheEndLeavesAClockOnlyOneUnjudgedAndFindsNoneInTheLast11S) {
     for (const double at_s : {270.0, 292.0}) {
-        SCOPED_TRACE(at_s);
-        StreamShape shape;
-        shape.seconds = 300.0;
-        shape.lost_from_s = at_s;
-        shape.lost_to_s = at_s + 0.05;
-        const std::vector<Arrival> stream = make_stream(shape);
-        DeliveryClock clock(kRate);
-        std::size_t before_finish = 0;
-        for (const Arrival& a : stream) {
-            clock.on_block(a.t_s, a.count);
-            before_finish += clock.found().size();
-        }
-        EXPECT_EQ(before_finish, 0u) << "held for its catch-up window";
-        clock.finish();
-        if (at_s < 300.0 - DeliveryClock::kMinCompareWindows * DeliveryClock::kWindowS) {
-            ASSERT_EQ(clock.found().size(), 1u);
-            EXPECT_NEAR(clock.found()[0].ms, dropped_ms(50.0), DeliveryClock::kSizeToleranceMs);
-        } else {
+        for (const bool numbered : {true, false}) {
+            SCOPED_TRACE(std::to_string(at_s) + (numbered ? " s, numbers skip" : " s, clock only"));
+            StreamShape shape;
+            shape.seconds = 300.0;
+            shape.lost_from_s = at_s;
+            shape.lost_to_s = at_s + 0.05;
+            const std::vector<Arrival> stream = make_stream(shape);
+            const std::uint64_t lost = static_cast<std::uint64_t>(std::llround(dropped_ms(50.0) * kRate / 1000.0));
+            DeliveryClock clock(kRate);
+            std::size_t before_finish = 0;
+            bool skipped = false;
+            for (const Arrival& a : stream) {
+                if (numbered && !skipped && a.t_s >= at_s + 0.1) {
+                    clock.on_numbering_skip(a.t_s, lost);
+                    skipped = true;
+                }
+                clock.on_block(a.t_s, a.count);
+                before_finish += clock.found().size();
+            }
+            EXPECT_EQ(before_finish, 0u) << "held for its catch-up window";
+            clock.finish();
+            if (at_s < 300.0 - DeliveryClock::kMinCompareWindows * DeliveryClock::kWindowS && numbered) {
+                ASSERT_EQ(clock.found().size(), 1u);
+                EXPECT_TRUE(clock.found()[0].confirmed);
+                EXPECT_NEAR(clock.found()[0].ms, dropped_ms(50.0), DeliveryClock::kSizeToleranceMs);
+                EXPECT_EQ(clock.unjudged_at_end(), 0u);
+            } else if (at_s < 300.0 - DeliveryClock::kMinCompareWindows * DeliveryClock::kWindowS) {
+                EXPECT_TRUE(clock.found().empty());
+                EXPECT_EQ(clock.unjudged_at_end(), 1u);
+                EXPECT_NEAR(clock.unjudged_at_end_ms(), dropped_ms(50.0), DeliveryClock::kSizeToleranceMs);
+            } else {
+                EXPECT_TRUE(clock.found().empty());
+                EXPECT_EQ(clock.unjudged_at_end(), 0u);
+            }
+            clock.on_block(stream.back().t_s + 1.0, 63);  // after finish: ignored
             EXPECT_TRUE(clock.found().empty());
         }
-        clock.on_block(stream.back().t_s + 1.0, 63);  // after finish: ignored
-        EXPECT_TRUE(clock.found().empty());
     }
+}
+
+TEST(DeliveryClock, AStreamStillLateAtItsEndIsNoLossButUnjudged) {
+    // A process starved for the last 30 s before the stop: everything the radio made since comes 500 ms late, never caught up.
+    StreamShape shape;
+    shape.seconds = 300.0;
+    shape.late_from_s = 265.0;
+    shape.late_to_s = 1000.0;
+    shape.late_ms = 500.0;
+    DeliveryClock clock(kRate);
+    EXPECT_TRUE(run(make_stream(shape), clock).empty());
+    EXPECT_EQ(clock.unjudged_at_end(), 1u);
+    EXPECT_NEAR(clock.unjudged_at_end_ms(), 500.0, DeliveryClock::kSizeToleranceMs);
 }
 
 TEST(DeliveryClock, FindsTwoLossesFortySecondsApart) {

@@ -57,8 +57,9 @@ public:
     // A forward skip of the API's numbers, noted with the block it came at (t_s as for on_block; before on_block for it).
     void on_numbering_skip(double t_s, std::uint64_t samples);
     // The stream's end: the open window closes, the last boundaries are compared with what windows there are after them (at least
-    // kMinCompareWindows, so a loss in the last 10 s is not found), and every shortfall still held is judged without waiting for a
-    // catch-up. Fills found(); later blocks are ignored.
+    // kMinCompareWindows: a loss in the last 11 s is not found), and every shortfall still held is judged without waiting for a
+    // catch-up: one the numbers confirm is a loss as before; a clock-only one held fewer than kReverseWindows boundaries is not
+    // judged (unjudged_at_end), since the stream may have ended while late. Fills found(); later blocks are ignored.
     void finish();
     // The losses the last on_block or finish found (mostly none).
     const std::vector<ClockLoss>& found() const { return found_; }
@@ -72,6 +73,9 @@ public:
     std::optional<double> largest_s_ms() const { return largest_s_ms_; }
     // Shortfalls taken as steps but not reported: undone by a catch-up, or left under their threshold.
     std::uint64_t dismissed() const { return dismissed_; }
+    // Clock-only shortfalls over kClockOnlyThresholdMs that finish() found held too briefly to judge: their count and total, ms.
+    std::uint64_t unjudged_at_end() const { return unjudged_; }
+    double unjudged_at_end_ms() const { return unjudged_ms_; }
 
     static constexpr double kWindowS = 1.0;  // s of counter time; heuristic, about one sawtooth period
     // Windows on each side of a boundary. Measured: on build/trace-1 the largest |s_b| over all boundaries, no loss, is 4.3 ms with
@@ -148,6 +152,8 @@ private:
     };
     std::deque<Pending> pending_;
     std::uint64_t dismissed_ = 0;
+    std::uint64_t unjudged_ = 0;
+    double unjudged_ms_ = 0.0;
     bool finished_ = false;
     std::deque<Skip> skips_;
     bool armed_ = false;

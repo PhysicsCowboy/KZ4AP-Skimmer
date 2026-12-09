@@ -444,6 +444,8 @@ void SdrplaySource::stop_stream() {
         }
         clock_.finish();
         for (const ClockLoss& loss : clock_.found()) on_clock_loss(loss);
+        unjudged_at_end_ms_.store(clock_.unjudged_at_end_ms());
+        unjudged_at_end_.store(clock_.unjudged_at_end());
     });
 }
 
@@ -615,6 +617,8 @@ RadioStatus SdrplaySource::radio_status() const {
     status.losses = losses_.load();
     status.lost_samples = lost_samples_.load();
     status.losses_confirmed = losses_confirmed_.load();
+    status.unjudged_at_end = unjudged_at_end_.load();
+    status.unjudged_at_end_ms = unjudged_at_end_ms_.load();
     status.clock_armed = clock_armed_.load();
     if (have_rate_offset_.load()) status.rate_offset_ppm = rate_offset_ppm_.load();
     status.numbering_skips = skips_.load();

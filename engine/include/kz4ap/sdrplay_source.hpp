@@ -156,6 +156,8 @@ private:
     std::atomic<bool> clock_armed_{false};
     std::atomic<double> rate_offset_ppm_{0.0};
     std::atomic<bool> have_rate_offset_{false};
+    std::atomic<std::uint64_t> unjudged_at_end_{0};
+    std::atomic<double> unjudged_at_end_ms_{0.0};
     std::atomic<std::uint64_t> skips_{0};
     std::atomic<std::uint64_t> skipped_{0};
     std::atomic<std::uint64_t> steps_back_{0};

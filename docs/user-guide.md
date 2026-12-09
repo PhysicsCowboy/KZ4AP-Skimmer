@@ -494,8 +494,10 @@ to within a second and sizes it to within about 4 ms. It reports a loss over
 makes up for itself within 40 s (the computer too busy for a while) is no
 loss, nor is a lasting rise of the delay by up to 16 ms. A loss in the first
 10 s or the last 11 s of the stream is not found; when the program quits with
-`--report`, the radio's stream is ended first, so losses in its last minute
-are counted.
+`--report`, the radio's stream is ended first: a loss in its last minute the
+radio's numbers confirm is counted, and one by the clock alone, which the
+computer falling behind just before the end would look like, is counted
+apart as `radio_unjudged_at_end` (how many, and their total in ms).
 
 The radio's driver also numbers its samples, and the program follows the
 numbers as a second opinion. Where they jump, "radio numbering skips,
@@ -530,7 +532,7 @@ With `--report` the same counts appear as `radio_clock_check` (`armed`, or
 `pending` in the first 30 s), `radio_rate_offset_ppm` (the radio's rate against
 the computer's clock, in parts per million, once 60 s have been measured, or
 `unknown`), `radio_losses`, `radio_lost_samples`, `radio_lost_ms`,
-`radio_losses_confirmed`, `radio_numbering` (`unverified, not filled` or
+`radio_losses_confirmed`, `radio_unjudged_at_end` (count and ms), `radio_numbering` (`unverified, not filled` or
 `unverified, filled`), `radio_numbering_skips`,
 `radio_numbering_skipped_samples`, `radio_filled_samples`,
 `radio_numbering_steps_back`, `radio_numbers_trusted` (`never` if the numbers

@@ -2115,6 +2115,9 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "radio_lost_samples: " << radio.lost_samples << "\n";
         out << "radio_lost_ms: " << QString::number(static_cast<double>(radio.lost_samples) * 1000.0 / runner_->source().sample_rate(), 'f', 3) << "\n";
         out << "radio_losses_confirmed: " << radio.losses_confirmed << "\n";
+        // Clock-only shortfalls the stream's end came too soon after to judge (DeliveryClock::finish): not losses.
+        out << "radio_unjudged_at_end: " << radio.unjudged_at_end << " shortfalls, " << QString::number(radio.unjudged_at_end_ms, 'f', 3)
+            << " ms\n";
         // The API's sample numbers (SampleNumbering), corroboration only, unverified (docs/decision-log.md, 2026-12-09): whether skips
         // are filled (--radio-fill-gaps), the places they skipped and the samples skipped, the zeros put in for those up to 2 s if
         // filling, the times they stepped back; whether they were ever trusted, and the blocks that did not follow on.

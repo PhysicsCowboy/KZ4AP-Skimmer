@@ -63,6 +63,9 @@ struct RadioStatus {
     std::uint64_t losses_confirmed = 0;
     bool clock_armed = false;
     std::optional<double> rate_offset_ppm;
+    // At the stream's end (RadioControl::stop_stream), clock-only shortfalls too recent to judge: their count and total, ms.
+    std::uint64_t unjudged_at_end = 0;
+    double unjudged_at_end_ms = 0.0;
     // The radio's own sample numbers (SampleNumbering, sample_numbering.hpp), corroboration only: the places they skipped and the
     // samples skipped, filled or not (unverified: on the first radio runs most skips were no loss); the samples of exact zeros put in
     // their place; the times trusted numbers stepped backward.
