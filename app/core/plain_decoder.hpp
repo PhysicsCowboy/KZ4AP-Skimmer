@@ -35,9 +35,6 @@ inline constexpr double kTurnoverHz = 60.0;
 // The waterfall shows the passband and this much beyond each edge, Hz. Heuristic: the edges' roll-off in view.
 inline constexpr double kPassbandMarginHz = 100.0;
 
-// The live listed row nearest freq_hz (Hz from the span's center) within reach_hz; none if none is.
-std::optional<std::uint32_t> live_row_near(const TrackTable& table, double freq_hz, double reach_hz);
-
 // What the automatic pane should follow now, given what it follows: the live row nearest the pitch (pitch_hz, Hz from the span's
 // center: the pitch, negated on the lower sideband) within kNearPitchHz, unless the followed signal is live, within that reach and no
 // more than kSwitchMarginHz farther from the pitch than it. None: go on as it is.
@@ -63,6 +60,8 @@ struct PassbandView {
     // The audio frequency of an engine frequency (Hz from the span's center), and the widget's frequency for it.
     double audio_hz(double engine_hz) const { return lower_sideband ? -engine_hz : engine_hz; }
     double widget_hz(double engine_hz) const { return audio_hz(engine_hz) - center_audio_hz; }
+    // The engine frequency (Hz from the span's center) the widget's frequency stands for: widget_hz's inverse.
+    double engine_hz(double widget_hz) const { return lower_sideband ? -(widget_hz + center_audio_hz) : widget_hz + center_audio_hz; }
     // The row cut to the view (a row of fft_size columns, as the feed gives it at 48 kHz); a row of another size gives an empty row.
     WaterfallRow cut(const WaterfallRow& row) const;
 };

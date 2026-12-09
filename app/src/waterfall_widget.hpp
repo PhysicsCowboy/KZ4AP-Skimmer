@@ -1,5 +1,6 @@
 // The waterfall: newest row at the top, frequency across in kHz from the center, stream time down the left, the color
-// scale on the right in dBFS, and a marker per track, which a click picks (trackClicked). The arithmetic is in core/waterfall.hpp.
+// scale on the right in dBFS, and a marker per track, which a click picks (trackClicked); a click near no marker gives its frequency
+// (frequencyClicked). The arithmetic is in core/waterfall.hpp.
 #pragma once
 
 #include "waterfall.hpp"
@@ -62,13 +63,26 @@ public:
     void set_receiver_audio_floor(bool on) { floor_tracker_.set_receiver_audio(on); }
     const DbScale& scale() const { return scale_; }
 
-    // A click picks the marker nearest to it across, within this, pixels (heuristic: the marker's triangle is 8 pixels wide).
+    // A click in the band of marker triangles picks the marker nearest to it across within this, pixels (heuristic: the marker's
+    // triangle is 8 pixels wide). A click in the picture picks one only within the click's reach, click_reach_hz (30 Hz, or a pixel
+    // if wider), and otherwise gives its frequency (frequencyClicked).
     static constexpr int kPickPx = 8;
+    // A frequency marked with a dashed line down the picture (the one-signal pane waiting there for a signal), Hz from the center as
+    // the markers' are; none: no line.
+    void set_waiting_hz(std::optional<double> freq_hz);
+    // What a click at this frequency (Hz from the center) on the picture does: trackClicked or frequencyClicked, as for the mouse. For
+    // runs without an operator (the transport's click=KHZ).
+    void click_at_hz(double freq_hz);
+    // The width of a pixel of the picture now, Hz (the span over the plot's width); 0 before a stream starts.
+    double pixel_hz() const { return started_ ? axis_.sample_rate_hz / plot_rect().width() : 0.0; }
 
 signals:
     void floorChanged(double floor_dbfs);
-    // A click on the picture or the markers' band at a marker: that track.
+    // A click at a marker (kPickPx in the band, the click's reach in the picture): that track.
     void trackClicked(std::uint32_t id);
+    // A click in the picture with no marker within its reach: the frequency clicked, Hz from the center (the widget's, as the
+    // markers' are), and the reach, Hz (click_reach_hz: 30 Hz, or one pixel at the present zoom if wider).
+    void frequencyClicked(double freq_hz, double reach_hz);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -87,6 +101,8 @@ private:
     QRect marker_band_rect() const;
     // What a new row moves: the picture and the time ruler beside it.
     QRegion scrolling_region() const;
+    // A click at x, pixels in the plot, in the band of triangles or the picture: a marker as kPickPx says, else the frequency there.
+    void click_at_x(int x, bool in_band);
 
     // Rows kept to redraw after a resize or a change of scale, newest last; a 4K display's height (heuristic).
     static constexpr std::size_t kHistoryRows = 2160;
@@ -109,6 +125,7 @@ private:
     bool markers_stale_ = true;
     std::array<std::vector<QLine>, 2> marker_lines_;  // into the plot: live, ended
     std::optional<QLine> selected_line_;
+    std::optional<double> waiting_hz_;
     std::vector<CallLabel> call_labels_;
     struct PlacedLabel {
         QRect rect;  // in the widget

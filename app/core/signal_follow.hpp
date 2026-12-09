@@ -16,8 +16,17 @@
 namespace kz4ap::app {
 
 // The listed row nearest to freq_hz, Hz from the span's center, within max_hz: a live one if any is that near, else an ended one. For a
-// click on a call (CallRow::freq_hz) or on the waterfall.
+// click on a call (CallRow::freq_hz) or the transport's follow=KHZ.
 std::optional<std::uint32_t> row_near(const TrackTable& table, double freq_hz, double max_hz);
+// The live listed row nearest to freq_hz within max_hz; none if no live row is that near (an ended one is not taken). For the plain
+// decoder's pane at the pitch (plain_decoder.hpp) and a wait at a
+// click on the waterfall (SignalFollow::wait_at): the station clicked is live.
+std::optional<std::uint32_t> live_row_near(const TrackTable& table, double freq_hz, double max_hz);
+// The reach of a click on the waterfall's picture, Hz: TrackTable::kSamePlaceHz, or one pixel of the picture at its zoom (pixel_hz,
+// Hz) if that is wider: a click on a trace's pixel lands up to half a pixel from its frequency, so at a coarse zoom 30 Hz alone would
+// often miss it (a pixel is about 108 Hz at 192 kHz on a plot about 1 780 pixels wide). Heuristic, decided in early-click-1's review
+// (decision log, 2026-12-08).
+double click_reach_hz(double pixel_hz);
 
 class SignalFollow {
 public:
@@ -39,6 +48,16 @@ public:
     // follow().
     bool follow_on(const TrackTable& table, std::uint32_t track_id);
     void clear();
+    // Waits for a signal at freq_hz, Hz from the span's center (a click on the waterfall where no marker is near: a station's track is
+    // listed only seconds after it starts, once its text reads as plausible): forgets what was followed and follows nothing, and
+    // update() then follows the live row live_row_near() finds within reach_hz (at least TrackTable::kSamePlaceHz; click_reach_hz), the
+    // nearest, at the first update that finds one (one already listed is taken at the next). follow(), follow_on() and clear() end
+    // the wait.
+    void wait_at(double freq_hz, double reach_hz = TrackTable::kSamePlaceHz);
+    // The frequency waited at, Hz from the span's center, while waiting.
+    std::optional<double> waiting_hz() const { return waiting_hz_; }
+    // How far from it a row is taken, Hz, while waiting.
+    double waiting_reach_hz() const { return waiting_reach_hz_; }
     bool active() const { return key_.has_value(); }
     // Whether this is the followed row (it holds the followed track): a selection restored after the list's layout changed.
     bool is_row(const TrackRow& row) const;
@@ -64,6 +83,8 @@ private:
     void take(const TrackRow& row);
     void carry_current();
 
+    std::optional<double> waiting_hz_;  // wait_at's frequency, Hz from the span's center, until a row is found near it
+    double waiting_reach_hz_ = TrackTable::kSamePlaceHz;  // Hz
     std::optional<std::uint32_t> key_;  // a track of the followed row, the newest known
     std::uint32_t newest_track_ = 0;    // the newest track id the followed signal has had
     double last_heard_s_ = -1e300;      // s of stream: its latest symbol's end, or its start before any

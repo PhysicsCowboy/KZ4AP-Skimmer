@@ -201,6 +201,8 @@ TEST(PlainDecoder, ThePassbandViewCutsTheRowInAudioOrder) {
     EXPECT_EQ(ecut.dbfs.front(), 1024.0f - 132);
     EXPECT_EQ(ecut.dbfs.back(), 1024.0f - 9);
     EXPECT_DOUBLE_EQ(engine.widget_hz(-1000.0), -1000.0 - engine.center_audio_hz);
+    // A click's widget frequency back to the engine's (a click on the waterfall where no marker is near), on every form.
+    for (const PassbandView& v : {usb, lsb, engine}) EXPECT_DOUBLE_EQ(v.engine_hz(v.widget_hz(-700.0)), -700.0);
 }
 
 namespace {

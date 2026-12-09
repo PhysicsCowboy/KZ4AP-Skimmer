@@ -1,5 +1,7 @@
 #include "waterfall_widget.hpp"
 
+#include "signal_follow.hpp"
+
 #include <QEvent>
 #include <QFontMetrics>
 #include <QMouseEvent>
@@ -50,6 +52,7 @@ void WaterfallWidget::start(double sample_rate_hz, int fft_bins, std::optional<d
     started_ = true;
     history_.clear();
     markers_.clear();
+    waiting_hz_.reset();
     call_labels_.clear();
     placed_labels_.clear();
     floor_tracker_.reset();
@@ -171,20 +174,62 @@ void WaterfallWidget::mousePressEvent(QMouseEvent* event) {
     const QRect plot = plot_rect();
     const QPoint at = event->position().toPoint();
     if (at.x() < plot.left() || at.x() > plot.right() || at.y() < marker_band_rect().top() || at.y() > plot.bottom()) return;
-    const int x = at.x() - plot.left();
+    click_at_x(at.x() - plot.left(), at.y() < plot.top());
+}
+
+void WaterfallWidget::click_at_hz(double freq_hz) {
+    if (!started_) return;
+    const int width = plot_rect().width();
+    const double px = axis_.x_for_hz(freq_hz, width);
+    if (px < 0 || px > width) return;
+    click_at_x(static_cast<int>(std::lround(px)), false);
+}
+
+void WaterfallWidget::click_at_x(int x, bool in_band) {
+    const int width = plot_rect().width();
+    // The frequency at that pixel (axis_.x_for_hz's inverse, as the markers are placed), and the reach of a click in the picture.
+    const double freq_hz = axis_.hz_for_x(x, width);
+    const double reach_hz = click_reach_hz(axis_.sample_rate_hz / width);
     std::optional<std::uint32_t> best;
-    int best_px = kPickPx + 1;
-    for (std::size_t i = 0; i < markers_.size() && i < marker_x_.size(); ++i) {
-        if (marker_x_[i] < 0) continue;
-        const int px = std::abs(marker_x_[i] - x);
-        // The nearer; at the same distance a live one. (marker_x_ is set with the markers, at most a tick after a resize.)
-        const bool better = px < best_px || (px == best_px && best && markers_[i].live);
-        if (better) {
-            best_px = px;
-            best = markers_[i].id;
+    if (in_band) {
+        // In the band of triangles: the nearest marker within kPickPx.
+        int best_px = kPickPx + 1;
+        for (std::size_t i = 0; i < markers_.size() && i < marker_x_.size(); ++i) {
+            if (marker_x_[i] < 0) continue;
+            const int px = std::abs(marker_x_[i] - x);
+            // The nearer; at the same distance a live one. (marker_x_ is set with the markers, at most a tick after a resize.)
+            const bool better = px < best_px || (px == best_px && best && markers_[i].live);
+            if (better) {
+                best_px = px;
+                best = markers_[i].id;
+            }
+        }
+    } else {
+        // In the picture: a marker only within the click's reach, so that a click on a station not yet listed is not taken by a
+        // neighbor's marker 8 pixels (about 870 Hz at 192 kHz) away.
+        double best_hz = reach_hz;
+        bool best_live = false;
+        for (const Marker& m : markers_) {
+            const double hz = std::abs(m.freq_hz - freq_hz);
+            const bool better = hz < best_hz || (hz == best_hz && (!best || (m.live && !best_live)));
+            if (better) {
+                best_hz = hz;
+                best_live = m.live;
+                best = m.id;
+            }
         }
     }
-    if (best) emit trackClicked(*best);
+    if (best) {
+        emit trackClicked(*best);
+    } else {
+        emit frequencyClicked(freq_hz, reach_hz);
+    }
+}
+
+void WaterfallWidget::set_waiting_hz(std::optional<double> freq_hz) {
+    if (freq_hz == waiting_hz_) return;
+    waiting_hz_ = freq_hz;
+    update(plot_rect());
 }
 
 void WaterfallWidget::set_floor_dbfs(double floor_dbfs) {
@@ -377,6 +422,15 @@ void WaterfallWidget::paintEvent(QPaintEvent* event) {
         if (selected_line_) {
             p.setPen(QPen(QColor(255, 120, 60), 1, Qt::DashLine));
             p.drawLine(*selected_line_);
+        }
+        // The frequency the pane waits at: a dashed line all the way down, as the followed signal's, in white (no marker yet).
+        if (waiting_hz_) {
+            const double px = axis_.x_for_hz(*waiting_hz_, plot.width());
+            if (px >= 0 && px <= plot.width()) {
+                const int x = plot.left() + static_cast<int>(std::lround(px));
+                p.setPen(QPen(QColor(255, 255, 255), 1, Qt::DashLine));
+                p.drawLine(x, plot.top(), x, plot.bottom());
+            }
         }
         // The calls, below the markers' short lines, each on a dark box so it reads over any color.
         if (!placed_labels_.empty()) {
