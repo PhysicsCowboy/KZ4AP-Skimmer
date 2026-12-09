@@ -384,6 +384,8 @@ A binary list (MASTER.DTA) is refused, as is a file with no call in it.
 | `--rate HZ` | The radio's sample rate: 96000, 192000, 384000 or 768000 Hz. |
 | `--gain-reduction DB`, `--lna-state N` | The radio's IF gain reduction (20 to 59 dB) and LNA state (0 to 9, 0 the most gain). |
 | `--list-sdrplay` | List the SDRplay radios' serial numbers and models, open none, and quit. |
+| `--radio-fill-gaps` | Fill the skips in the radio's sample numbers, up to 2 s each, with silence (off by default: the skips are unverified; see "The radio"). |
+| `--radio-trace FILE` | Write a CSV line for every block and event the radio's driver delivers (about 0.55 GB an hour at 192 kHz; see "The radio"). |
 | `--listen`, `--listen-wav FILE` | Start with listening on, to the sound device or to a WAV file (with `--plain`: the WAV file being decoded). |
 | `--pitch HZ`, `--listen-width HZ`, `--volume DB` | Listening's pitch, filter width and volume. |
 | `--spot-server`, `--spot-port PORT`, `--spot-call CALL` | Start with the spot server on; its port and the call its spots carry. |
@@ -482,29 +484,41 @@ locked while recording, and a pipeline that falls behind ("pipeline lost"
 beside the buttons) leaves no gap in the file.
 
 The radio's driver numbers its samples, and the program checks the numbers.
-Where samples never arrived, "radio skipped N ms in K gaps" shows beside the
-buttons. A gap of up to 2 s is filled with silence (samples of exact zero),
-both in the decoding and in a recording, so the times of the text, the spots
-and the recording stay true to the clock; a longer one is counted but not
-filled ("… ms not filled"), and later times are then early by it. A recording
-gets a file beside it, the recording's name ending in `.gaps.csv` in place of
+Where the numbers jump, "radio numbering gaps, unverified: N ms in K skips"
+shows beside the buttons (with ", M steps back" where they jumped back). These
+are not yet known to be lost samples: on the first run on the radio the numbers
+jumped by 5 s in all while the samples received kept up with the clock. So by
+default nothing is put in their place, and the times of the text and spots
+count the samples received. `--radio-fill-gaps` fills each skip of up to 2 s
+with silence (samples of exact zero), in the decoding and in a recording, to
+keep the times with the clock if the skips are real losses. `--radio-trace
+FILE` writes a CSV line for every block and event the radio's driver delivers
+(its time by the computer's performance counter, the sample number, the count,
+the reset flag and the driver's other flags; about 0.55 GB an hour at
+192 kHz), for finding out what the numbers mean. A recording gets a file
+beside it, the recording's name ending in `.gaps.csv` in place of
 `.wav` (band.wav: band.gaps.csv), with a line for each place it departs from
-the clock: `kind` (`skipped`: samples the radio skipped; `reset`: the radio's
-stream restarted, loss unknown; `renumbered`: the numbers jumped back, loss
-unknown; `disk`: the disk fell behind, samples missing from the file),
+the clock: `kind` (`skipped`: the radio's sample numbers skipped there,
+unverified, not known to be lost samples; `reset`: the radio's stream
+restarted, loss unknown; `renumbered`: the numbers jumped back, loss unknown; `disk`: the disk fell behind, samples missing from the file),
 `file_sample` and `file_s` (where in the file, in samples and seconds),
-`samples` and `ms` (how much is missing), `filled_samples` (how many samples
-of silence stand in its place; fewer than `samples` if the disk could not take
+`samples` and `ms` (how much is missing: for `skipped`, how far the numbers
+jumped), `filled_samples` (how many samples
+of silence stand in its place, 0 unless filling; fewer than `samples` if the disk could not take
 them all, which a `disk` line then shows) and `utc` (when, by the computer's
 clock). With no gaps it holds the header line alone. If the radio's numbers
 never follow on within 5 s of starting, "radio sample numbers not usable; gaps
 not detected" shows beside the buttons: no gap can then be found or filled.
-With `--report` the same counts appear as `radio_skips`,
+With `--report` the same counts appear as `radio_numbering_gaps` (`unverified,
+not filled` or `unverified, filled`), `radio_skips`,
 `radio_skipped_samples`, `radio_filled_samples`, `radio_renumberings`,
 `radio_numbers_trusted` (`never` if the numbers never followed on),
 `radio_gap_detection` (`on`, `off` or, in the first 5 s, `pending`), and one
 `radio_gap:` line for each of the first 100 places, with its time in the
-decoder's stream (s), its size (samples and ms) and UTC.
+decoder's stream (s), its size (samples and ms) and UTC; and `radio_trace`
+(the trace's file, or `none`), `radio_trace_rows`, `radio_trace_lost_rows` and
+`radio_trace_error` (`none`, or what went wrong writing it, also shown beside
+the buttons).
 
 ## Known limitations
 

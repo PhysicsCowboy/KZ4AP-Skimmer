@@ -57,11 +57,13 @@ struct RadioStatus {
     std::uint64_t resets = 0;       // times the radio's stream restarted
     std::uint64_t received = 0;     // samples the radio has delivered (no filler counted)
     // The radio's own sample numbers (SampleNumbering, sample_numbering.hpp): the places they skipped, and the samples skipped,
-    // filled or not; the samples of exact zeros put in their place; the times trusted numbers stepped backward.
+    // filled or not; the samples of exact zeros put in their place; the times trusted numbers stepped backward. Unverified: on the
+    // first real radio run the skips did not match the wall clock (SdrplaySettings::fill_gaps).
     std::uint64_t skips = 0;
     std::uint64_t skipped_samples = 0;
     std::uint64_t filled_samples = 0;
     std::uint64_t renumberings = 0;
+    bool fills_gaps = false;  // whether skips are filled (SdrplaySettings::fill_gaps); off by default
     // Whether the numbers are trusted now, and were ever (never: they count something else, or nothing, and no gap is found);
     // the blocks compared with the one before, and those that did not follow on.
     bool numbers_trusted = false;
@@ -82,6 +84,14 @@ struct RadioGap {
     std::optional<std::int64_t> utc_unix_ms;
 };
 
+// A trace of a radio's API callbacks (RadioTrace): its file, the rows written and the rows it could not keep.
+struct RadioTraceStatus {
+    std::filesystem::path path;
+    std::uint64_t rows = 0;
+    std::uint64_t lost = 0;
+    std::string error;  // empty while the file takes every write
+};
+
 // The controls of a live radio that do not end the stream. A radio can only receive: nothing here or anywhere else in this
 // program transmits. May be called from any thread.
 class RadioControl {
@@ -93,6 +103,8 @@ public:
     // The gaps, resets and renumberings found so far, in stream order: the first kMaxRadioGapsKept (the counts in RadioStatus
     // go on past it).
     virtual std::vector<RadioGap> radio_gaps() const { return {}; }
+    // The callback trace, if one is being written.
+    virtual std::optional<RadioTraceStatus> radio_trace_status() const { return std::nullopt; }
     static constexpr std::size_t kMaxRadioGapsKept = 10000;  // heuristic: about 0.4 MB
 };
 

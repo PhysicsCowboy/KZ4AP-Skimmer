@@ -4,9 +4,11 @@
 // unit, its wrap or what it does at a reset. So SampleNumbering takes it for a count of the samples delivered, modulo 2^32, only
 // once it has stepped by exactly each block's length for kTrustSteps blocks running; a reset (the callback's flag: "a
 // re-initialisation has occurred within the API", section 3.21) or a step backward takes that trust away until it is earned
-// again. A step forward by d samples while trusted is a gap of d samples the API skipped: up to kMaxFillS of stream it is filled
-// with d samples of exact zeros, so that stream time (samples / rate) stays with wall time (docs/decision-log.md, 2026-12-08,
-// sample-count-1). The numbering's meaning is inferred from its name; the real radio must confirm it.
+// again. A step forward by d samples while trusted is taken for a gap of d samples the API skipped; on_block returns d for one up to
+// kMaxFillS of stream, the zeros that would keep stream time (samples / rate) with wall time if put in its place
+// (docs/decision-log.md, 2026-12-08, sample-count-1). The numbering's meaning is inferred from its name, and the first run on a real
+// radio contradicted it: 22 skips, 5.07 s, while the samples received kept up with the wall clock (2026-12-09, sample-count-2). So
+// SdrplaySource reports the gaps as unverified and fills them only when asked (SdrplaySettings::fill_gaps).
 #pragma once
 
 #include <cstdint>
@@ -25,7 +27,7 @@ struct StreamGap {
     Kind kind = Kind::Skipped;
     std::uint64_t at_sample = 0;  // the stream's (or file's) sample index where it falls: the first filler sample, if filled
     std::uint64_t samples = 0;    // the samples missing; 0 when unknown (Reset, Renumbered)
-    bool filled = false;          // that many exact zeros stand in their place
+    bool filled = false;          // that many exact zeros stand in their place (only if the caller fills)
 };
 
 // "skipped", "reset", "renumbered", "disk": the reports' and the recording's sidecar's word for it.
