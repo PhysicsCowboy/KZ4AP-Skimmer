@@ -114,18 +114,32 @@ sets A/B/C read our four damaged files, the HDSDR file, N2GZ and KC2LRC-2; the
 call lists of checkpoints 3 and 4 read N2GZ, KC2LRC-2 and the HDSDR file;
 checkpoint 4's duplicates, checkpoint 3's owner calls and checkpoint 6's try-it
 file used the HDSDR file. Where both programs read the same files, the comparison
-stands. Any speed statistic from N2GZ (checkpoints 3–6) reads about 6 % high.
+stands (superseded for scoring from the next measurement: see below, rec-audit-2). Any speed statistic from N2GZ (checkpoints 3–6) reads about 6 % high.
 N2GZ's RBN window (`d1a-windows.csv`, from the file length) ends about 107 s
 early: give it the true wall span at the next D1a measurement. Ear clip ear17
 (20 m 1400Z, 1198–1233 s) may cross a gap of about 0.8 s.
 
-**Next: detect repeated radio data in the app.** The clock check of sample-count-3
-counts net loss; a lap that delivers stale blocks in place of fresh ones keeps the
-count and goes unseen. Exact hashes of delivered 63-sample blocks against the last
-2 s would catch the bulk of such runs (96 % of the blocks in 1855Z's runs are
-exact) but miss their edges and the short, inexact runs; a correlation at the
-suspected lags (193 536 samples, and others as found) catches those, at more CPU.
-Count repeats in the report and the gaps sidecar.
+**Next (owner, 2026-12-09): check recordings offline, not in the app.** Finding
+faults in the radio's data is the API's job; the app spends no cycles on it beyond
+the sample counts it already keeps, which cost nothing and are the only record of a
+net loss. Instead every recording is checked once, offline, before any result
+relies on it: the audit's repeat search, the FT8 grid where FT8 is in the band, the
+cheap checks (clipping, zero runs) and the run report's wall time against the
+samples delivered (a hint only, since the pipeline's delay at stop shows there too;
+the FT8 grid decides). The scratch `audit.cpp` becomes a bench tool for this, and each
+recording's verdict goes in a register beside the test-set lists.
+
+**Flawed recordings in scores (owner, 2026-12-09: "do we want to be making
+comparisons on flawed audio?"):** no. From the next measurement, N2GZ (about 6 %
+of its samples missing throughout) and the HDSDR file leave scoring, the
+CW Skimmer comparisons included; KC2LRC-1 (undecided, at most about 0.5 s
+missing) and KC2LRC-2 (probably 1.0–1.6 s missing) stay. In our four damaged
+files the windows the FT8 timeline located are cut out of scoring, 15–45 s each,
+the uncertain ones included (for 1855Z, 315–332 s and 540–556 s, which hold both
+its drops and its spliced runs), and the rest is scored. The location is
+approximate: a loss smaller than the timeline's scatter may stay in what is
+scored. The next checkpoint reports the D1a scores with and without the change
+once, so the effect is visible; the earlier checkpoints stand as recorded.
 
 ### Letter and word gaps apart, and a sender's spacing at g = 1 (farnsworth-1, 2026-11-25)
 
