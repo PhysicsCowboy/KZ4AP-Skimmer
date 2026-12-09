@@ -9,7 +9,8 @@
 // recording_check.cpp; docs/developing.md, "kz4ap-recording-check", describes the tool and its output.
 //
 // Units: samples are 16-bit codes (full scale 32768 codes = 1 FS); times are s in the file (s from its first sample) unless
-// named UTC; powers are FS^2 per FFT bin; contrasts are dB re the folded profile's lower level, as stated at each.
+// named UTC; powers are FS^2 per FFT bin; band levels are dB re 1 FS^2 per bin; contrasts are differences of band levels, so
+// dB re the lower of the two levels compared, named at each.
 #pragma once
 
 #include "kz4ap/wav_reader.hpp"
@@ -17,30 +18,59 @@
 #include <cstdint>
 #include <filesystem>
 #include <istream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <initializer_list>
+#include <utility>
 #include <vector>
 
 namespace kz4ap::reccheck {
 
 // Raised when the method changes in a way that can change a verdict or a number in the register
-// (docs/plans/data/recording-register.csv, column checked_by).
-inline constexpr const char* kToolVersion = "1";
+// (docs/plans/data/recording-register.csv, column checked_by). 2: dropouts and clipping in the verdict, steps measured
+// between their neighbors, the fold-period rule checked against the timeline, the coarse timeline unwrapped slot to slot.
+inline constexpr const char* kToolVersion = "2";
 
-// A whole recording in memory as its 16-bit codes, interleaved I, Q (a mono file's Q is 0).
-struct Codes {
-    std::vector<std::int16_t> iq;
-    double rate_hz = 0.0;  // complex samples/s
-    int channels = 2;
-    std::uint64_t samples() const { return iq.size() / 2; }
-    int i(std::uint64_t k) const { return iq[2 * k]; }
-    int q(std::uint64_t k) const { return iq[2 * k + 1]; }
+// A read-only view of the codes: sample k's I at p[stride k], its Q at p[stride k + 1] (0 for a mono file).
+struct CodeView {
+    const std::int16_t* p = nullptr;
+    int stride = 2;
+    bool has_q = true;
+    std::uint64_t n = 0;
+    int i(std::uint64_t k) const { return p[static_cast<std::size_t>(stride) * k]; }
+    int q(std::uint64_t k) const { return has_q ? p[static_cast<std::size_t>(stride) * k + 1] : 0; }
 };
 
-// Reads a 16-bit PCM WAV file, stereo (I, Q) or mono, with the engine's readers (kz4ap/wav_reader.hpp), back to its codes.
-// Throws std::runtime_error for any other sample format: the thresholds below are in 16-bit codes.
+// A recording's 16-bit codes: the WAV file's data chunk mapped into memory read-only (read_codes; the operating system
+// pages it in and out as needed, so a long file costs no private memory), or owned in iq, interleaved I, Q (tests,
+// injected copies, or a file that cannot be mapped). A mono file's Q is 0.
+struct Codes {
+    std::vector<std::int16_t> iq;  // owned codes, used when nothing is mapped
+    double rate_hz = 0.0;          // complex samples/s
+    int channels = 2;
+    std::shared_ptr<const void> mapping;   // keeps the file mapped
+    const std::int16_t* mapped = nullptr;  // the data chunk: `channels` codes a sample
+    std::uint64_t mapped_samples = 0;
+
+    CodeView view() const {
+        if (mapped) return {mapped, channels, channels == 2, mapped_samples};
+        return {iq.data(), 2, true, iq.size() / 2};
+    }
+    std::uint64_t samples() const { return mapped ? mapped_samples : iq.size() / 2; }
+    int i(std::uint64_t k) const { return view().i(k); }
+    int q(std::uint64_t k) const { return view().q(k); }
+    // Copies mapped codes into iq (interleaved, Q = 0 for mono) and unmaps the file, so they can be changed.
+    void own();
+};
+
+// Maps a 16-bit PCM WAV file, stereo (I, Q) or mono, after checking its format with the engine's readers
+// (kz4ap/wav_reader.hpp); a file whose data chunk cannot be mapped is read into iq instead (the same codes). Throws
+// std::runtime_error for any other sample format: the thresholds below are in 16-bit codes.
 Codes read_codes(const std::filesystem::path& path, WavRecordingInfo* info = nullptr);
+// The same, always read through the engine's readers into iq (the reference the mapping is tested against).
+Codes read_codes_copied(const std::filesystem::path& path, WavRecordingInfo* info = nullptr);
 
 // ---- 2. Cheap checks
 struct CodeRun {
@@ -56,9 +86,35 @@ struct CheapChecks {
     std::vector<CodeRun> frozen_runs;            // runs of one (I, Q) other than (0, 0), at least kMinRun samples
     std::uint64_t zero_run_samples = 0, frozen_run_samples = 0;
     double q_eff_codes = 1.0;                    // the effective quantization step, codes (effective_step)
+    std::uint64_t samples = 0;                   // the file's samples
+    int channels = 2;
+    // Clipped codes over all codes (I and Q of a stereo file, I of a mono one).
+    double clipped_share() const {
+        const double all = static_cast<double>(samples) * channels;
+        return all > 0 ? static_cast<double>(clipped_i + clipped_q) / all : 0.0;
+    }
 };
 
 inline constexpr std::uint64_t kMinRun = 16;  // samples; heuristic (the audit's), 83 us at 192 kHz
+// Zero and frozen runs that start in the file's first kStartupS are start-up, not dropouts (heuristic: the owner's K3 file
+// has 25 ms of zeros and short frozen runs there).
+inline constexpr double kStartupS = 0.1;
+// Clipping enters the verdict above this share of codes (heuristic: 10 ppm, about 4 clipped codes a second at 192 kHz,
+// rare enough to be single impulses below it; the gain tests' 1 and 4 clipped codes are 2.6e-7 and 3.5e-7 of theirs).
+inline constexpr double kClipShareMax = 1e-5;
+
+// The dropouts the verdict counts: zero and frozen runs that start after the first kStartupS, as (runs, samples).
+inline std::pair<std::uint64_t, std::uint64_t> dropouts(const CheapChecks& c, double rate_hz) {
+    const auto startup = static_cast<std::uint64_t>(kStartupS * rate_hz);
+    std::uint64_t runs = 0, samples = 0;
+    for (const auto* v : {&c.zero_runs, &c.frozen_runs})
+        for (const CodeRun& r : *v)
+            if (r.start >= startup) {
+                ++runs;
+                samples += r.length;
+            }
+    return {runs, samples};
+}
 
 CheapChecks cheap_checks(const Codes& x);
 
@@ -138,16 +194,24 @@ std::uint64_t injection_found_samples(const Injection& injection, const std::vec
 struct TimelineRow {
     double t_s = 0.0;          // the window's center, s in the file
     double dev_s = 0.0;        // the file's time error there: the fitted slot phase minus the phase the start UTC predicts
-    double contrast_db = 0.0;  // mean band power inside the template's on part minus its off part, dB
-    bool used = false;         // contrast >= 1.5 dB
+    // The mean band level (dB re 1 FS^2 per bin) over the template's on part minus that over its off part: dB re the off
+    // part's mean level.
+    double contrast_db = 0.0;
+    bool used = false;         // contrast >= 1.5 dB re the off part's level
 };
 
+// A change of the timeline's level: a sudden step or a gradual change. Its place is between the centers of from_s, the last
+// window at the old level, and to_s, the first at the new one (adjacent windows for a sudden step, one window step apart).
 struct TimelineStep {
-    double t_s = 0.0;           // the step detector's place, s in the file
-    double size_s = 0.0;        // the median of the windows over 300 s after minus 300 s before, s
-    double from_s = 0.0;        // the centers of the two adjacent windows with the largest change in the step's
-    double to_s = 0.0;          //   direction near it: the step's place to one window step
-    double local_change_s = 0.0;  // that change, s
+    double t_s = 0.0;             // the step detector's place, s in the file
+    double size_s = 0.0;          // the median of the windows after the change minus those before it, s; each side up to
+                                  //   300 s, never past a neighboring change, so sizes add up
+    double size_err_s = 0.0;      // its standard error, 1.2533 sigma_w sqrt(1/n_before + 1/n_after), s
+    int windows_before = 0, windows_after = 0;
+    double from_s = 0.0;          // the change's place: the last window at the old level, s in the file
+    double to_s = 0.0;            //   and the first at the new level
+    bool gradual = false;         // windows between from_s and to_s lie between the levels (a change over several windows)
+    double local_change_s = 0.0;  // the largest change between two adjacent windows inside [from_s, to_s], s
 };
 
 struct Timeline {
@@ -167,12 +231,16 @@ struct Timeline {
 struct Ft8Result {
     double dial_khz = 0.0;
     bool mirrored = false;
-    double period_contrast_db = 0.0;  // the 15 s pattern's strength: folded profile's p95 - p5, dB, median over 300 s
+    // The 15 s pattern's strength: the folded profile's 95th minus 5th percentile, dB re its 5th percentile's level, median
+    // over 300 s.
+    double period_contrast_db = 0.0;
     Timeline coarse;                   // 8 slots folded, stepped 4 (files over 1 200 s), else as fine: the net change
     Timeline fine;                     // 2 slots folded, stepped 1: the steps and their places
     double best_period_s = 0.0;        // the period (s of file time) that best folds the band power
-    double best_period_contrast_db = 0.0;
+    double best_period_contrast_db = 0.0;  // its profile's 95th minus 5th percentile, dB re the 5th percentile's level
     double period_rate_ppm() const { return (best_period_s / 15.0 - 1.0) * 1e6; }
+    // The timeline the verdict reads: the coarse one, or the fine one when FT8 is too brief for the coarse one's statistics.
+    const Timeline& judged() const { return coarse.has_stats ? coarse : fine; }
 };
 
 // start_s_of_day: the recording's first sample, s after 00:00 UTC; none measures the timeline against its own median.
@@ -188,7 +256,10 @@ struct RunReport {
 };
 RunReport parse_run_report(std::istream& in);
 
-struct RecordingNote {  // <name>.txt, written beside our app's recordings
+// <name>.txt, written beside the spare radio's recordings by the script that recorded them with our app (outside the
+// repository): recording_start_utc is the app's launch time plus the run report's wall time to the record step, about 0.1 s
+// uncertain.
+struct RecordingNote {
     bool found = false;
     std::optional<std::int64_t> recording_start_unix_ms;
     std::optional<double> center_hz;
@@ -214,10 +285,12 @@ struct Verdict {
 
 struct CheckInputs {
     const CheapChecks* cheap = nullptr;
-    const RepeatResult* repeats = nullptr;
+    const RepeatResult* repeats = nullptr;  // none: the repeat search did not run
     const Ft8Result* ft8 = nullptr;  // the dial used, or none
     const ReportHints* hints = nullptr;
     double rate_hz = 0.0;
+    std::optional<double> auxi_span_minus_length_s;  // the auxi chunk's stop minus start minus the file's length, a hint
+    int injected_copies = -1;  // --inject: the copies injected (0 or more); the verdict is then a positive control's, not the file's
 };
 Verdict judge(const CheckInputs& in);
 
@@ -226,8 +299,9 @@ inline constexpr double kLossMinS = 0.3;
 inline constexpr double kLossStepFactor = 3.0;
 inline constexpr double kPeriodLossPpm = -5000.0;
 inline constexpr double kClockNotePpm = 300.0;
+inline constexpr double kBlindSmearS = 1.18;
 
-// The FT8 result judged: the dial whose 15 s pattern is strongest, if its coarse timeline has statistics.
+// The FT8 result judged: the dial whose 15 s pattern is strongest among those whose coarse or fine timeline has statistics.
 const Ft8Result* chosen_dial(const std::vector<Ft8Result>& results);
 
 }  // namespace kz4ap::reccheck

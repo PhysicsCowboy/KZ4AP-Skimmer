@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -20,6 +21,21 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace kz4ap::reccheck {
 namespace {
@@ -64,7 +80,135 @@ double sign(double x) { return x > 0 ? 1.0 : (x < 0 ? -1.0 : 0.0); }
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Departure: the audit read the whole file into memory (4 bytes a sample, 2.8 GB for an hour at 192 kHz); the file is now
+// mapped read-only, so its pages are the operating system's cache, dropped and read again as needed, and the tool's own
+// memory is the repeat search's table (about 0.4 GB) and its per-chunk arrays. The codes are the same bytes either way.
+namespace {
+
+struct Mapping {
+#ifdef _WIN32
+    HANDLE file = INVALID_HANDLE_VALUE, map = nullptr;
+#else
+    int fd = -1;
+    std::size_t length = 0;
+#endif
+    void* base = nullptr;
+    std::uint64_t size = 0;
+    Mapping() = default;
+    Mapping(const Mapping&) = delete;
+    Mapping& operator=(const Mapping&) = delete;
+    ~Mapping() {
+#ifdef _WIN32
+        if (base) UnmapViewOfFile(base);
+        if (map) CloseHandle(map);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+#else
+        if (base) munmap(base, length);
+        if (fd >= 0) close(fd);
+#endif
+    }
+};
+
+std::shared_ptr<Mapping> map_file(const std::filesystem::path& path) {
+    auto m = std::make_shared<Mapping>();
+#ifdef _WIN32
+    m->file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (m->file == INVALID_HANDLE_VALUE) return nullptr;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(m->file, &size) || size.QuadPart <= 0) return nullptr;
+    m->size = static_cast<std::uint64_t>(size.QuadPart);
+    m->map = CreateFileMappingW(m->file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    if (!m->map) return nullptr;
+    m->base = MapViewOfFile(m->map, FILE_MAP_READ, 0, 0, 0);
+#else
+    m->fd = open(path.c_str(), O_RDONLY);
+    if (m->fd < 0) return nullptr;
+    struct stat st {};
+    if (fstat(m->fd, &st) != 0 || st.st_size <= 0) return nullptr;
+    m->size = static_cast<std::uint64_t>(st.st_size);
+    m->length = static_cast<std::size_t>(st.st_size);
+    void* p = mmap(nullptr, m->length, PROT_READ, MAP_SHARED, m->fd, 0);
+    m->base = p == MAP_FAILED ? nullptr : p;
+#endif
+    return m->base ? m : nullptr;
+}
+
+std::uint32_t le32(const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24); }
+std::uint64_t le64(const unsigned char* p) { return le32(p) | (static_cast<std::uint64_t>(le32(p + 4)) << 32); }
+
+// The data chunk's offset and size in bytes of a RIFF or RF64 WAVE file, or none.
+std::optional<std::pair<std::uint64_t, std::uint64_t>> data_chunk(const unsigned char* b, std::uint64_t size) {
+    if (size < 12 || (std::memcmp(b, "RIFF", 4) != 0 && std::memcmp(b, "RF64", 4) != 0) || std::memcmp(b + 8, "WAVE", 4) != 0)
+        return std::nullopt;
+    std::optional<std::uint64_t> ds64_data;
+    for (std::uint64_t at = 12; at + 8 <= size;) {
+        const unsigned char* c = b + at;
+        std::uint64_t len = le32(c + 4);
+        if (std::memcmp(c, "ds64", 4) == 0 && at + 8 + 16 <= size) ds64_data = le64(c + 8 + 8);
+        if (std::memcmp(c, "data", 4) == 0) {
+            if (len == 0xFFFFFFFFu && ds64_data) len = *ds64_data;
+            return std::pair{at + 8, std::min(len, size - (at + 8))};
+        }
+        at += 8 + len + (len & 1);
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+void Codes::own() {
+    if (!mapped) return;
+    const CodeView v = view();
+    std::vector<std::int16_t> out(2 * v.n);
+    for (std::uint64_t k = 0; k < v.n; ++k) {
+        out[2 * k] = static_cast<std::int16_t>(v.i(k));
+        out[2 * k + 1] = static_cast<std::int16_t>(v.q(k));
+    }
+    iq = std::move(out);
+    mapped = nullptr;
+    mapped_samples = 0;
+    mapping.reset();
+}
+
 Codes read_codes(const std::filesystem::path& path, WavRecordingInfo* info) {
+    // The format is checked, and the rate, the sample count and the header read, by the engine's readers.
+    const int channels = wav_channels(path);
+    Codes x;
+    std::uint64_t total = 0;
+    if (channels == 2) {
+        WavIqReader reader(path);
+        if (reader.sample_format() != WavSampleFormat::Int16)
+            throw std::runtime_error(path_text(path) + ": needs 16-bit PCM samples (the thresholds are in 16-bit codes)");
+        x.rate_hz = reader.sample_rate();
+        total = reader.total_samples();
+        if (info) *info = reader.info();
+    } else if (channels == 1) {
+        WavAudioReader reader(path, 0);
+        if (reader.sample_format() != WavSampleFormat::Int16)
+            throw std::runtime_error(path_text(path) + ": needs 16-bit PCM samples (the thresholds are in 16-bit codes)");
+        x.rate_hz = reader.sample_rate();
+        total = reader.total_samples();
+        if (info) *info = reader.info();
+    } else {
+        throw std::runtime_error(path_text(path) + ": needs 1 or 2 channels, found " + std::to_string(channels));
+    }
+    x.channels = channels;
+    if (auto m = map_file(path)) {
+        const auto* b = static_cast<const unsigned char*>(m->base);
+        const auto d = data_chunk(b, m->size);
+        const std::uint64_t bytes = total * 2 * static_cast<std::uint64_t>(channels);
+        // Mapped only where the readers' count fits the data chunk and the codes are aligned (chunks start on even bytes).
+        if (d && d->second >= bytes && d->first % 2 == 0) {
+            x.mapped = reinterpret_cast<const std::int16_t*>(b + d->first);
+            x.mapped_samples = total;
+            x.mapping = std::move(m);
+            return x;
+        }
+    }
+    return read_codes_copied(path, info);
+}
+
+Codes read_codes_copied(const std::filesystem::path& path, WavRecordingInfo* info) {
     Codes x;
     const int channels = wav_channels(path);
     constexpr std::size_t kChunk = 1 << 20;
@@ -110,11 +254,12 @@ Codes read_codes(const std::filesystem::path& path, WavRecordingInfo* info) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-double effective_step(const Codes& x) {
+double effective_step(const Codes& xc) {
+    const CodeView x = xc.view();
     // Heuristic (the audit's): a recording scaled up after quantization (N2GZ's "+32 dB") occupies only every q-th code; its
     // residuals are then in steps of q codes, so the repeat search's threshold scales with q. Measured on the first 5e7
     // samples of I (enough to fill the codes within +-1.5 rms of any of our recordings).
-    const u64 m = std::min<u64>(x.samples(), 50'000'000);
+    const u64 m = std::min<u64>(x.n, 50'000'000);
     double ss = 0.0;
     for (u64 k = 0; k < m; ++k) ss += static_cast<double>(x.i(k)) * x.i(k);
     const int r = static_cast<int>(std::max(8.0, std::min(1000.0, 1.5 * std::sqrt(ss / static_cast<double>(std::max<u64>(m, 1))))));
@@ -128,14 +273,15 @@ double effective_step(const Codes& x) {
     return (o > 0 && o < r) ? (2.0 * r + 1.0) / o : 1.0;
 }
 
-CheapChecks cheap_checks(const Codes& x) {
+CheapChecks cheap_checks(const Codes& xc) {
+    const CodeView x = xc.view();
     CheapChecks c;
-    const u64 n = x.samples();
+    const u64 n = x.n;
     u64 zrun = 0, zstart = 0, frun = 0, fstart = 0;
     for (u64 k = 0; k < n; ++k) {
         const int i = x.i(k), q = x.q(k);
         if (i == 32767 || i == -32768) ++c.clipped_i;
-        if (x.channels == 2 && (q == 32767 || q == -32768)) ++c.clipped_q;
+        if (xc.channels == 2 && (q == 32767 || q == -32768)) ++c.clipped_q;
         c.max_abs_code = std::max({c.max_abs_code, std::abs(i), std::abs(q)});
         if (i == 0 && q == 0) {
             ++c.zero_samples;
@@ -168,19 +314,22 @@ CheapChecks cheap_checks(const Codes& x) {
         c.zero_runs.push_back({zstart, zrun});
         c.zero_run_samples += zrun;
     }
-    if (frun >= kMinRun) {
+    if (frun >= kMinRun) {  // Departure: the audit flushed only a trailing zero run, not a trailing frozen run
         c.frozen_runs.push_back({fstart, frun});
         c.frozen_run_samples += frun;
     }
-    c.q_eff_codes = effective_step(x);
+    c.q_eff_codes = effective_step(xc);
+    c.samples = n;
+    c.channels = xc.channels;
     return c;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-Spectra spectra(const Codes& x, std::optional<double> center_hz) {
+Spectra spectra(const Codes& xc, std::optional<double> center_hz) {
+    const CodeView x = xc.view();
     Spectra s;
-    const u64 n = x.samples();
-    const double fs = x.rate_hz;
+    const u64 n = x.n;
+    const double fs = xc.rate_hz;
     s.rate_hz = fs;
     int nfft = 1;
     while (fs / nfft > 50.0) nfft <<= 1;  // bins <= 50 Hz (heuristic: resolves the FT8 sub-bands of 250 Hz)
@@ -188,12 +337,14 @@ Spectra spectra(const Codes& x, std::optional<double> center_hz) {
     s.hop = static_cast<int>(std::lround(fs / 100.0));  // 10 ms frames (heuristic: 1/50 of an FT8 slot's 0.5 s start)
     if (n <= static_cast<u64>(std::max(nfft, 8192)) || s.hop < 1) return s;
 
-    // The FT8 dials whose band lies in the span, in either orientation (the audit's rule: dial + 2 kHz within
-    // rate / 2 - 3.5 kHz of the center). Departure: the audit also required rate >= 96 kHz; here any rate with a known center.
+    // The FT8 dials whose band lies in the span (the audit's rule: dial + 2 kHz within rate / 2 - 3.5 kHz of the center; the
+    // mirrored band lies at the negated offset, so one test covers both orientations). Departure: the audit also required
+    // rate >= 96 kHz; here any rate with a known center. Departure: the audit knew 5 dials (3 573, 7 074, 10 136, 14 074 and
+    // 21 074 kHz); here 11 (kFt8DialsKhz), which changes the span of none of its 47 recordings.
     if (center_hz)
         for (const double d : kFt8DialsKhz) {
             const double off = d * 1000.0 - *center_hz;
-            if (std::fabs(off + 2000.0) <= fs / 2 - 3500.0 || std::fabs(-off - 2000.0) <= fs / 2 - 3500.0) s.dials_khz.push_back(d);
+            if (std::fabs(off + 2000.0) <= fs / 2 - 3500.0) s.dials_khz.push_back(d);
         }
     struct BinRange { int b0, b1; };
     std::vector<BinRange> ranges;  // [dial][orientation][sub-band 3 .. 10]
@@ -274,9 +425,13 @@ Spectra spectra(const Codes& x, std::optional<double> center_hz) {
 // conj(x)); a verified pair is extended in 32-sample blocks, then to the sample. All of G, B, S, the 4 entries per key, the
 // 3 bits, the block of 32 and the acceptance bounds below are the audit's heuristics, kept because its positive controls
 // passed with them (40/40, 60/60 and 59/60 injected copies found in real recordings; 71 runs, 9.48 s, in the HDSDR file).
-RepeatResult find_repeats(const Codes& x, double q, std::optional<double> floor_p5, const RepeatOptions& opt) {
+// What it cannot find, by construction: a lag under B = 528 samples (2.75 ms at 192 kHz), since an indexed window must lie
+// wholly before the query's; and it is sure to find only repeats of B + S - 1 = 588 samples or more (3.1 ms at 192 kHz),
+// which always hold an indexed window.
+RepeatResult find_repeats(const Codes& xc, double q, std::optional<double> floor_p5, const RepeatOptions& opt) {
+    const CodeView x = xc.view();
     RepeatResult res;
-    const u64 n = x.samples();
+    const u64 n = x.n;
     constexpr int G = 16, J = 32, B = (J + 1) * G, S = 61, BL = 32;
     // Acceptance: residual rms per complex sample r <= r_acc = min(3 q_eff, 0.35 x the 5th-percentile noise floor).
     // Derived part: a false match between independent noise leaves about sqrt(2) x the floor; 0.35 x the floor is 12 dB
@@ -284,6 +439,7 @@ RepeatResult find_repeats(const Codes& x, double q, std::optional<double> floor_
     // a rotated copy to codes leaves about q / sqrt(6) rms per complex sample (derived), 7x below 3 q.
     const double r_acc = floor_p5 ? std::min(3.0 * q, 0.35 * *floor_p5) : 3.0 * q;
     res.accept_resid_rms_codes = r_acc;
+    // Departure: the audit searched files of more than 100 000 samples; here any of at least 4 B + S = 2 173 samples.
     if (n < static_cast<u64>(4 * B + S)) return res;
     res.searched = true;
     // Windows quieter than 3 q_eff rms (heuristic) or with more than one tie among their sub-block energies are not searched:
@@ -294,7 +450,9 @@ RepeatResult find_repeats(const Codes& x, double q, std::optional<double> floor_
     u64 cap = 1;
     while (cap < 2 * (n / S) + 1024) cap <<= 1;
     const int bits_h = std::countr_zero(cap);
-    std::vector<u32> hk(cap, 0), h2(cap, 0), hp(cap, 0);  // key, second key, position / S + 1 (0 = empty)
+    // Key, second key, position / S + 1 (0 = empty). Departure: the audit stored the position itself in 32 bits, which wraps
+    // past 4.3e9 samples; position / S + 1 holds files to 2.6e11 samples.
+    std::vector<u32> hk(cap, 0), h2(cap, 0), hp(cap, 0);
     auto slot = [&](u32 key) { return static_cast<u64>((key * 0x9E3779B97F4A7C15ull) >> (64 - bits_h)); };
     auto insert = [&](u32 key, u32 key2, u64 pos) {
         u64 s = slot(key);
@@ -494,6 +652,8 @@ double uniform01(std::mt19937_64& rng) { return static_cast<double>(rng() >> 11)
 std::vector<Injection> inject_copies(Codes& x, int k, std::uint64_t seed, std::uint64_t min_len, std::uint64_t max_len) {
     constexpr u64 B = 528;
     std::vector<Injection> inj;
+    if (k <= 0) return inj;
+    x.own();  // the copies go into memory, never into the file
     const u64 n = x.samples();
     std::mt19937_64 rng(seed);
     for (int j = 0; j < k; ++j) {
@@ -546,15 +706,17 @@ std::uint64_t injection_found_samples(const Injection& j, const std::vector<Repe
 // windows of nfold slots of P = 15 s; each window's profile (x less its median, averaged over its slots) is correlated with
 // the template T = +1 where ((t - phi) mod 15 s) lies in [0.5, 13.14) s (an FT8 transmission starts 0.5 s into its slot and
 // lasts 12.64 s: the protocol's numbers, derived) and the rest -1, mean removed; phi_hat maximizes it on the 10 ms grid.
-// dev = phi_hat - phi_expected, wrapped to (-7.5, 7.5] s, phi_expected = (-start_utc_s) mod 15 s, is the file's time error
+// dev = phi_hat - phi_expected, wrapped to [-7.5, 7.5) s, phi_expected = (-start_utc_s) mod 15 s, is the file's time error
 // there: minus the samples missing so far over the rate, plus the stations' common clock offset. Windows whose contrast
-// (mean of the on part minus the off part) is under 1.5 dB are not used (heuristic: no FT8 activity resolved).
+// (the mean band level of the on part minus that of the off part, dB re the off part's level) is under 1.5 dB are not used
+// (heuristic: no FT8 activity resolved).
 namespace {
 
 constexpr double kSlotS = 15.0, kOn0 = 0.5, kOn1 = 13.14, kMinContrastDb = 1.5;
 
 double period_score(const std::vector<double>& x, double P, double dt) {
-    // The period-P pattern's strength: folded profile's (p95 - p5), dB, median over 300 s windows (heuristic measure).
+    // The period-P pattern's strength: the folded profile's p95 - p5, dB re its p5 level, median over 300 s windows
+    // (heuristic measure).
     const auto n = static_cast<std::size_t>(std::lround(P / dt));
     const auto w = static_cast<std::size_t>(300.0 / dt);
     std::vector<double> out, col, prof(n);
@@ -654,7 +816,84 @@ std::vector<double> unwrap(const std::vector<double>& p, double P) {
     return u;
 }
 
-Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, int step, std::optional<double> s0) {
+// The changes' places and sizes. Each change the detector kept (a run of large k-median differences, confirmed by 300 s
+// medians) is placed at a < b, window indices into the used windows: a the last at the old level, b the first at the new.
+// The levels are medians over the stretch before a (back to 300 s before it, never past the previous change's b) and after b
+// (to 300 s after it, never past the next change's a), so a neighbor less than 300 s away is not counted twice and the sizes
+// add up. Given the levels, (a, b) minimizes, over the windows near the detector's run, sum |dev - model| + lambda (b - a - 1),
+// the model the old level to a, the new from b and a straight line between (L1, robust to a garbled window); lambda = one
+// window's scatter (heuristic: a window between the levels must bring the fit more than its own scatter to widen the
+// change). Levels and places are refitted in turn until they stop changing (at most 8 rounds); a change whose size falls
+// under the step threshold, or turns against the detector's sign, is dropped.
+namespace {
+
+struct Change {
+    std::size_t q0 = 0, q1 = 0;  // the detector's boundaries (boundary q lies between windows q - 1 and q), widened by one
+    double sgn = 0.0, t = 0.0, d = 0.0;
+    std::size_t a = 0, b = 0;
+    double lb = 0.0, la = 0.0;
+    int nb = 0, na = 0;
+};
+
+void place_changes(std::vector<Change>& ch, const std::vector<double>& dv, const std::vector<double>& tt, double thr,
+                   double lambda) {
+    const std::size_t m = dv.size();
+    auto bounds = [&](std::size_t k) {
+        return std::pair{k > 0 ? ch[k - 1].b : std::size_t{0}, k + 1 < ch.size() ? ch[k + 1].a : m - 1};
+    };
+    auto levels = [&](std::size_t k) {
+        Change& c = ch[k];
+        const auto [lo, hi] = bounds(k);
+        std::vector<double> before, after;
+        for (std::size_t j = lo; j <= c.a; ++j)
+            if (tt[j] >= tt[c.a] - 300.0) before.push_back(dv[j]);
+        for (std::size_t j = c.b; j <= hi; ++j)
+            if (tt[j] <= tt[c.b] + 300.0) after.push_back(dv[j]);
+        c.lb = median(before);
+        c.la = median(after);
+        c.nb = static_cast<int>(before.size());
+        c.na = static_cast<int>(after.size());
+    };
+    for (int round = 0; round < 8 && !ch.empty(); ++round) {
+        bool moved = false;
+        for (std::size_t k = 0; k < ch.size(); ++k) {
+            Change& c = ch[k];
+            levels(k);
+            const auto [lo, hi] = bounds(k);
+            // Refit the place in [r0, r1]: the detector's run, two windows wider each side, inside the neighbors.
+            const std::size_t r0 = std::max(lo, c.q0 >= 3 ? c.q0 - 3 : 0), r1 = std::min(hi, c.q1 + 2);
+            if (r1 <= r0) continue;
+            double best = std::numeric_limits<double>::infinity();
+            std::size_t ba = c.a, bb = c.b;
+            for (std::size_t a = r0; a < r1; ++a)
+                for (std::size_t b = a + 1; b <= r1; ++b) {
+                    double cost = lambda * static_cast<double>(b - a - 1);
+                    for (std::size_t j = r0; j <= r1; ++j) {
+                        const double mdl = j <= a ? c.lb : (j >= b ? c.la : c.lb + (c.la - c.lb) * (tt[j] - tt[a]) / (tt[b] - tt[a]));
+                        cost += std::fabs(dv[j] - mdl);
+                    }
+                    if (cost < best - 1e-12) {
+                        best = cost;
+                        ba = a;
+                        bb = b;
+                    }
+                }
+            if (ba != c.a || bb != c.b) moved = true;
+            c.a = ba;
+            c.b = bb;
+        }
+        for (std::size_t k = 0; k < ch.size(); ++k) levels(k);
+        const std::size_t before_drop = ch.size();
+        std::erase_if(ch, [&](const Change& c) { return std::fabs(c.la - c.lb) < thr || sign(c.la - c.lb) != c.sgn; });
+        if (!moved && ch.size() == before_drop) break;
+    }
+    for (std::size_t k = 0; k < ch.size(); ++k) levels(k);
+}
+
+}  // namespace
+
+Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, int step, std::optional<double> s0,
+                  const Timeline* guide) {
     Timeline tl;
     tl.fold_slots = nfold;
     tl.step_slots = step;
@@ -671,7 +910,8 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
     const double ref = s0 ? mod_pos(-*s0, P) : (ph_good.empty() ? 0.0 : median(ph_good));
     for (std::size_t i = 0; i < rows.size(); ++i) dev[i] = mod_pos(rows[i].ph - ref + P / 2, P) - P / 2;
     // Follow the timeline through more than P / 2 of accumulated error: each change between used windows is wrapped into
-    // (-7.5, 7.5] s (so a true change of more than 7.5 s between two used windows cannot be followed).
+    // [-7.5, 7.5) s, so a true change of 7.5 s or more between two used windows reads 15 s less (a loss of 9 s as a gain of
+    // 6 s, a loss of 15 s as none).
     std::vector<std::size_t> gi;
     for (std::size_t i = 0; i < rows.size(); ++i)
         if (good[i]) gi.push_back(i);
@@ -684,6 +924,18 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
                               median(std::vector<double>(dg.begin(), dg.begin() + static_cast<std::ptrdiff_t>(h)));
         for (std::size_t j = 0; j < gi.size(); ++j) dev[gi[j]] = u[j] - anchor;
     }
+    // Departure (added): unwrapped slot to slot. The coarse timeline's windows are 4 slots (60 s) apart, so losses adding up
+    // to 7.5 s or more within 60 s would be wrapped; each of its windows is moved by the multiple of 15 s that brings it
+    // nearest the median of the fine timeline's used windows (one slot apart) within its own span, where there are any.
+    // Losses arrive in pieces far under 7.5 s a slot in every file seen, so only a single loss of 7.5 s or more within one
+    // slot pair of the fine timeline (or across a stretch of its unused windows) stays ambiguous.
+    if (guide)
+        for (const std::size_t i : gi) {
+            std::vector<double> close_by;
+            for (const TimelineRow& g : guide->rows)
+                if (g.used && std::fabs(g.t_s - rows[i].tc) <= P * nfold / 2.0) close_by.push_back(g.dev_s);
+            if (!close_by.empty()) dev[i] += P * std::round((median(close_by) - dev[i]) / P);
+        }
     for (std::size_t i = 0; i < rows.size(); ++i) tl.rows.push_back({rows[i].tc, dev[i], rows[i].contrast, good[i] != 0});
     tl.used = static_cast<int>(gi.size());
     if (gi.size() < 6) return tl;  // heuristic: too few windows for edge medians and steps
@@ -731,6 +983,7 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
     // and at least 0.1 s (heuristic: the station-mix floor in our files).
     tl.step_threshold_s = std::max(0.1, 5 * 1.2533 * tl.window_scatter_s * std::sqrt(2.0 / k));
     const double thr = tl.step_threshold_s;
+    std::vector<Change> changes;
     for (std::size_t i = 0; i < steps.size();) {
         if (std::fabs(steps[i].d) < thr) {
             ++i;
@@ -750,22 +1003,48 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
         if (!pre.empty() && !post.empty()) {
             const double d300 = median(post) - median(pre);
             if (std::fabs(d300) >= thr && sign(d300) == sign(steps[mi].d)) {
-                // Departure (added): the step's place, the adjacent pair of used windows near the run of large k-median
-                // differences (its boundaries, widened by one) with the largest change in the step's direction.
-                const std::size_t q0 = std::max<std::size_t>(1, steps[i].i - 1), q1 = std::min(m - 1, steps[j].i + 1);
-                std::size_t bq = q0;
+                // Departure (added): the change's first place, the adjacent pair of used windows in the run of large
+                // k-median differences (its boundaries, widened by one) with the largest change in its direction;
+                // place_changes then refits the place and measures the size between the neighbors.
+                Change c;
+                c.q0 = std::max<std::size_t>(1, steps[i].i - 1);
+                c.q1 = std::min(m - 1, steps[j].i + 1);
+                c.sgn = sign(d300);
+                c.t = ts;
+                c.d = d300;
                 double bc = -std::numeric_limits<double>::infinity();
-                for (std::size_t q = q0; q <= q1; ++q) {
-                    const double ch = (dv[q] - dv[q - 1]) * sign(d300);
-                    if (ch > bc) {
-                        bc = ch;
-                        bq = q;
+                for (std::size_t q = c.q0; q <= c.q1; ++q) {
+                    const double chg = (dv[q] - dv[q - 1]) * c.sgn;
+                    if (chg > bc) {
+                        bc = chg;
+                        c.b = q;
                     }
                 }
-                tl.steps.push_back({ts, d300, tt[bq - 1], tt[bq], dv[bq] - dv[bq - 1]});
+                c.a = c.b - 1;
+                if (changes.empty() || c.a >= changes.back().b) changes.push_back(c);
+                else if (std::fabs(c.d) > std::fabs(changes.back().d)) changes.back() = c;  // the same pair: keep the larger
             }
         }
         i = j + 1;
+    }
+    place_changes(changes, dv, tt, thr, std::max(tl.window_scatter_s, 0.01));
+    for (const Change& c : changes) {
+        TimelineStep st;
+        st.t_s = c.t;
+        st.size_s = c.la - c.lb;
+        st.windows_before = c.nb;
+        st.windows_after = c.na;
+        st.size_err_s = 1.2533 * tl.window_scatter_s * std::sqrt(1.0 / std::max(1, c.nb) + 1.0 / std::max(1, c.na));
+        st.from_s = tt[c.a];
+        st.to_s = tt[c.b];
+        st.gradual = c.b > c.a + 1;
+        double best = -std::numeric_limits<double>::infinity();
+        for (std::size_t q = c.a + 1; q <= c.b; ++q)
+            if ((dv[q] - dv[q - 1]) * c.sgn > best) {
+                best = (dv[q] - dv[q - 1]) * c.sgn;
+                st.local_change_s = dv[q] - dv[q - 1];
+            }
+        tl.steps.push_back(st);
     }
     // Slope after removing the steps: one offset per stretch between steps and one common slope, least squares (the
     // within-stretch regression); its 1-sigma from 1.4826 MAD of the residuals.
@@ -819,8 +1098,8 @@ Timeline timeline(const std::vector<double>& x, const Spectra& sp, int nfold, in
 }
 
 // The period (s of file time) that best folds x: a sample-rate error e shows as 15 s x (1 + e); samples missing evenly as
-// a shorter period. Folded profile of 300 bins, contrast p95 - p5 (dB); scanned 12 to 18 s in 2 ms steps (period.py), then
-// to 0.1 ms within 2 ms of the best (added).
+// a shorter period. Folded profile of 300 bins, contrast p95 - p5 (dB re its p5 level); scanned 12 to 18 s in 2 ms steps
+// (period.py), then to 0.1 ms within 2 ms of the best (Departure: added).
 void best_period(const std::vector<double>& x, const Spectra& sp, double& best_p, double& best_c) {
     std::vector<double> xm(x);
     const double med = median(x);
@@ -882,8 +1161,8 @@ std::vector<Ft8Result> ft8_timelines(const Spectra& sp, std::optional<double> s0
         r.mirrored = o == 1;
         r.period_contrast_db = sc[o];
         // Folds (heuristic, the audit's): files over 1 200 s, 8 slots stepped 4 for the net change; 2 stepped 1 for steps.
-        if (t_last > 1200.0) r.coarse = timeline(xs[o], sp, 8, 4, s0);
-        r.fine = timeline(xs[o], sp, 2, 1, s0);
+        r.fine = timeline(xs[o], sp, 2, 1, s0, nullptr);
+        if (t_last > 1200.0) r.coarse = timeline(xs[o], sp, 8, 4, s0, &r.fine);
         if (t_last <= 1200.0) r.coarse = r.fine;
         best_period(xs[o], sp, r.best_period_s, r.best_period_contrast_db);
         out.push_back(std::move(r));
@@ -894,7 +1173,7 @@ std::vector<Ft8Result> ft8_timelines(const Spectra& sp, std::optional<double> s0
 const Ft8Result* chosen_dial(const std::vector<Ft8Result>& results) {
     const Ft8Result* best = nullptr;
     for (const Ft8Result& r : results)
-        if (r.coarse.has_stats && (!best || r.period_contrast_db > best->period_contrast_db)) best = &r;
+        if ((r.coarse.has_stats || r.fine.has_stats) && (!best || r.period_contrast_db > best->period_contrast_db)) best = &r;
     return best;
 }
 
@@ -1025,16 +1304,26 @@ ReportHints report_hints(const RunReport& r, double rate_hz, std::uint64_t sampl
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The verdict. Thresholds (heuristics, set on the audit's 47 recordings, rec-audit-1):
+// The verdict. Thresholds (heuristics, set on the audit's 47 recordings, rec-audit-1, unless stated):
 //   kLossMinS = 0.3 s: twice the largest |net change| among the 27 clean spare-radio files (0.14 s), under the smallest
 //     loss found (0.77 s, 80 m 2026-11-17 1013Z).
 //   A loss needs net change <= -max(kLossMinS, kLossStepFactor x the timeline's step threshold), the factor 3 so that a
 //     coarse 2017 timeline (step threshold 0.2 to 0.4 s) needs about 0.6 to 1.2 s; clean needs |net change| under
 //     max(kLossMinS, the step threshold); between the two, or a gain of time beyond it, is unknown.
 //   kPeriodLossPpm = -5 000 ppm: a fold period that much short of 15 s is samples missing evenly (N2GZ: -56 300 ppm);
-//     far beyond a sample clock's error (the RSP1A's measured within 20 ppm) and the scan's 2 ms step (133 ppm).
+//     far beyond a sample clock's error (the RSP1A's measured within 20 ppm) and the scan's 2 ms step (133 ppm). The period
+//     alone gives a loss only when the timeline agrees in sign (net change <= -kLossMinS), or when the loss is too fast for
+//     the timeline to see: its fold of F slots smears the pattern by |e| x F x 15 s, and at kBlindSmearS = 1.18 s, half
+//     the 2.36 s off part of an FT8 slot (15 - 12.64 s, the protocol's numbers; the half is heuristic), its windows lose
+//     their contrast and its net change is no longer a measure. Otherwise the period disagrees with the timeline (a false
+//     peak, from weak FT8 or another periodic signal, is the likelier cause): unknown.
 //   kClockNotePpm = 300 ppm: a fold period off by more is noted (W3OA: +500 to +1 100 ppm), not judged.
-//   The run report is a hint only (the owner's ruling): it decides nothing while the FT8 timeline is there.
+//   Dropouts: any zero or frozen run of kMinRun samples or more that starts after the first kStartupS (the coordinating
+//     session's ruling of 2026-12-09: a driver that fills a lost buffer with zeros loses samples without moving the time).
+//   Clipping: more than kClipShareMax of the codes at full scale.
+//   The run report and the auxi chunk are hints only (the owner's ruling): they decide nothing while the FT8 timeline is
+//     there, except that a hinted loss 7.5 s or more beyond the timeline's makes a clean timeline unknown (a single loss of
+//     7.5 s or more within one slot reads 15 s less on the timeline).
 Verdict judge(const CheckInputs& in) {
     Verdict v;
     std::ostringstream ev;
@@ -1050,7 +1339,8 @@ Verdict judge(const CheckInputs& in) {
     };
     const double fs = in.rate_hz;
     bool spliced = false;
-    if (in.repeats && in.repeats->searched) {
+    const bool searched = in.repeats && in.repeats->searched;
+    if (searched) {
         const auto& runs = in.repeats->runs;
         if (!runs.empty()) {
             spliced = true;
@@ -1068,59 +1358,124 @@ Verdict judge(const CheckInputs& in) {
             add("no repeats (" + f(100.0 * in.repeats->unsearched_share(), 2) + " % of windows too quiet to search)");
         }
     } else {
-        add("repeat search not run");
+        add(in.repeats ? "repeat search not run (file too short)" : "repeat search not run");
     }
+    bool dropouts = false, clipping = false;
     if (in.cheap) {
         const auto& c = *in.cheap;
-        if (c.clipped_i + c.clipped_q) add(std::to_string(c.clipped_i + c.clipped_q) + " clipped codes");
-        if (!c.zero_runs.empty()) add(std::to_string(c.zero_runs.size()) + " zero runs >= 16 samples, " + f(static_cast<double>(c.zero_run_samples) / fs * 1000.0, 1) + " ms");
-        if (!c.frozen_runs.empty()) add(std::to_string(c.frozen_runs.size()) + " frozen runs >= 16 samples, " + f(static_cast<double>(c.frozen_run_samples) / fs * 1000.0, 1) + " ms");
+        if (c.clipped_i + c.clipped_q) {
+            char share[32];
+            std::snprintf(share, sizeof share, "%.1e", c.clipped_share());
+            clipping = c.clipped_share() > kClipShareMax;
+            add(std::to_string(c.clipped_i + c.clipped_q) + " clipped codes (" + share + " of the codes" +
+                (clipping ? ", above 1e-5: clipping)" : ", under 1e-5)"));
+        }
+        const auto startup = static_cast<std::uint64_t>(kStartupS * fs);
+        for (const auto& [kind, runs] : {std::pair{"zero", &c.zero_runs}, std::pair{"frozen", &c.frozen_runs}}) {
+            std::uint64_t n_late = 0, s_late = 0, n_early = 0, s_early = 0;
+            for (const CodeRun& r : *runs) {
+                if (r.start < startup) {
+                    ++n_early;
+                    s_early += r.length;
+                } else {
+                    ++n_late;
+                    s_late += r.length;
+                }
+            }
+            if (n_late) {
+                dropouts = true;
+                add(std::to_string(n_late) + " " + kind + " runs >= 16 samples, " + f(static_cast<double>(s_late) / fs * 1000.0, 1) + " ms");
+            }
+            if (n_early)
+                add(std::to_string(n_early) + " " + kind + " runs >= 16 samples in the first 0.1 s, " +
+                    f(static_cast<double>(s_early) / fs * 1000.0, 1) + " ms (start-up, ignored)");
+        }
     }
     bool loss = false, undecided = false, have_ft8 = false;
-    if (in.ft8 && in.ft8->coarse.has_stats) {
+    double net = 0.0;
+    if (in.ft8 && in.ft8->judged().has_stats) {
         have_ft8 = true;
-        const Timeline& t = in.ft8->coarse;
+        const Timeline& t = in.ft8->judged();
+        net = t.total_change_s;
         const double thr_loss = std::max(kLossMinS, kLossStepFactor * t.step_threshold_s);
         const double thr_clean = std::max(kLossMinS, t.step_threshold_s);
         std::string s = "FT8 " + f(in.ft8->dial_khz, 0) + " kHz net change " + sf(t.total_change_s, 2) + " s (loss at <= -" +
                         f(thr_loss, 2) + " s)";
+        if (&t == &in.ft8->fine && in.ft8->coarse.fold_slots != in.ft8->fine.fold_slots)
+            s += " on the 2-slot timeline (too little FT8 for the 8-slot one)";
         if (!in.ft8->fine.steps.empty()) {
             s += ", steps";
             for (const TimelineStep& st : in.ft8->fine.steps)
-                s += " " + f(st.from_s, 0) + "-" + f(st.to_s, 0) + " s " + sf(st.size_s, 2) + " s";
+                s += " " + f(st.from_s, 0) + "-" + f(st.to_s, 0) + " s " + sf(st.size_s, 2) + " +- " + f(st.size_err_s, 2) + " s" +
+                     (st.gradual ? " (gradual)" : "");
         }
         add(s);
-        const double ppm = in.ft8->period_rate_ppm();
-        std::string ps = "fold period " + f(in.ft8->best_period_s, 4) + " s (" + sf(ppm, 0) + " ppm re 15 s)";
         if (t.total_change_s <= -thr_loss) loss = true;
         else if (std::fabs(t.total_change_s) >= thr_clean) undecided = true;
+        const double ppm = in.ft8->period_rate_ppm();
+        std::string ps = "fold period " + f(in.ft8->best_period_s, 4) + " s (" + sf(ppm, 0) + " ppm re 15 s)";
         if (ppm <= kPeriodLossPpm) {
-            loss = true;
-            undecided = false;
-            ps += ": samples missing throughout";
+            const double smear = std::fabs(ppm) * 1e-6 * t.fold_slots * kSlotS;
+            if (t.total_change_s <= -kLossMinS) {
+                loss = true;
+                undecided = false;
+                ps += ": samples missing throughout, as the timeline's net change agrees";
+            } else if (smear >= kBlindSmearS) {
+                loss = true;
+                undecided = false;
+                ps += ": samples missing throughout, too fast for the timeline (its " + std::to_string(t.fold_slots) +
+                      "-slot fold smears by " + f(smear, 2) + " s)";
+            } else {
+                if (!loss) undecided = true;
+                ps += ": disagrees with the timeline's net change (a false peak is likelier), so unknown";
+            }
         } else if (std::fabs(ppm) >= kClockNotePpm && !loss) {
             ps += ": sample clock off, or losses spread out";
         }
         add(ps);
     }
-    if (in.hints) {
-        const auto& h = *in.hints;
+    // Hints: the run report's wall time and the auxi chunk's span, each minus the file's length (a loss is positive).
+    std::optional<double> hint_s;
+    if (in.hints || in.auxi_span_minus_length_s) {
         std::string s;
-        if (h.wall_minus_file_s) s += "wall minus file length " + sf(*h.wall_minus_file_s, 2) + " s";
-        if (h.wall_minus_delivered_s) s += std::string(s.empty() ? "" : ", ") + "wall minus delivered " + sf(*h.wall_minus_delivered_s, 2) + " s";
+        if (in.hints && in.hints->wall_minus_file_s) {
+            s += "report wall minus file length " + sf(*in.hints->wall_minus_file_s, 2) + " s";
+            hint_s = *in.hints->wall_minus_file_s;
+        }
+        if (in.hints && in.hints->wall_minus_delivered_s)
+            s += std::string(s.empty() ? "" : ", ") + "report wall minus delivered " + sf(*in.hints->wall_minus_delivered_s, 2) + " s";
+        if (in.auxi_span_minus_length_s) {
+            s += std::string(s.empty() ? "" : ", ") + "auxi span minus length " + sf(*in.auxi_span_minus_length_s, 2) + " s";
+            if (!hint_s) hint_s = *in.auxi_span_minus_length_s;
+        }
         if (!s.empty()) {
-            const bool hint_loss = (h.wall_minus_file_s && *h.wall_minus_file_s >= kLossMinS);
-            if (have_ft8 && hint_loss != loss) s += " (disagrees; the FT8 timeline decides)";
-            add("report (hint): " + s);
+            const bool hint_loss = hint_s && *hint_s >= kLossMinS;
+            if (have_ft8 && hint_s && *hint_s + net >= 7.5) {
+                s += " (7.5 s or more beyond the timeline's loss: a single loss of 7.5 s or more within one slot reads 15 s less "
+                     "there)";
+                if (!loss) undecided = true;
+            } else if (have_ft8 && hint_s && hint_loss != loss) {
+                s += " (disagrees; the FT8 timeline decides)";
+            }
+            add("hint: " + s);
             if (!have_ft8 && hint_loss) undecided = true;
         }
     }
-    if (spliced && loss) v.verdict = "spliced and losing samples";
-    else if (spliced) v.verdict = "spliced";
-    else if (loss) v.verdict = "losing samples";
-    else if (undecided) v.verdict = "unknown";
-    else if (!have_ft8) v.verdict = "clean (repeat search and cheap checks only)";
-    else v.verdict = "clean";
+    std::string verdict;
+    if (spliced && loss) verdict = "spliced and losing samples";
+    else if (spliced && undecided) verdict = "spliced, loss unknown";
+    else if (spliced) verdict = "spliced";
+    else if (loss) verdict = "losing samples";
+    else if (undecided) verdict = "unknown";
+    for (const auto& [on, word] : {std::pair{dropouts, "dropouts"}, std::pair{clipping, "clipping"}})
+        if (on) verdict += (verdict.empty() ? "" : ", ") + std::string(word);
+    if (verdict.empty()) verdict = "clean";
+    if (!searched && !have_ft8) verdict += " (no repeat search, no FT8 check)";
+    else if (!searched) verdict += " (no repeat search)";
+    else if (!have_ft8) verdict += " (no FT8 check)";
+    if (in.injected_copies >= 0)
+        verdict = "injected test (" + std::to_string(in.injected_copies) + " copies), not a verdict: " + verdict;
+    v.verdict = verdict;
     v.evidence = ev.str();
     return v;
 }

@@ -1,5 +1,5 @@
 // kz4ap-recording-check: the offline check of one recording before any result relies on it (rec-check-1; the owner's ruling
-// of 2026-12-09, docs/backlog.md). It reads a 16-bit WAV recording (stereo I/Q, or mono audio) whole and reports repeats
+// of 2026-12-09, docs/backlog.md). It maps a 16-bit WAV recording (stereo I/Q, or mono audio) and reports repeats
 // (splices), clipped codes, zero and frozen runs, the FT8 slot-grid timeline where FT8 lies in its span (net change, steps,
 // fold period), the app's run report beside it as a hint, and a verdict. Method and thresholds: recording_check.hpp and .cpp;
 // docs/developing.md, "kz4ap-recording-check".
@@ -12,24 +12,41 @@
 // Writes, in DIR, NAME.check.csv (one row: the verdict and its numbers), NAME.runs.csv (the repeated runs),
 // NAME.timeline.csv (the FT8 windows of both folds), NAME.steps.csv, NAME.code-runs.csv (zero and frozen runs, the first
 // 5 000 of each) and with --inject NAME.inject.csv (positive controls: K copies injected into the samples in memory, never
-// into the file). Memory: 4 bytes per sample (2.8 GB for an hour at 192 kHz) plus 0.4 GB.
+// into the file; the verdict then says it is an injected test). Every option that can change a result is recorded in
+// check.csv's column options. Memory: the file is mapped (the operating system's cache, not the tool's memory); the tool's
+// own is about 0.5 GB for files up to about 1.5 h at 192 kHz (the repeat search's table, 0.4 GB, doubles beyond), and with
+// --inject 4 bytes per sample more (the codes copied so they can be changed).
 // Refused, exit status 1 and one line on stderr: no file or no --out, an unknown option or one without its value, a value
-// that is not a number, a file that is not 16-bit PCM with 1 or 2 channels.
+// that is not a number (or not a whole number where one is needed), a file that is not 16-bit PCM with 1 or 2 channels.
 #include "recording_check.hpp"
 
 #include "kz4ap/cpu_time.hpp"
 #include "kz4ap/utc_time.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 using namespace kz4ap;
 using namespace kz4ap::reccheck;
@@ -47,6 +64,31 @@ double number(const std::string& option, const std::string& value) {
     }
     if (used == 0 || used != value.size() || !std::isfinite(x)) throw std::runtime_error(option + " needs a finite number, not \"" + value + "\"");
     return x;
+}
+
+// A whole number in [lo, hi], digits only (an optional leading minus where lo < 0).
+std::int64_t whole(const std::string& option, const std::string& value, std::int64_t lo, std::int64_t hi) {
+    std::size_t used = 0;
+    long long x = 0;
+    try {
+        x = std::stoll(value, &used);
+    } catch (const std::exception&) {
+        used = 0;
+    }
+    if (used == 0 || used != value.size() || x < lo || x > hi)
+        throw std::runtime_error(option + " needs a whole number from " + std::to_string(lo) + " to " + std::to_string(hi) +
+                                 ", not \"" + value + "\"");
+    return x;
+}
+
+// The process's peak private memory, bytes (Windows: its peak commit charge, which the mapped file does not add to); none
+// elsewhere.
+std::optional<double> peak_private_bytes() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof pmc)) return static_cast<double>(pmc.PeakPagefileUsage);
+#endif
+    return std::nullopt;
 }
 
 std::string f(double x, int p) {
@@ -90,6 +132,8 @@ int main(int argc, char** argv) {
         bool repeats_on = true;
         int inject_k = 0;
         std::uint64_t inject_seed = 1;
+        std::string options;  // every option that can change a result, as given
+        auto record = [&](const std::string& s) { options += (options.empty() ? "" : " ") + s; };
         for (int i = 2; i < argc; ++i) {
             const std::string a = argv[i];
             auto value = [&]() -> std::string {
@@ -98,22 +142,40 @@ int main(int argc, char** argv) {
             };
             if (a == "--out") out_dir = fs::path(value());
             else if (a == "--name") name = value();
-            else if (a == "--center-hz") center_flag = number(a, value());
-            else if (a == "--start-utc") {
+            else if (a == "--center-hz") {
+                const std::string v = value();
+                center_flag = number(a, v);
+                record(a + " " + v);
+            } else if (a == "--start-utc") {
                 const std::string v = value();
                 start_flag = parse_iso_utc(v);
                 if (!start_flag) throw std::runtime_error("--start-utc needs a UTC time like 2026-11-18T18:55:05.440Z, not \"" + v + "\"");
-            } else if (a == "--min-rms") ropt.min_window_rms_codes = number(a, value());
-            else if (a == "--max-ties") ropt.max_ties = static_cast<int>(number(a, value()));
-            else if (a == "--no-repeats") repeats_on = false;
-            else if (a == "--inject") {
-                inject_k = static_cast<int>(number(a, value()));
-                inject_seed = static_cast<std::uint64_t>(number(a, value()));
+                record(a + " " + v);
+            } else if (a == "--min-rms") {
+                const std::string v = value();
+                ropt.min_window_rms_codes = number(a, v);
+                record(a + " " + v);
+            } else if (a == "--max-ties") {
+                const std::string v = value();
+                ropt.max_ties = static_cast<int>(whole(a, v, 0, 32));
+                record(a + " " + v);
+            } else if (a == "--no-repeats") {
+                repeats_on = false;
+                record(a);
+            } else if (a == "--inject") {
+                const std::string k = value(), s = value();
+                inject_k = static_cast<int>(whole(a, k, 0, 100000));
+                inject_seed = static_cast<std::uint64_t>(whole(a, s, 0, std::numeric_limits<std::int64_t>::max()));
+                record(a + " " + k + " " + s);
             } else throw std::runtime_error("unknown option " + a + "; " + usage);
         }
         if (out_dir.empty()) throw std::runtime_error("--out DIR is required (where the CSV files go)");
         std::string stem = path_text(wav.filename());
-        if (stem.size() > 4 && (stem.substr(stem.size() - 4) == ".wav" || stem.substr(stem.size() - 4) == ".WAV")) stem.resize(stem.size() - 4);
+        if (stem.size() > 4) {
+            std::string ext = stem.substr(stem.size() - 4);
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ext == ".wav") stem.resize(stem.size() - 4);
+        }
         if (name.empty()) name = stem;
         const fs::path side = wav.parent_path() / fs::path(stem);
 
@@ -171,7 +233,10 @@ int main(int argc, char** argv) {
         lap("FT8");
         const Ft8Result* chosen = chosen_dial(ft8);
         const ReportHints hints = report_hints(report, rate, n);
-        CheckInputs ci{&cheap, repeats_on ? &rep : nullptr, chosen, &hints, rate};
+        std::optional<double> auxi_span;
+        if (info.start_unix_ms && info.stop_unix_ms)
+            auxi_span = static_cast<double>(*info.stop_unix_ms - *info.start_unix_ms) / 1000.0 - static_cast<double>(n) / rate;
+        CheckInputs ci{&cheap, repeats_on ? &rep : nullptr, chosen, &hints, rate, auxi_span, inject_k > 0 ? static_cast<int>(inj.size()) : -1};
         const Verdict verdict = judge(ci);
         const double cpu_s = process_cpu_seconds();
 
@@ -200,36 +265,40 @@ int main(int argc, char** argv) {
                     i = j + 1;
                 }
             }
-            const Timeline* tc = chosen ? &chosen->coarse : nullptr;
+            const Timeline* tc = chosen ? &chosen->judged() : nullptr;
             std::string steps;
             if (chosen)
                 for (const TimelineStep& s : chosen->fine.steps)
-                    steps += (steps.empty() ? "" : ";") + f(s.from_s, 1) + "-" + f(s.to_s, 1) + "s:" + f(s.size_s, 3) + "s";
-            std::optional<double> auxi_span;
-            if (info.start_unix_ms && info.stop_unix_ms)
-                auxi_span = static_cast<double>(*info.stop_unix_ms - *info.start_unix_ms) / 1000.0 - static_cast<double>(n) / rate;
+                    steps += (steps.empty() ? "" : ";") + f(s.from_s, 1) + "-" + f(s.to_s, 1) + "s" + (s.gradual ? " gradual" : "") + ":" +
+                             f(s.size_s, 3) + "s+-" + f(s.size_err_s, 3) + "s";
+            const auto [drop_runs, drop_samples] = dropouts(cheap, rate);
+            char clip_share[32];
+            std::snprintf(clip_share, sizeof clip_share, "%.2e", cheap.clipped_share());
             const bool searched = repeats_on && rep.searched;
             const double margin = searched && rep.min_rejected_resid_codes < 1e29 && rep.accept_resid_rms_codes > 0
                                       ? 20 * std::log10(rep.min_rejected_resid_codes / rep.accept_resid_rms_codes)
                                       : std::nan("");
             const std::string today = utc_text(system_unix_ms()).substr(0, 10);  // YYYY-MM-DD, UTC
             std::ofstream o = open_out(out_dir / fs::path(name + ".check.csv"));
-            o << "name,verdict,evidence,checked_utc_date,checked_by,rate_hz,channels,duration_s,start_utc,start_source,center_hz,"
-                 "center_source,clipped_codes,max_abs_code,zero_runs_ge16,zero_run_s,frozen_runs_ge16,frozen_run_s,q_eff_codes,"
+            o << "name,verdict,evidence,checked_utc_date,checked_by,options,rate_hz,channels,duration_s,start_utc,start_source,"
+                 "center_hz,center_source,clipped_codes,clipped_share,max_abs_code,zero_runs_ge16,zero_run_s,frozen_runs_ge16,"
+                 "frozen_run_s,dropout_runs,dropout_s,q_eff_codes,"
                  "noise_floor_rms_codes_p5,noise_floor_rms_codes_p50,repeat_runs,repeat_s,repeat_lags,repeat_where_s,"
-                 "repeat_accept_resid_codes,repeat_min_rejected_resid_codes,repeat_margin_dB,repeat_windows_unsearched_share,"
-                 "ft8_dial_khz,ft8_orientation,ft8_period_contrast_dB,ft8_windows_used,ft8_window_scatter_s,ft8_step_threshold_s,"
+                 "repeat_accept_resid_codes,repeat_min_rejected_resid_codes,repeat_margin_dB_re_accept,"
+                 "repeat_windows_unsearched_share,ft8_dial_khz,ft8_orientation,ft8_period_contrast_dB_re_p5,"
+                 "ft8_timeline_fold_slots,ft8_windows_used,ft8_window_scatter_s,ft8_step_threshold_s,"
                  "ft8_dev_start_s,ft8_dev_end_s,ft8_total_change_s,ft8_span_s,ft8_mean_rate_ppm,ft8_slope_with_steps_ppm,"
                  "ft8_slope_with_steps_ppm_1sigma,ft8_theil_sen_ppm,ft8_theil_sen_ppm_p16,ft8_theil_sen_ppm_p84,ft8_steps,"
-                 "ft8_fold_period_s,ft8_fold_period_rate_ppm,ft8_fold_contrast_dB,report_wall_minus_delivered_s,"
+                 "ft8_fold_period_s,ft8_fold_period_rate_ppm,ft8_fold_contrast_dB_re_p5,report_wall_minus_delivered_s,"
                  "report_wall_minus_file_length_s,report_wall_minus_stream_s,report_pipeline_lost_samples,report_recording_dropped,"
                  "auxi_span_minus_length_s,cpu_s\n";
             o << quote(name) << ',' << quote(verdict.verdict) << ',' << quote(verdict.evidence) << ',' << today << ','
-              << "kz4ap-recording-check " << kToolVersion << ',' << f(rate, 0) << ',' << x.channels << ','
+              << "kz4ap-recording-check " << kToolVersion << ',' << quote(options) << ',' << f(rate, 0) << ',' << x.channels << ','
               << f(static_cast<double>(n) / rate, 3) << ',' << (start ? utc_text(*start) : "") << ',' << start_source << ','
-              << fo(center, 0) << ',' << quote(center_source) << ',' << (cheap.clipped_i + cheap.clipped_q) << ',' << cheap.max_abs_code << ','
-              << cheap.zero_runs.size() << ',' << f(static_cast<double>(cheap.zero_run_samples) / rate, 6) << ','
-              << cheap.frozen_runs.size() << ',' << f(static_cast<double>(cheap.frozen_run_samples) / rate, 6) << ','
+              << fo(center, 0) << ',' << quote(center_source) << ',' << (cheap.clipped_i + cheap.clipped_q) << ',' << clip_share << ','
+              << cheap.max_abs_code << ',' << cheap.zero_runs.size() << ',' << f(static_cast<double>(cheap.zero_run_samples) / rate, 6) << ','
+              << cheap.frozen_runs.size() << ',' << f(static_cast<double>(cheap.frozen_run_samples) / rate, 6) << ',' << drop_runs << ','
+              << f(static_cast<double>(drop_samples) / rate, 6) << ','
               << f(cheap.q_eff_codes, 2) << ',' << (sp.have_floor ? f(sp.floor_p5_codes, 3) : "") << ','
               << (sp.have_floor ? f(sp.floor_p50_codes, 3) : "") << ',' << (searched ? std::to_string(rep.runs.size()) : "") << ','
               << (searched ? f(rep_s, 6) : "") << ',' << lags << ',' << where << ',' << (repeats_on ? f(rep.accept_resid_rms_codes, 3) : "")
@@ -237,14 +306,14 @@ int main(int argc, char** argv) {
               << f(margin, 1) << ',' << (searched ? f(rep.unsearched_share(), 4) : "") << ',';
             if (chosen) {
                 o << f(chosen->dial_khz, 0) << ',' << (chosen->mirrored ? "mirrored" : "normal") << ',' << f(chosen->period_contrast_db, 2)
-                  << ',' << tc->used << '/' << tc->rows.size() << ',' << f(tc->window_scatter_s, 3) << ',' << f(tc->step_threshold_s, 3)
+                  << ',' << tc->fold_slots << ',' << tc->used << '/' << tc->rows.size() << ',' << f(tc->window_scatter_s, 3) << ',' << f(tc->step_threshold_s, 3)
                   << ',' << f(tc->dev_start_s, 3) << ',' << f(tc->dev_end_s, 3) << ',' << f(tc->total_change_s, 3) << ','
                   << f(tc->span_s, 1) << ',' << f(tc->mean_rate_ppm, 1) << ',' << f(tc->slope_with_steps_ppm, 2) << ','
                   << f(tc->slope_with_steps_ppm_1sigma, 2) << ',' << f(tc->theil_sen_ppm, 1) << ',' << f(tc->theil_sen_ppm_p16, 1)
                   << ',' << f(tc->theil_sen_ppm_p84, 1) << ',' << steps << ',' << f(chosen->best_period_s, 4) << ','
                   << f(chosen->period_rate_ppm(), 0) << ',' << f(chosen->best_period_contrast_db, 2) << ',';
             } else {
-                o << std::string(20, ',');
+                o << std::string(21, ',');
             }
             o << fo(hints.wall_minus_delivered_s, 3) << ',' << fo(hints.wall_minus_file_s, 3) << ',' << fo(hints.wall_minus_stream_s, 3)
               << ',' << (report.pipeline_lost_samples ? std::to_string(*report.pipeline_lost_samples) : "") << ','
@@ -268,8 +337,8 @@ int main(int argc, char** argv) {
         {
             std::ofstream o = open_out(out_dir / fs::path(name + ".timeline.csv"));
             std::ofstream s = open_out(out_dir / fs::path(name + ".steps.csv"));
-            o << "dial_khz,orientation,fold_slots,step_slots,t_file_s,dev_s,contrast_dB,used\n";
-            s << "dial_khz,fold_slots,t_s,size_s,from_s,to_s,local_change_s\n";
+            o << "dial_khz,orientation,fold_slots,step_slots,t_file_s,dev_s,contrast_dB_re_off,used\n";
+            s << "dial_khz,fold_slots,t_s,size_s,size_err_s,windows_before,windows_after,from_s,to_s,gradual,local_change_s\n";
             for (const Ft8Result& r : ft8) {
                 std::vector<const Timeline*> tls{&r.coarse};
                 if (r.fine.fold_slots != r.coarse.fold_slots) tls.push_back(&r.fine);
@@ -279,7 +348,8 @@ int main(int argc, char** argv) {
                           << ',' << f(w.t_s, 2) << ',' << f(w.dev_s, 3) << ',' << f(w.contrast_db, 2) << ',' << (w.used ? 1 : 0) << '\n';
                     for (const TimelineStep& st : t->steps)
                         s << f(r.dial_khz, 0) << ',' << t->fold_slots << ',' << f(st.t_s, 1) << ',' << f(st.size_s, 3) << ','
-                          << f(st.from_s, 2) << ',' << f(st.to_s, 2) << ',' << f(st.local_change_s, 3) << '\n';
+                          << f(st.size_err_s, 3) << ',' << st.windows_before << ',' << st.windows_after << ',' << f(st.from_s, 2)
+                          << ',' << f(st.to_s, 2) << ',' << (st.gradual ? 1 : 0) << ',' << f(st.local_change_s, 3) << '\n';
                 }
             }
         }
@@ -306,6 +376,8 @@ int main(int argc, char** argv) {
         }
         std::printf("%s: %s\n  %s\n  CPU %.1f s for %.1f s of recording (%s)\n", name.c_str(), verdict.verdict.c_str(), verdict.evidence.c_str(),
                     cpu_s, static_cast<double>(n) / rate, stages.c_str());
+        if (const auto peak = peak_private_bytes())
+            std::printf("  peak private memory %.2f GB (%s)\n", *peak / 1e9, x.mapped ? "the file mapped, not counted" : "the codes copied");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "kz4ap-recording-check: %s\n", e.what());
