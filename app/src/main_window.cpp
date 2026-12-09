@@ -2031,8 +2031,13 @@ void MainWindow::write_report(const StreamStatus& status) {
     out << "spot_clients_logged_in: " << spot_server_->logged_in() << "\n";
     out << "spots_published: " << spot_server_->spots_published() << "\n";
     out << "spot_clients_dropped_slow: " << spot_server_->dropped_slow() << "\n";
+    // The waterfall's pixel now, Hz: a click in its picture reaches a pixel or 30 Hz, the wider (click_reach_hz).
+    out << "waterfall_pixel_hz: " << QString::number(waterfall_->pixel_hz(), 'f', 3) << "\n";
     // The one-signal pane, when it follows one: where, how many rows it has followed there, and its text; or where it waits.
-    if (const std::optional<double> waiting = follow_.waiting_hz()) out << "pane_waiting_hz: " << QString::number(*waiting, 'f', 1) << "\n";
+    if (const std::optional<double> waiting = follow_.waiting_hz()) {
+        out << "pane_waiting_hz: " << QString::number(*waiting, 'f', 1) << "\n";
+        out << "pane_waiting_reach_hz: " << QString::number(follow_.waiting_reach_hz(), 'f', 3) << "\n";
+    }
     if (follow_.active()) {
         out << "pane_freq_hz: " << QString::number(follow_.freq_hz(), 'f', 1) << "\n";
         out << "pane_wpm: " << QString::number(follow_.wpm(), 'f', 1) << "\n";

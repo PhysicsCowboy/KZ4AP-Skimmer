@@ -73,6 +73,8 @@ public:
     // What a click at this frequency (Hz from the center) on the picture does: trackClicked or frequencyClicked, as for the mouse. For
     // runs without an operator (the transport's click=KHZ).
     void click_at_hz(double freq_hz);
+    // The width of a pixel of the picture now, Hz (the span over the plot's width); 0 before a stream starts.
+    double pixel_hz() const { return started_ ? axis_.sample_rate_hz / plot_rect().width() : 0.0; }
 
 signals:
     void floorChanged(double floor_dbfs);
