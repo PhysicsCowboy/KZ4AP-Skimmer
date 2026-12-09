@@ -35,6 +35,7 @@ DeliveryClock::DeliveryClock(int sample_rate) : rate_(sample_rate) {
 
 void DeliveryClock::on_block(double t_s, std::uint64_t count) {
     found_.clear();
+    if (finished_) return;
     if (!have_first_) {
         have_first_ = true;
         t0_ = t_s;
@@ -101,9 +102,52 @@ void DeliveryClock::compare_boundaries() {
         compare(next_boundary_);
         ++next_boundary_;
     }
+    release(false);
 }
 
-std::optional<DeliveryClock::SetValue> DeliveryClock::set_value(std::int64_t from, std::int64_t to) const {
+void DeliveryClock::finish() {
+    found_.clear();
+    if (finished_ || !have_first_) {
+        finished_ = true;
+        return;
+    }
+    finished_ = true;
+    close_window();  // the open window, however short, and the boundaries with whole sets after them
+    // The last boundaries, with what windows there are after them: kMinCompareWindows at least, as at the stream's start.
+    if (!windows_.empty()) {
+        const std::int64_t newest = windows_.back().index;
+        while (next_boundary_ + kMinCompareWindows - 1 <= newest) {
+            compare(next_boundary_);
+            ++next_boundary_;
+        }
+    }
+    if (candidate_) take_step();
+    release(true);  // what is still held is judged on the evidence there is: no catch-up came before the end
+}
+
+void DeliveryClock::release(bool all) {
+    // A shortfall is held until the boundaries up to kReverseWindows past it have been compared and no catch-up that could undo
+    // it is still being followed; then it is a loss if what is left of it is over its threshold.
+    const std::int64_t compared = next_boundary_ - 1;
+    while (!pending_.empty()) {
+        const Pending& p = pending_.front();
+        if (!all) {
+            if (compared < p.boundary + kReverseWindows) break;
+            if (candidate_ && candidate_->sign < 0 && candidate_->first <= p.boundary + kReverseWindows) break;
+        }
+        ClockLoss loss = p.loss;
+        pending_.pop_front();
+        loss.confirmed = loss.numbering_ms > 0.0 && std::abs(loss.numbering_ms - loss.ms) <= kSizeToleranceMs;
+        if (loss.ms <= (loss.confirmed ? kThresholdMs : kClockOnlyThresholdMs)) {
+            ++dismissed_;
+            continue;
+        }
+        loss.samples = static_cast<std::uint64_t>(std::llround(loss.ms * rate_ / 1000.0));
+        found_.push_back(loss);
+    }
+}
+
+std::optional<DeliveryClock::SetValue> DeliveryClock::set_value(std::int64_t from, std::int64_t to, int min_windows) const {
     std::vector<double>& values = scratch_;  // reserved for every window kept: no allocation here
     values.clear();
     double centers = 0.0;
@@ -111,7 +155,7 @@ std::optional<DeliveryClock::SetValue> DeliveryClock::set_value(std::int64_t fro
         if (w.index < from || w.index >= to || w.excluded) continue;
         values.push_back(w.value);
     }
-    if (static_cast<int>(values.size()) < kMinCompareWindows) return std::nullopt;
+    if (values.empty() || static_cast<int>(values.size()) < min_windows) return std::nullopt;
     const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
     std::nth_element(values.begin(), middle, values.end());
     const double median = *middle;
@@ -130,31 +174,35 @@ std::optional<DeliveryClock::SetValue> DeliveryClock::set_value(std::int64_t fro
 void DeliveryClock::compare(std::int64_t boundary) {
     const std::optional<SetValue> before = set_value(boundary - kCompareWindows, boundary);
     const std::optional<SetValue> after = set_value(boundary, boundary + kCompareWindows);
-    double s = -1.0e300;
+    int sign = 0;
     if (before && after) {
         armed_ = true;
-        s = before->ms - after->ms + drift_ms_per_s() * (after->center_s - before->center_s);
-        if (!largest_s_ms_ || s > *largest_s_ms_) largest_s_ms_ = s;
+        const double s = before->ms - after->ms + drift_ms_per_s() * (after->center_s - before->center_s);
+        if (!largest_s_ms_ || std::abs(s) > *largest_s_ms_) largest_s_ms_ = std::abs(s);
+        sign = s > kThresholdMs ? 1 : (s < -kThresholdMs ? -1 : 0);
     }
-    // A step makes a run of boundaries above the threshold (the trimmed sets hold the step's level until it is past their
-    // median: about kCompareWindows of them); the loss is taken once the run has ended.
-    if (s > kThresholdMs) {
-        if (!candidate_) candidate_ = Candidate{boundary, boundary, 0};
+    // A step makes a run of boundaries past the threshold (the trimmed sets hold the step's level until it is past their median:
+    // about kCompareWindows of them): positive for a shortfall, negative for a catch-up. The step is taken once its run has ended,
+    // or a run of the other sign begins.
+    if (candidate_ && sign != 0 && sign != candidate_->sign) take_step();
+    if (sign != 0) {
+        if (!candidate_) candidate_ = Candidate{boundary, boundary, 0, sign};
         candidate_->last = boundary;
         candidate_->below = 0;
     } else if (candidate_ && ++candidate_->below >= kEndWindows) {
-        take_loss();
+        take_step();
     }
-    if (candidate_ && boundary - candidate_->first >= 3 * kCompareWindows) take_loss();
+    if (candidate_ && boundary - candidate_->first >= 3 * kCompareWindows) take_step();
 }
 
-std::int64_t DeliveryClock::locate(std::int64_t first, std::int64_t last) const {
+std::int64_t DeliveryClock::locate(std::int64_t first, std::int64_t last, int sign) const {
     // The levels well before and well after the run, and the boundary that best splits the windows between them: the one with the
     // most windows above their midpoint before it and below it from it on (a count, so a stalled window costs one).
-    const std::optional<SetValue> high = set_value(first - kCompareWindows, first);
-    const std::optional<SetValue> low = set_value(last + 1, last + 1 + kCompareWindows);
-    if (!high || !low) return (first + last + 1) / 2;
-    const double mid = 0.5 * (high->ms + low->ms);
+    // The levels take what windows there are (at the stream's end, finish() compares with fewer than kCompareWindows after).
+    const std::optional<SetValue> early = set_value(first - kCompareWindows, first, kLevelMinWindows);
+    const std::optional<SetValue> late = set_value(last + 1, last + 1 + kCompareWindows, kLevelMinWindows);
+    if (!early || !late) return (first + last + 1) / 2;
+    const double mid = 0.5 * (early->ms + late->ms);
     const std::int64_t from = first - kCompareWindows / 2;
     const std::int64_t to = last + 1 + kCompareWindows / 2;
     int best = -1;
@@ -163,7 +211,7 @@ std::int64_t DeliveryClock::locate(std::int64_t first, std::int64_t last) const 
         int score = 0;
         for (const Window& w : windows_) {
             if (w.index < from || w.index >= to || w.excluded) continue;
-            if ((w.index < c) == (w.value > mid)) ++score;
+            if ((w.index < c) == (sign > 0 ? w.value > mid : w.value < mid)) ++score;
         }
         if (score > best) {
             best = score;
@@ -175,19 +223,37 @@ std::int64_t DeliveryClock::locate(std::int64_t first, std::int64_t last) const 
     return ties[ties.size() / 2];
 }
 
-void DeliveryClock::take_loss() {
+void DeliveryClock::take_step() {
     const Candidate run = *candidate_;
     candidate_.reset();
-    const std::int64_t boundary = locate(run.first, run.last);
+    const std::int64_t boundary = locate(run.first, run.last, run.sign);
     // The size without the windows next to the boundary, one of which holds the loss.
     const std::optional<SetValue> before = set_value(boundary - kCompareWindows, boundary - 1);
     const std::optional<SetValue> after = set_value(boundary + 1, boundary + kCompareWindows);
     if (!before || !after) return;
     const double ms = before->ms - after->ms + drift_ms_per_s() * (after->center_s - before->center_s);
-    if (ms <= kThresholdMs) return;  // the run was the trimming's doing, not a step
+    if (ms * run.sign <= kThresholdMs) return;  // the run was the trimming's doing, not a step
+    // From here on the stream is ms later (earlier, for a catch-up): the windows after it, the open one's blocks and every later
+    // block count it back.
+    for (Window& w : windows_) {
+        if (w.index == boundary - 1 || w.index == boundary) w.excluded = true;
+        if (w.index >= boundary) w.value += ms;
+    }
+    for (double& x : xs_) x += ms;
+    compensation_ms_ += ms;
+    if (run.sign < 0) {
+        // A catch-up: what was late arrives, or the latency falls. It undoes the latest shortfall still held within kReverseWindows
+        // before it (a stall that caught up, a latency that rose and fell back), as far as it goes.
+        for (auto p = pending_.rbegin(); p != pending_.rend(); ++p) {
+            if (p->boundary >= boundary - kReverseWindows && p->boundary < boundary) {
+                p->loss.ms += ms;
+                break;
+            }
+        }
+        return;
+    }
     ClockLoss loss;
     loss.ms = ms;
-    loss.samples = static_cast<std::uint64_t>(std::llround(ms * rate_ / 1000.0));
     loss.at_clock_s = static_cast<double>(boundary) * kWindowS;
     // Placed at the first window from the boundary on (its first block), or the open window's if none has closed since.
     loss.at_received = window_start_received_;
@@ -202,15 +268,7 @@ void DeliveryClock::take_loss() {
     const double to_s = static_cast<double>(boundary + 1 + kMatchWindows) * kWindowS;
     for (const Skip& skip : skips_)
         if (skip.t_s >= from_s && skip.t_s < to_s) loss.numbering_ms += skip.ms;
-    loss.confirmed = loss.numbering_ms > 0.0 && std::abs(loss.numbering_ms - ms) <= kSizeToleranceMs;
-    found_.push_back(loss);
-    // From here on the stream is ms later: the windows after it, the open one's blocks and every later block count it back.
-    for (Window& w : windows_) {
-        if (w.index == boundary - 1 || w.index == boundary) w.excluded = true;
-        if (w.index >= boundary) w.value += ms;
-    }
-    for (double& x : xs_) x += ms;
-    compensation_ms_ += ms;
+    pending_.push_back(Pending{loss, boundary});  // judged once kReverseWindows more boundaries have been compared (release)
 }
 
 }  // namespace kz4ap

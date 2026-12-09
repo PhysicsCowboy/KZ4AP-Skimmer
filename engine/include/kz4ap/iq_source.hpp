@@ -107,11 +107,14 @@ public:
     // Throws std::invalid_argument out of range, std::runtime_error if the radio refuses.
     virtual void set_gain(int if_gain_reduction_db, int lna_state) = 0;
     virtual RadioStatus radio_status() const = 0;
-    // The losses, numbering skips and steps back and resets found so far, in stream order (a loss is found kCompareWindows s late,
+    // The losses, numbering skips and steps back and resets found so far, in stream order (a loss is reported about 60 s late,
     // and put in its place): the first kMaxRadioGapsKept (the counts in RadioStatus go on past it).
     virtual std::vector<RadioGap> radio_gaps() const { return {}; }
     // The callback trace, if one is being written.
     virtual std::optional<RadioTraceStatus> radio_trace_status() const { return std::nullopt; }
+    // Ends the stream (no sample follows) and judges the last of the clock check's evidence (DeliveryClock::finish): a loss in
+    // the last minute is then counted and listed. For a final report; the source stays readable. Idempotent.
+    virtual void stop_stream() {}
     static constexpr std::size_t kMaxRadioGapsKept = 10000;  // heuristic: about 0.4 MB
 };
 

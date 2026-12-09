@@ -13,13 +13,19 @@
 //   2. at each window boundary b, compares the kCompareWindows windows before it with as many after it (each set's mean of the
 //      values within kSetTrimMs of its median, the crystal's drift between the sets' centers taken out):
 //      s_b = before − after, ms;
-//   3. takes a run of boundaries with s_b above kThresholdMs, ended by kEndWindows below it, for one step (the trimmed sets
-//      hold a step's level until it passes their median, so a step gives a run about kCompareWindows long, not a peak);
-//   4. places it at the boundary c that best splits the windows around the run into those above and below the midpoint of the
-//      levels before and after the run (a count: a stalled window costs one), and sizes it from the sets on either side of c
-//      without the two windows next to it (one of them holds the loss): ms = before − after, drift taken out.
-// A loss is found about 1.5 kCompareWindows windows after it, and placed to within a window. Its windows then count as shifted back by its
-// size, so the check goes on from the new level.
+//   3. takes a run of boundaries with s_b above kThresholdMs (a shortfall) or below −kThresholdMs (a catch-up), ended by
+//      kEndWindows inside it or by a run of the other sign, for one step (the trimmed sets hold a step's level until it passes
+//      their median, so a step gives a run about kCompareWindows long, not a peak);
+//   4. places it at the boundary c that best splits the windows around the run between the levels before and after the run (a
+//      count: a stalled window costs one), and sizes it from the sets on either side of c without the two windows next to it (one
+//      of them holds the step): ms = before − after, drift taken out. Later windows then count it back, so the check goes on from
+//      the new level;
+//   5. holds a shortfall until the boundaries kReverseWindows past it have been compared: a catch-up within them undoes it (a
+//      stall that caught up, a latency that rose and fell back), as far as it goes. What is left is a loss if it is over
+//      kThresholdMs and the numbers skipped as much near it (confirmed), or over kClockOnlyThresholdMs without them (a lasting
+//      rise of the latency, by up to a timer tick, is no loss).
+// A loss is reported about kCompareWindows + kReverseWindows windows (60 s) after it, and placed to within a window. finish() judges
+// what is left at the stream's end.
 #pragma once
 
 #include <cstdint>
@@ -50,7 +56,11 @@ public:
     void on_block(double t_s, std::uint64_t count);
     // A forward skip of the API's numbers, noted with the block it came at (t_s as for on_block; before on_block for it).
     void on_numbering_skip(double t_s, std::uint64_t samples);
-    // The losses the last on_block found (mostly none).
+    // The stream's end: the open window closes, the last boundaries are compared with what windows there are after them (at least
+    // kMinCompareWindows, so a loss in the last 10 s is not found), and every shortfall still held is judged without waiting for a
+    // catch-up. Fills found(); later blocks are ignored.
+    void finish();
+    // The losses the last on_block or finish found (mostly none).
     const std::vector<ClockLoss>& found() const { return found_; }
 
     // Whether a boundary has been compared yet (kMinCompareWindows windows of the stream).
@@ -58,8 +68,10 @@ public:
     // The radio's rate against the counter's, ppm (the crystal's offset, the counter's too), once kRateFitMinS of windows have left
     // the comparison: the least-squares slope of the window values (after the losses found) over time.
     std::optional<double> rate_offset_ppm() const;
-    // The largest s_b compared so far, ms (none before the first comparison): how near the threshold the stream has come.
+    // The largest |s_b| compared so far, ms (none before the first comparison): how near the threshold the stream has come.
     std::optional<double> largest_s_ms() const { return largest_s_ms_; }
+    // Shortfalls taken as steps but not reported: undone by a catch-up, or left under their threshold.
+    std::uint64_t dismissed() const { return dismissed_; }
 
     static constexpr double kWindowS = 1.0;  // s of counter time; heuristic, about one sawtooth period
     // Windows on each side of a boundary. Measured: on build/trace-1 the largest |s_b| over all boundaries, no loss, is 4.3 ms with
@@ -70,6 +82,13 @@ public:
     static constexpr double kSetTrimMs = 10.0;     // heuristic: a window that far from its set's median (a stall's) is left out
     // A loss is called above this. Heuristic: about twice the largest |s_b| with no loss on build/trace-1 (3.1 ms, measured).
     static constexpr double kThresholdMs = 6.0;
+    // A loss the numbers do not confirm is reported only above this: one tick of the Windows timer (15.625 ms), rounded up, so that
+    // a lasting rise of the latency by a tick (the API service's thread waking on the 15.6 ms timer in place of 1 ms) is no loss.
+    // Heuristic.
+    static constexpr double kClockOnlyThresholdMs = 16.0;
+    // Boundaries after a shortfall in which a catch-up undoes it; heuristic, 2 kCompareWindows (40 s): a stall or a latency's rise
+    // that lasts longer reads as a loss.
+    static constexpr int kReverseWindows = 2 * kCompareWindows;
     // A loss's size is good to about this, and the numbers confirm one within it. Heuristic: the largest |s_b| with no loss on
     // build/trace-1 (3.1 ms, measured), rounded up.
     static constexpr double kSizeToleranceMs = 4.0;
@@ -91,16 +110,18 @@ private:
     void close_window();
     void compare_boundaries();
     void compare(std::int64_t boundary);
-    void take_loss();
-    // The boundary where the run of boundaries [first, last] puts the step.
-    std::int64_t locate(std::int64_t first, std::int64_t last) const;
+    void take_step();
+    void release(bool all);  // judges the shortfalls held long enough (all: every one)
+    // The boundary where the run of boundaries [first, last] puts the step (sign: +1 a shortfall, −1 a catch-up).
+    std::int64_t locate(std::int64_t first, std::int64_t last, int sign) const;
     // Each set's value: the mean of the windows in [from, to) within kSetTrimMs of their median, and the mean of their centers (s);
-    // none with fewer than kMinCompareWindows.
+    // none with fewer than min_windows.
     struct SetValue {
         double ms = 0.0;
         double center_s = 0.0;
     };
-    std::optional<SetValue> set_value(std::int64_t from, std::int64_t to) const;
+    std::optional<SetValue> set_value(std::int64_t from, std::int64_t to, int min_windows = kMinCompareWindows) const;
+    static constexpr int kLevelMinWindows = 3;  // locate's levels before and after a run, at the fewest; heuristic
     double drift_ms_per_s() const;
 
     double rate_;
@@ -117,9 +138,17 @@ private:
     struct Candidate {
         std::int64_t first = 0;  // the run's first and last boundaries above the threshold
         std::int64_t last = 0;
-        int below = 0;  // boundaries below it since the last
+        int below = 0;  // boundaries inside the threshold since the last
+        int sign = 1;   // +1: s above kThresholdMs; −1: below −kThresholdMs
     };
     std::optional<Candidate> candidate_;
+    struct Pending {
+        ClockLoss loss;  // ms: the shortfall, less the catch-ups since
+        std::int64_t boundary = 0;
+    };
+    std::deque<Pending> pending_;
+    std::uint64_t dismissed_ = 0;
+    bool finished_ = false;
     std::deque<Skip> skips_;
     bool armed_ = false;
     std::optional<double> largest_s_ms_;

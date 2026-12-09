@@ -488,9 +488,14 @@ holds the samples delivered against the computer's clock (its performance
 counter), since the radio makes them at its fixed rate whatever the computer
 does. A loss shows beside the buttons as "RADIO LOST N ms in K places (clock
 check; C confirmed by its numbers)". The check needs 30 s of stream before it
-compares anything, finds a loss about 30 s after it happened, places it to
-within a second and sizes it to within about 4 ms; it finds losses of 10 ms
-and more. A loss in the first 10 s of the stream is not found.
+compares anything, reports a loss about a minute after it happened, places it
+to within a second and sizes it to within about 4 ms. It reports a loss over
+16 ms, or over 6 ms where the radio's numbers skipped as much. A delay that
+makes up for itself within 40 s (the computer too busy for a while) is no
+loss, nor is a lasting rise of the delay by up to 16 ms. A loss in the first
+10 s or the last 11 s of the stream is not found; when the program quits with
+`--report`, the radio's stream is ended first, so losses in its last minute
+are counted.
 
 The radio's driver also numbers its samples, and the program follows the
 numbers as a second opinion. Where they jump, "radio numbering skips,

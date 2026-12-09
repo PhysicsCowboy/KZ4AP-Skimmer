@@ -677,6 +677,9 @@ TEST(SdrplaySourceFake, TheClockCheckFindsALossAndTheNumbersConfirmIt) {
         source.start_recording(path);
         hold.release();
         read_until_received(source, 6000u * 1000u);  // reading, so that the pipeline's ring drops nothing
+        // The loss, at 25 s of a 62.5 s stream, is held for a catch-up past the stream's end: ending it judges it.
+        EXPECT_EQ(source.radio_status().losses, 0u);
+        source.stop_stream();
         source.stop_recording();
         const RadioStatus status = source.radio_status();
         ASSERT_EQ(status.received, 6000u * 1000u);

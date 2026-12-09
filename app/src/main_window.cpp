@@ -1901,12 +1901,18 @@ void MainWindow::run_transport_steps(const StreamStatus& status) {
         } else if (action.startsWith(QStringLiteral("volume="))) {
             volume_slider_->setValue(action.mid(7).toInt());
         } else if (action == QStringLiteral("quit")) {
+            stop_radio_for_report();
             if (!automation_.report_path.isEmpty()) write_report(status);
             if (!automation_.decoded_path.isEmpty()) write_decoded(status.stream_s);
             if (!automation_.calls_path.isEmpty()) write_calls();
             QApplication::quit();
         }
     }
+}
+
+// Before the last report: the radio's stream ends, so that the clock check judges its last minute (RadioControl::stop_stream).
+void MainWindow::stop_radio_for_report() {
+    if (runner_ && runner_->source().radio() != nullptr) runner_->source().radio()->stop_stream();
 }
 
 void MainWindow::run_automation(const StreamStatus& status) {
@@ -1926,6 +1932,7 @@ void MainWindow::run_automation(const StreamStatus& status) {
     const bool failed = status.state == StreamStatus::State::Failed;
     const bool quit_now = (quitting && ended) || (automation_.quit_at_s && status.stream_s >= *automation_.quit_at_s);
     if ((quit_now || ended) && !report_done_) {
+        if (quit_now) stop_radio_for_report();
         if (!automation_.report_path.isEmpty()) write_report(status);
         if (!automation_.decoded_path.isEmpty()) write_decoded(status.stream_s);
         if (!automation_.calls_path.isEmpty()) write_calls();

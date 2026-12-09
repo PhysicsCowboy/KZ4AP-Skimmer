@@ -114,6 +114,7 @@ public:
     // The trace's file, rows written and rows lost, if tracing.
     std::optional<RadioTraceStatus> radio_trace_status() const override;
     std::vector<RadioGap> radio_gaps() const override;
+    void stop_stream() override;
 
     // The ring, at least this, s of stream: time for a loaded pipeline to catch up before samples are lost. Heuristic. SpscRing
     // rounds its capacity up to a power of two, so at each rate the radio offers (96, 192, 384, 768 kHz) it holds 2^k samples with
@@ -128,6 +129,7 @@ private:
     void fill(std::uint64_t count);
     // A loss the clock check found: counted, listed in its place, noted in the recording and the trace.
     void on_clock_loss(const ClockLoss& loss);
+    std::once_flag stopped_;  // stop_stream's, which the destructor calls too
     void on_overload(bool detected);
     void on_gain(double gain_db);
     void on_lost(const std::string& message);

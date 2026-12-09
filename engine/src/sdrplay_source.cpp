@@ -89,6 +89,7 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
 }
 
 SdrplaySource::~SdrplaySource() = default;
+void SdrplaySource::stop_stream() {}
 void SdrplaySource::on_samples(const short*, const short*, unsigned int, std::optional<std::uint32_t>, bool) {}
 void SdrplaySource::fill(std::uint64_t) {}
 void SdrplaySource::on_clock_loss(const ClockLoss&) {}
@@ -434,13 +435,22 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
     description_ = std::string("SDRplay ") + model_name(api_->device.hwVer) + " " + api_->device.SerNo;
 }
 
+void SdrplaySource::stop_stream() {
+    std::call_once(stopped_, [this] {
+        // The API's threads call back until Uninit returns; after it, the clock check is this thread's alone.
+        if (api_->streaming) {
+            api_->uninit(api_->device.dev);
+            api_->streaming = false;
+        }
+        clock_.finish();
+        for (const ClockLoss& loss : clock_.found()) on_clock_loss(loss);
+    });
+}
+
 SdrplaySource::~SdrplaySource() {
     // First the stream: the API's threads call back until Uninit returns, and an event's handler reads api_. So api_ stays
-    // whole until they have stopped; the recorder's producer is gone then too.
-    if (api_->streaming) {
-        api_->uninit(api_->device.dev);
-        api_->streaming = false;
-    }
+    // whole until they have stopped; the recorder's producer is gone then too. The clock check's last losses go to the recording.
+    stop_stream();
     recorder_.stop();
     api_.reset();
 }
@@ -493,7 +503,7 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
         if (zeros > 0) fill(zeros);
     }
     received_.fetch_add(count, std::memory_order_relaxed);
-    // The clock check, after the numbers (so a skip at this block is known to it); a loss is found kCompareWindows s after it.
+    // The clock check, after the numbers (so a skip at this block is known to it); a loss is reported about 60 s after it.
     clock_.on_block(now_s, count);
     clock_armed_.store(clock_.armed(), std::memory_order_relaxed);
     if (const std::optional<double> ppm = clock_.rate_offset_ppm()) {
