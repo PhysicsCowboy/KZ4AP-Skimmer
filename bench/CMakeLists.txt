@@ -46,6 +46,24 @@ else()
   target_compile_options(kz4ap-fading PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+# The offline check of one recording before any result relies on it (rec-check-1, the owner's ruling of 2026-12-09):
+# repeats (splices), clipped codes, zero and frozen runs, the FT8 slot-grid timeline, the run report as a hint, and a
+# verdict (src/recording_check.hpp; docs/developing.md, "kz4ap-recording-check").
+add_library(kz4ap_recording_check_lib STATIC src/recording_check.cpp)
+target_include_directories(kz4ap_recording_check_lib PUBLIC src)
+target_include_directories(kz4ap_recording_check_lib SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/pocketfft)
+target_compile_definitions(kz4ap_recording_check_lib PRIVATE POCKETFFT_NO_MULTITHREADING)
+target_link_libraries(kz4ap_recording_check_lib PUBLIC kz4ap::engine)
+add_executable(kz4ap-recording-check src/recording_check_main.cpp)
+target_link_libraries(kz4ap-recording-check PRIVATE kz4ap_recording_check_lib)
+foreach(target kz4ap_recording_check_lib kz4ap-recording-check)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endforeach()
+
 # The error signs the segmental decoder would read in decoded text with its characters' times (a bench result's --symbol-times,
 # a live --decoded file): each run of E's that could be one, with its timing, read or not (error-sign-1).
 add_executable(kz4ap-error-signs src/error_signs_main.cpp)
@@ -136,12 +154,13 @@ add_executable(kz4ap_bench_tests
   tests/fading_tool_test.cpp
   tests/labels_test.cpp
   tests/noise_mask_test.cpp
+  tests/recording_check_test.cpp
   tests/report_test.cpp
   tests/scoring_test.cpp
   tests/viterbi_json_test.cpp
 )
 # report_test reads the app's --decoded file as the app writes it (app/core/decoded_file.hpp).
-target_link_libraries(kz4ap_bench_tests PRIVATE kz4ap_bench_lib kz4ap_app_core GTest::gtest_main)
+target_link_libraries(kz4ap_bench_tests PRIVATE kz4ap_bench_lib kz4ap_recording_check_lib kz4ap_app_core GTest::gtest_main)
 # bank_json_test reads the bank decoder's golden values with the engine tests' helper; bench_run_test makes its
 # recording with the engine tests' signals (test_signals.hpp).
 target_include_directories(kz4ap_bench_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/tests/bank
@@ -151,12 +170,13 @@ target_include_directories(kz4ap_bench_tests PRIVATE ${PROJECT_SOURCE_DIR}/engin
 target_compile_definitions(kz4ap_bench_tests PRIVATE POCKETFFT_NO_MULTITHREADING)
 # bench_run_test runs kz4ap-bench itself, so it is built first; viterbi_json_test reads the statistics files that the
 # Python reductions' tests read too (training/tests/data/search-stats).
-# fading_tool_test runs kz4ap-fading the same way.
-add_dependencies(kz4ap_bench_tests kz4ap-bench kz4ap-fading)
+# fading_tool_test runs kz4ap-fading the same way, and recording_check_test kz4ap-recording-check.
+add_dependencies(kz4ap_bench_tests kz4ap-bench kz4ap-fading kz4ap-recording-check)
 target_compile_definitions(kz4ap_bench_tests PRIVATE
   KZ4AP_BANK_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/engine/tests/data/bank"
   KZ4AP_BENCH_EXE="$<TARGET_FILE:kz4ap-bench>"
   KZ4AP_FADING_EXE="$<TARGET_FILE:kz4ap-fading>"
+  KZ4AP_RECORDING_CHECK_EXE="$<TARGET_FILE:kz4ap-recording-check>"
   KZ4AP_SEARCH_STATS_FIXTURES="${PROJECT_SOURCE_DIR}/training/tests/data/search-stats")
 gtest_discover_tests(kz4ap_bench_tests)
 
