@@ -31,7 +31,8 @@ namespace kz4ap::reccheck {
 // Raised when the method changes in a way that can change a verdict or a number in the register
 // (docs/plans/data/recording-register.csv, column checked_by). 2: dropouts and clipping in the verdict, steps measured
 // between their neighbors, the fold-period rule checked against the timeline, the coarse timeline unwrapped slot to slot.
-inline constexpr const char* kToolVersion = "2";
+// 3: a zero or frozen run is a dropout only where chance is an unlikely explanation.
+inline constexpr const char* kToolVersion = "3";
 
 // A read-only view of the codes: sample k's I at p[stride k], its Q at p[stride k + 1] (0 for a mono file).
 struct CodeView {
@@ -76,6 +77,12 @@ Codes read_codes_copied(const std::filesystem::path& path, WavRecordingInfo* inf
 struct CodeRun {
     std::uint64_t start = 0;   // first sample
     std::uint64_t length = 0;  // samples
+    // The run's chance: p, the share of samples whose I and Q both equal their predecessor's within about 1 s either
+    // side (the run excluded), and N p^(L - 1), the number of runs of at least its length L expected by chance in the file's
+    // N samples (derived for independent equalities; adjacent equalities in band-limited audio are correlated, so this is
+    // an estimate).
+    double p_equal = 0.0;
+    double chance_expected = 0.0;
 };
 
 struct CheapChecks {
@@ -104,12 +111,20 @@ inline constexpr double kStartupS = 0.1;
 inline constexpr double kClipShareMax = 1e-5;
 
 // The dropouts the verdict counts: zero and frozen runs that start after the first kStartupS, as (runs, samples).
+// A run is a dropout only where chance is an unlikely explanation: fewer than kChanceMax runs of its length expected by
+// chance in the file (the coordinating session's ruling of 2026-12-09; the rule is derived, 0.01 a heuristic). At a floor
+// of a few codes or more p^15 is negligible and every run of 16 counts; in a file this quiet (the owner's K3 audio, 0.68
+// codes rms) runs of 16 equal codes occur by chance.
+inline constexpr double kChanceMax = 0.01;
+inline bool is_dropout(const CodeRun& r, double rate_hz) {
+    return r.start >= static_cast<std::uint64_t>(kStartupS * rate_hz) && r.chance_expected < kChanceMax;
+}
+
 inline std::pair<std::uint64_t, std::uint64_t> dropouts(const CheapChecks& c, double rate_hz) {
-    const auto startup = static_cast<std::uint64_t>(kStartupS * rate_hz);
     std::uint64_t runs = 0, samples = 0;
     for (const auto* v : {&c.zero_runs, &c.frozen_runs})
         for (const CodeRun& r : *v)
-            if (r.start >= startup) {
+            if (is_dropout(r, rate_hz)) {
                 ++runs;
                 samples += r.length;
             }

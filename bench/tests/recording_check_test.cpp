@@ -337,6 +337,69 @@ TEST(RecordingCheck, IgnoresRunsAtStartUpAndJudgesClippingByItsShare) {
     EXPECT_EQ(v.verdict, "clipping (no repeat search, no FT8 check)") << v.evidence;
 }
 
+TEST(RecordingCheck, TellsChanceRunsInAQuietFileFromAZeroFill) {
+    // White noise of 0.3 codes rms per component: 90.4 % of the codes are 0, so a sample after (0, 0) is (0, 0) again with
+    // p = 0.904^2 = 0.82 and runs of 16 zeros occur by chance (N p^16 (1 - p), about 2 400 in 20 s); zero fills of 400
+    // samples do not (N p^399 is about 1e-29). In a loud file, zero fills 20 ms apart (the clusters N2GZ's file shows) stay
+    // dropouts: each lies in the other's neighborhood, where (0, 0) otherwise never occurs, and left in it would make p 1.
+    Codes x;
+    x.rate_hz = kRate;
+    const std::uint64_t n = 20 * 16000;
+    x.iq.resize(2 * n);
+    std::mt19937_64 rng(5);
+    for (std::uint64_t k = 0; k < n; ++k) {
+        const double r = std::sqrt(-2.0 * std::log(1.0 - uniform01(rng))), a = 2 * std::numbers::pi * uniform01(rng);
+        x.iq[2 * k] = static_cast<std::int16_t>(std::lround(0.3 * r * std::cos(a)));
+        x.iq[2 * k + 1] = static_cast<std::int16_t>(std::lround(0.3 * r * std::sin(a)));
+    }
+    RepeatResult searched;
+    searched.searched = true;
+    const ReportHints none;
+    CheapChecks c = cheap_checks(x);
+    ASSERT_GE(c.zero_runs.size(), 100u);  // chance runs
+    for (const CodeRun& r : c.zero_runs) {
+        EXPECT_NEAR(r.p_equal, 0.82, 0.03);
+        EXPECT_GT(r.chance_expected, 0.01) << r.start << " " << r.length;
+    }
+    Verdict v = judge({&c, &searched, nullptr, &none, kRate});
+    EXPECT_EQ(v.verdict, "clean (no FT8 check)") << v.evidence;
+    EXPECT_NE(v.evidence.find("likely chance"), std::string::npos) << v.evidence;
+    // Zero fills of 400 samples (25 ms) at 10 s and 10.045 s (20 ms apart) are dropouts.
+    for (const std::uint64_t at : {10 * 16000, 10 * 16000 + 720})
+        for (std::uint64_t k = at; k < at + 400; ++k) x.iq[2 * k] = x.iq[2 * k + 1] = 0;
+    x.iq[2 * (10 * 16000 + 400)] = 1;  // a nonzero sample after each fill, so the fills stay two runs
+    x.iq[2 * (10 * 16000 + 1120)] = 1;
+    c = cheap_checks(x);
+    int fills = 0;
+    for (const CodeRun& r : c.zero_runs)
+        if (r.length >= 400) {
+            ++fills;
+            EXPECT_LT(r.chance_expected, 1e-20) << r.start;
+            EXPECT_NEAR(r.p_equal, 0.82, 0.03) << r.start;
+        }
+    EXPECT_EQ(fills, 2);
+    EXPECT_EQ(dropouts(c, kRate).first, 2u);
+    // The same fills in loud noise (100 codes rms): no (0, 0) outside them, so p = 0 and both are dropouts.
+    auto in_fill = [](std::uint64_t k) {
+        return (k >= 10 * 16000 && k < 10 * 16000 + 400) || (k >= 10 * 16000 + 720 && k < 10 * 16000 + 1120);
+    };
+    for (std::uint64_t k = 0; k < n; ++k)
+        if (!in_fill(k)) {
+            const double r = std::sqrt(-2.0 * std::log(1.0 - uniform01(rng))), a = 2 * std::numbers::pi * uniform01(rng);
+            x.iq[2 * k] = static_cast<std::int16_t>(std::lround(100.0 * r * std::cos(a)));
+            x.iq[2 * k + 1] = static_cast<std::int16_t>(std::lround(100.0 * r * std::sin(a)));
+        }
+    c = cheap_checks(x);
+    ASSERT_EQ(c.zero_runs.size(), 2u);
+    for (const CodeRun& r : c.zero_runs) {
+        EXPECT_EQ(r.p_equal, 0.0) << r.start;
+        EXPECT_EQ(r.chance_expected, 0.0) << r.start;
+    }
+    EXPECT_EQ(dropouts(c, kRate).first, 2u);
+    v = judge({&c, &searched, nullptr, &none, kRate});
+    EXPECT_EQ(v.verdict, "dropouts (no FT8 check)") << v.evidence;
+}
+
 TEST(RecordingCheck, FindsTheStepOfAQuantizationScaledUpAndKeepsItsThreshold) {
     // A recording scaled up after quantization (N2GZ's +32 dB) occupies every 8th code: q_eff is 8, and a copy rounded to
     // codes before the scaling leaves 8 x 0.41 = 3.3 codes rms per complex sample, over the 3 codes a step of 1 accepts.

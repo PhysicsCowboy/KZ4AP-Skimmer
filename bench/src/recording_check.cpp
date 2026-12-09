@@ -20,6 +20,7 @@
 #include <random>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 
 #ifdef _WIN32
@@ -278,8 +279,16 @@ CheapChecks cheap_checks(const Codes& xc) {
     CheapChecks c;
     const u64 n = x.n;
     u64 zrun = 0, zstart = 0, frun = 0, fstart = 0;
+    // Per block of 0.1 s (by the later sample k of each pair): pairs whose predecessor is (0, 0), and those whose sample
+    // is (0, 0) too, for the zero runs' chance below.
+    const u64 blk = std::max<u64>(1, static_cast<u64>(std::llround(xc.rate_hz / 10.0)));
+    std::vector<u64> zprev_blocks(n / blk + 1, 0), zsame_blocks(n / blk + 1, 0);
     for (u64 k = 0; k < n; ++k) {
         const int i = x.i(k), q = x.q(k);
+        if (k > 0 && x.i(k - 1) == 0 && x.q(k - 1) == 0) {
+            ++zprev_blocks[k / blk];
+            if (i == 0 && q == 0) ++zsame_blocks[k / blk];
+        }
         if (i == 32767 || i == -32768) ++c.clipped_i;
         if (xc.channels == 2 && (q == 32767 || q == -32768)) ++c.clipped_q;
         c.max_abs_code = std::max({c.max_abs_code, std::abs(i), std::abs(q)});
@@ -318,6 +327,80 @@ CheapChecks cheap_checks(const Codes& xc) {
         c.frozen_runs.push_back({fstart, frun});
         c.frozen_run_samples += frun;
     }
+    // Each run's chance (the coordinating session's ruling of 2026-12-09, with p conditioned on the run's value): p = the
+    // share of pairs (k - 1, k) whose sample k equals its predecessor, among the pairs whose predecessor k - 1 holds the
+    // run's (I, Q) value, about 1 s either side of the run, the run's own pairs excluded; E = N p^(L - 1), the expected
+    // number of runs of at least L samples by chance in the file's N samples (a bound: N (1 - p) p^(L - 1) for independent
+    // samples). No such pair outside the run gives p = 0 and E = 0: nothing in the neighborhood says the value occurs.
+    //   Why conditioned: in a quiet file the run's value is the commonest, so the share over all values understates p (white
+    // noise of 0.3 codes rms per component: 0.68 over all values, 0.82 after (0, 0)) and E by orders of magnitude.
+    //   Two passes, because other runs in the neighborhood bias p either way: a dropout beside it (N2GZ's fills come in
+    // clusters 24 ms apart) makes p near 1, and leaving out the chance runs of a quiet file makes p too low (0.79 instead of
+    // 0.82 above). Pass 1 leaves out every run of kMinRun or more; pass 2 leaves out the run itself and the runs pass 1
+    // judged dropouts (E < kChanceMax), and its E is the run's.
+    //   Neighborhood, by the later sample k of each pair: zero runs, the whole 0.1 s blocks from the run's first block less
+    // 10 to its last plus 10 (1 to 1.1 s either side; counted per block in the loop above); frozen runs, 1 s either side by a
+    // direct scan for the run's value (frozen runs are few: a value other than (0, 0) is rarely common enough for chance
+    // runs of 16).
+    const u64 one_s = static_cast<u64>(std::llround(xc.rate_hz));
+    auto chances = [&](std::vector<CodeRun>& runs, bool zero) {
+        struct Hood {
+            u64 s0, s1, prev, same;
+        };
+        std::vector<Hood> hood(runs.size());
+        for (std::size_t j = 0; j < runs.size(); ++j) {
+            const CodeRun& r = runs[j];
+            Hood& h = hood[j];
+            h.prev = h.same = 0;
+            if (zero) {
+                const u64 b0 = r.start / blk >= 10 ? r.start / blk - 10 : 0;
+                const u64 b1 = std::min<u64>(zprev_blocks.size() - 1, (r.start + r.length) / blk + 10);
+                h.s0 = b0 * blk;
+                h.s1 = std::min<u64>(n, (b1 + 1) * blk);
+                for (u64 b = b0; b <= b1; ++b) {
+                    h.prev += zprev_blocks[b];
+                    h.same += zsame_blocks[b];
+                }
+            } else {
+                const int vi = x.i(r.start), vq = x.q(r.start);
+                h.s0 = std::max<u64>(1, r.start >= one_s ? r.start - one_s : 0);
+                h.s1 = std::min<u64>(n, r.start + r.length + one_s + 1);
+                for (u64 k = h.s0; k < h.s1; ++k)
+                    if (x.i(k - 1) == vi && x.q(k - 1) == vq) {
+                        ++h.prev;
+                        if (x.i(k) == vi && x.q(k) == vq) ++h.same;
+                    }
+            }
+        }
+        // The pairs of run m inside [s0, s1): predecessors in the run, k from start + 1 to start + L (the last only if it
+        // is in the file), equal for k up to start + L - 1.
+        auto overlap = [](u64 lo, u64 hi, u64 s0, u64 s1) -> u64 {  // [lo, hi] with [s0, s1)
+            const u64 a = std::max(lo, s0), b = std::min(hi + 1, s1);
+            return b > a ? b - a : 0;
+        };
+        auto estimate = [&](std::size_t j, const std::vector<char>& leave_out) {
+            const Hood& h = hood[j];
+            double prev = static_cast<double>(h.prev), same = static_cast<double>(h.same);
+            const int vi = x.i(runs[j].start), vq = x.q(runs[j].start);
+            auto take = [&](std::size_t m) {
+                const CodeRun& o = runs[m];
+                if (!zero && (x.i(o.start) != vi || x.q(o.start) != vq)) return;
+                prev -= static_cast<double>(overlap(o.start + 1, std::min<u64>(o.start + o.length, n - 1), h.s0, h.s1));
+                same -= static_cast<double>(overlap(o.start + 1, o.start + o.length - 1, h.s0, h.s1));
+            };
+            for (std::size_t m = j + 1; m-- > 0 && runs[m].start + runs[m].length + 1 > h.s0;)
+                if (m == j || leave_out[m]) take(m);
+            for (std::size_t m = j + 1; m < runs.size() && runs[m].start < h.s1; ++m)
+                if (leave_out[m]) take(m);
+            const double p = prev > 0.5 ? std::clamp(same / prev, 0.0, 1.0) : 0.0;
+            return std::pair{p, static_cast<double>(n) * std::pow(p, static_cast<double>(runs[j].length - 1))};
+        };
+        std::vector<char> all(runs.size(), 1), judged(runs.size(), 0);
+        for (std::size_t j = 0; j < runs.size(); ++j) judged[j] = estimate(j, all).second < kChanceMax;
+        for (std::size_t j = 0; j < runs.size(); ++j) std::tie(runs[j].p_equal, runs[j].chance_expected) = estimate(j, judged);
+    };
+    chances(c.zero_runs, true);
+    chances(c.frozen_runs, false);
     c.q_eff_codes = effective_step(xc);
     c.samples = n;
     c.channels = xc.channels;
@@ -1318,8 +1401,10 @@ ReportHints report_hints(const RunReport& r, double rate_hz, std::uint64_t sampl
 //     their contrast and its net change is no longer a measure. Otherwise the period disagrees with the timeline (a false
 //     peak, from weak FT8 or another periodic signal, is the likelier cause): unknown.
 //   kClockNotePpm = 300 ppm: a fold period off by more is noted (W3OA: +500 to +1 100 ppm), not judged.
-//   Dropouts: any zero or frozen run of kMinRun samples or more that starts after the first kStartupS (the coordinating
-//     session's ruling of 2026-12-09: a driver that fills a lost buffer with zeros loses samples without moving the time).
+//   Dropouts: any zero or frozen run of kMinRun samples or more that starts after the first kStartupS and that chance
+//     does not explain, fewer than kChanceMax runs of its length expected by chance in the file (the coordinating
+//     session's rulings of 2026-12-09: a driver that fills a lost buffer with zeros loses samples without moving the time;
+//     in a file as quiet as the owner's K3 audio, runs of 16 equal codes occur by chance).
 //   Clipping: more than kClipShareMax of the codes at full scale.
 //   The run report and the auxi chunk are hints only (the owner's ruling): they decide nothing while the FT8 timeline is
 //     there, except that a hinted loss 7.5 s or more beyond the timeline's makes a clean timeline unknown (a single loss of
@@ -1371,21 +1456,36 @@ Verdict judge(const CheckInputs& in) {
                 (clipping ? ", above 1e-5: clipping)" : ", under 1e-5)"));
         }
         const auto startup = static_cast<std::uint64_t>(kStartupS * fs);
+        auto sci = [](double x) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1e", x);
+            return std::string(b);
+        };
         for (const auto& [kind, runs] : {std::pair{"zero", &c.zero_runs}, std::pair{"frozen", &c.frozen_runs}}) {
-            std::uint64_t n_late = 0, s_late = 0, n_early = 0, s_early = 0;
+            std::uint64_t n_late = 0, s_late = 0, n_early = 0, s_early = 0, n_chance = 0, s_chance = 0;
+            double worst = 0.0, least = std::numeric_limits<double>::infinity();
             for (const CodeRun& r : *runs) {
                 if (r.start < startup) {
                     ++n_early;
                     s_early += r.length;
+                } else if (!is_dropout(r, fs)) {
+                    ++n_chance;
+                    s_chance += r.length;
+                    least = std::min(least, r.chance_expected);
                 } else {
                     ++n_late;
                     s_late += r.length;
+                    worst = std::max(worst, r.chance_expected);
                 }
             }
             if (n_late) {
                 dropouts = true;
-                add(std::to_string(n_late) + " " + kind + " runs >= 16 samples, " + f(static_cast<double>(s_late) / fs * 1000.0, 1) + " ms");
+                add(std::to_string(n_late) + " " + kind + " runs >= 16 samples, " + f(static_cast<double>(s_late) / fs * 1000.0, 1) +
+                    " ms (chance runs expected at most " + sci(worst) + ")");
             }
+            if (n_chance)
+                add(std::to_string(n_chance) + " " + kind + " runs >= 16 samples, " + f(static_cast<double>(s_chance) / fs * 1000.0, 1) +
+                    " ms, likely chance (at least " + sci(least) + " expected; a dropout needs under 0.01)");
             if (n_early)
                 add(std::to_string(n_early) + " " + kind + " runs >= 16 samples in the first 0.1 s, " +
                     f(static_cast<double>(s_early) / fs * 1000.0, 1) + " ms (start-up, ignored)");

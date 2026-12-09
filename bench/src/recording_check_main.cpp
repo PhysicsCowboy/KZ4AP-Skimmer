@@ -356,11 +356,16 @@ int main(int argc, char** argv) {
         // NAME.code-runs.csv
         {
             std::ofstream o = open_out(out_dir / fs::path(name + ".code-runs.csv"));
-            o << "kind,start_s,len_samples,len_ms\n";
+            o << "kind,start_s,len_samples,len_ms,p_equal,chance_expected,dropout\n";
             for (const auto& [kind, runs] : {std::pair{"zero", &cheap.zero_runs}, std::pair{"frozen", &cheap.frozen_runs}})
-                for (std::size_t i = 0; i < runs->size() && i < 5000; ++i)
-                    o << kind << ',' << f(static_cast<double>((*runs)[i].start) / rate, 6) << ',' << (*runs)[i].length << ','
-                      << f(static_cast<double>((*runs)[i].length) * 1000.0 / rate, 3) << '\n';
+                for (std::size_t i = 0; i < runs->size() && i < 5000; ++i) {
+                    const CodeRun& r = (*runs)[i];
+                    char chance[32];
+                    std::snprintf(chance, sizeof chance, "%.3e", r.chance_expected);
+                    o << kind << ',' << f(static_cast<double>(r.start) / rate, 6) << ',' << r.length << ','
+                      << f(static_cast<double>(r.length) * 1000.0 / rate, 3) << ',' << f(r.p_equal, 4) << ',' << chance << ','
+                      << (is_dropout(r, rate) ? 1 : 0) << '\n';
+                }
         }
         if (!inj.empty()) {
             std::ofstream o = open_out(out_dir / fs::path(name + ".inject.csv"));
