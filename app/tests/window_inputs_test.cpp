@@ -360,8 +360,13 @@ public:
     RadioStatus radio_status() const override {
         RadioStatus s;
         s.resets = 1;
-        s.skips = 2;
-        s.skipped_samples = 960 + 500000;
+        s.losses = 1;
+        s.lost_samples = 9600;  // 50 ms
+        s.losses_confirmed = 0;
+        s.clock_armed = true;
+        s.rate_offset_ppm = -4.3;
+        s.numbering_skips = 2;
+        s.numbering_skipped_samples = 960 + 500000;
         s.fills_gaps = settings_.fill_gaps;
         s.filled_samples = settings_.fill_gaps ? 960 : 0;
         s.numbers_trusted = s.numbers_ever_trusted = usable_;
@@ -372,9 +377,10 @@ public:
     }
     std::vector<RadioGap> radio_gaps() const override {
         const std::int64_t start = unix_ms_from_civil(2026, 12, 8, 6, 0, 0, 0);
-        return {{{StreamGap::Kind::Skipped, 192000, 960, settings_.fill_gaps}, 1.0, start + 1000},
+        return {{{StreamGap::Kind::Numbering, 192000, 960, settings_.fill_gaps}, 1.0, start + 1000},
                 {{StreamGap::Kind::Reset, 384960, 0, false}, 384960 / 192000.0, std::nullopt},
-                {{StreamGap::Kind::Skipped, 960000, 500000, false}, 5.0, start + 5000}};
+                {{StreamGap::Kind::Lost, 576000, 9600, false, false}, 3.0, start + 3000},
+                {{StreamGap::Kind::Numbering, 960000, 500000, false}, 5.0, start + 5050}};
     }
     std::optional<RadioTraceStatus> radio_trace_status() const override {
         if (settings_.trace_path.empty()) return std::nullopt;
@@ -392,8 +398,8 @@ private:
 
 }  // namespace
 
-// The radio's skipped samples in its status line and in the report, a line for each place.
-TEST(WindowInputs, TheRadiosSkippedSamplesShowInItsStatusAndTheReport) {
+// The radio's losses (the clock check's) and its numbers' skips in its status line and in the report, a line for each place.
+TEST(WindowInputs, TheRadiosLossesAndNumberingSkipsShowInItsStatusAndTheReport) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     Automation automation;
@@ -409,19 +415,23 @@ TEST(WindowInputs, TheRadiosSkippedSamplesShowInItsStatusAndTheReport) {
     ASSERT_TRUE(skimmer.start_radio());
     EXPECT_FALSE(given.fill_gaps) << "no filling unless asked";
     EXPECT_TRUE(given.trace_path.empty());
-    const QString expected_status = QStringLiteral("radio numbering gaps, unverified: 2609.2 ms in 2 skips, not filled");  // 500 960 samples
+    const QString expected_status = QStringLiteral("radio numbering skips, unverified: 2609.2 ms in 2 skips, not filled");  // 500 960 samples
     EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(expected_status); }, 5000)) << skimmer.radio_status_text().toStdString();
+    EXPECT_TRUE(skimmer.radio_status_text().contains(QStringLiteral("RADIO LOST 50.0 ms in 1 places (clock check; 0 confirmed by its numbers)")))
+        << skimmer.radio_status_text().toStdString();
     ASSERT_TRUE(spin([&] { return QFileInfo::exists(automation.report_path); }, 10000));
     QFile file(automation.report_path);
     ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
     const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
     for (const char* line :
-         {"radio_numbering_gaps: unverified, not filled", "radio_resets: 1", "radio_skips: 2", "radio_skipped_samples: 500960",
-          "radio_filled_samples: 0", "radio_renumberings: 0", "radio_trace: none",
-          "radio_numbers_trusted: yes", "radio_gap_detection: on", "radio_numbered_steps: 5000", "radio_unmatched_steps: 3",
-          "radio_gap: skipped stream_s 1.000000 sample 192000 samples 960 ms 5.000 filled 0 utc 2026-12-08T06:00:01.000Z",
-          "radio_gap: reset stream_s 2.005000 sample 384960 samples unknown ms unknown filled 0 utc none",
-          "radio_gap: skipped stream_s 5.000000 sample 960000 samples 500000 ms 2604.167 filled 0 utc 2026-12-08T06:00:05.000Z",
+         {"radio_clock_check: armed", "radio_rate_offset_ppm: -4.30", "radio_losses: 1", "radio_lost_samples: 9600", "radio_lost_ms: 50.000",
+          "radio_losses_confirmed: 0", "radio_numbering: unverified, not filled", "radio_resets: 1", "radio_numbering_skips: 2",
+          "radio_numbering_skipped_samples: 500960", "radio_filled_samples: 0", "radio_numbering_steps_back: 0", "radio_trace: none",
+          "radio_numbers_trusted: yes", "radio_numbering_check: on", "radio_numbered_steps: 5000", "radio_unmatched_steps: 3",
+          "radio_gap: numbering stream_s 1.000000 sample 192000 samples 960 ms 5.000 filled 0 utc 2026-12-08T06:00:01.000Z confirmed none",
+          "radio_gap: reset stream_s 2.005000 sample 384960 samples unknown ms unknown filled 0 utc none confirmed none",
+          "radio_gap: lost stream_s 3.000000 sample 576000 samples 9600 ms 50.000 filled 0 utc 2026-12-08T06:00:03.000Z confirmed 0",
+          "radio_gap: numbering stream_s 5.000000 sample 960000 samples 500000 ms 2604.167 filled 0 utc 2026-12-08T06:00:05.050Z confirmed none",
           "recording_gaps: 0", "recording_filled_samples: 0"})
         EXPECT_TRUE(lines.contains(QString::fromUtf8(line))) << line;
     for (const QString& line : lines) EXPECT_FALSE(line.startsWith(QStringLiteral("radio_gaps_not_listed"))) << line.toStdString();
@@ -448,17 +458,17 @@ TEST(WindowInputs, FillingAndTracingTheRadioAreAskedFor) {
     ASSERT_TRUE(skimmer.start_radio());
     EXPECT_TRUE(given.fill_gaps);
     EXPECT_EQ(QString::fromStdWString(given.trace_path.wstring()), automation.radio_trace_path);
-    const QString expected_status = QStringLiteral("radio numbering gaps, unverified: 2609.2 ms in 2 skips, 5.0 ms filled");
+    const QString expected_status = QStringLiteral("radio numbering skips, unverified: 2609.2 ms in 2 skips, 5.0 ms filled");
     EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(expected_status); }, 5000)) << skimmer.radio_status_text().toStdString();
     ASSERT_TRUE(spin([&] { return QFileInfo::exists(automation.report_path); }, 10000));
     QFile file(automation.report_path);
     ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
     const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
-    for (const QString& line : {QStringLiteral("radio_numbering_gaps: unverified, filled"), QStringLiteral("radio_filled_samples: 960"),
+    for (const QString& line : {QStringLiteral("radio_numbering: unverified, filled"), QStringLiteral("radio_filled_samples: 960"),
                                 QStringLiteral("radio_trace: ") + automation.radio_trace_path,
                                 QStringLiteral("radio_trace_rows: 1234"), QStringLiteral("radio_trace_lost_rows: 0"), QStringLiteral("radio_trace_error: none"),
-                                QStringLiteral("radio_gap: skipped stream_s 1.000000 sample 192000 samples 960 ms 5.000 filled 1 utc "
-                                               "2026-12-08T06:00:01.000Z")})
+                                QStringLiteral("radio_gap: numbering stream_s 1.000000 sample 192000 samples 960 ms 5.000 filled 1 utc "
+                                               "2026-12-08T06:00:01.000Z confirmed none")})
         EXPECT_TRUE(lines.contains(line)) << line.toStdString();
 }
 
@@ -484,7 +494,7 @@ TEST(WindowInputs, ATraceThatCannotBeWrittenIsSaid) {
     EXPECT_TRUE(lines.contains(QStringLiteral("radio_trace_error: writing the radio trace failed (is the disk full?)")));
 }
 
-// Sample numbers that never earned trust in 5 s of samples are not silent: the status line and the report say no gap can be found.
+// Sample numbers that never earned trust in 5 s of samples are not silent: the status line and the report say they confirm nothing.
 TEST(WindowInputs, UnusableSampleNumbersAreSaid) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -495,14 +505,14 @@ TEST(WindowInputs, UnusableSampleNumbersAreSaid) {
     MainWindow skimmer("segmental", 1, automation, skimmer_startup(), ins.factory());
     skimmer.set_radio_factory([](const SdrplaySettings&) { return std::unique_ptr<IqSource>(std::make_unique<GappyRadio>(false)); });
     ASSERT_TRUE(skimmer.start_radio());
-    EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(QStringLiteral("radio sample numbers not usable; gaps not detected")); }, 5000))
+    EXPECT_TRUE(spin([&] { return skimmer.radio_status_text().contains(QStringLiteral("radio sample numbers not usable: losses by the clock check alone")); }, 5000))
         << skimmer.radio_status_text().toStdString();
     ASSERT_TRUE(spin([&] { return QFileInfo::exists(automation.report_path); }, 10000));
     QFile file(automation.report_path);
     ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
     const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
     EXPECT_TRUE(lines.contains(QStringLiteral("radio_numbers_trusted: never")));
-    EXPECT_TRUE(lines.contains(QStringLiteral("radio_gap_detection: off")));
+    EXPECT_TRUE(lines.contains(QStringLiteral("radio_numbering_check: off")));
 }
 
 int main(int argc, char** argv) {

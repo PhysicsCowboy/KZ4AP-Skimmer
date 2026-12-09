@@ -6,16 +6,21 @@
 //
 // The file, UTF-8, a header line, then one row each:
 //   kind                start (the first row) | block (a stream callback) | event (an event callback) | update (an Update the
-//                       program asked of the API) | lost (rows this trace could not keep; num_samples holds how many)
+//                       program asked of the API) | numbering (SampleNumbering: the numbers skipped or stepped back) | loss
+//                       (the clock check found one; DeliveryClock) | lost (rows this trace could not keep; num_samples holds how many)
 //   t_s                 the performance counter at the call, s since the trace started, to 0.1 µs
 //   first_sample_num    block: params->firstSampleNum (unsigned 32 bits); empty if the API gave no parameters
-//   num_samples         block: the callback's numSamples argument; lost: the rows lost
+//                       numbering: the block's firstSampleNum where the numbers skipped or stepped back
+//   num_samples         block: the callback's numSamples argument; lost: the rows lost; numbering: how far the numbers skipped
+//                       or stepped back; loss: the samples lost
 //   params_num_samples  block: params->numSamples; empty if no parameters
 //   reset               block: the callback's reset argument, 0 or 1
 //   gr_changed, rf_changed, fs_changed   block: params->grChanged, rfChanged, fsChanged as given (ints); empty if no parameters
 //   event               start: the system clock at the start, ISO 8601 UTC with ms, and the counter's frequency ("2026-...Z
 //                       10000000 Hz"); event: gain_change, power_overload_change, device_removed, rspduo_mode_change,
-//                       device_failure or event_<n>; update: what was asked (overload_ack, gain)
+//                       device_failure or event_<n>; update: what was asked (overload_ack, gain); numbering:
+//                       skip or back; loss: confirmed (the numbers agree) or clock_only. A loss row comes when the loss is found,
+//                       kCompareWindows s after it (delivery_clock.hpp); the report and the sidecar place it
 //   tuner               event, update: the tuner's number as the API gives it
 //   gr_db, lna_gr_db, curr_gain_db   gain_change: gainParams.gRdB, lnaGRdB (dB) and currGain (dB)
 //   overload            power_overload_change: detected or corrected
@@ -58,6 +63,10 @@ public:
                std::optional<double> curr_gain_db = std::nullopt, const char* overload = nullptr);
     // An Update the program asked of the API. what: a string literal.
     void update(const char* what, int tuner);
+    // The numbers skipped (back: stepped back) `samples` at the block numbered `first` (SampleNumbering).
+    void numbering(std::uint32_t first, std::uint64_t samples, bool back);
+    // The clock check found a loss of `samples` (DeliveryClock).
+    void loss(std::uint64_t samples, bool confirmed);
 
     std::filesystem::path path() const { return path_; }
     std::uint64_t rows() const { return rows_.load(std::memory_order_relaxed); }  // written so far
@@ -70,7 +79,7 @@ public:
     static constexpr std::size_t kMaxPending = 1u << 18;
 
 private:
-    enum class Kind : std::uint8_t { Block, Event, Update };
+    enum class Kind : std::uint8_t { Block, Event, Update, Numbering, Loss };
     struct Row {
         Kind kind = Kind::Block;
         std::int64_t ticks = 0;  // the counter, since the start

@@ -81,7 +81,9 @@ std::vector<SdrplayDevice> list_sdrplay_devices(const std::filesystem::path&) { 
 SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesystem::path&)
     : settings_(settings), sample_rate_(settings.sample_rate), center_hz_(settings.center_hz), ring_(2), recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1),
       numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1),
-      fill_gaps_(settings.fill_gaps) {
+      clock_(settings.sample_rate > 0 ? settings.sample_rate : 1),
+      fill_gaps_(settings.fill_gaps),
+      clock_s_(settings.clock_s) {
     check_sdrplay_settings(settings);
     throw std::runtime_error(kNoHeaders);
 }
@@ -89,6 +91,7 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
 SdrplaySource::~SdrplaySource() = default;
 void SdrplaySource::on_samples(const short*, const short*, unsigned int, std::optional<std::uint32_t>, bool) {}
 void SdrplaySource::fill(std::uint64_t) {}
+void SdrplaySource::on_clock_loss(const ClockLoss&) {}
 void SdrplaySource::on_overload(bool) {}
 void SdrplaySource::on_gain(double) {}
 void SdrplaySource::on_lost(const std::string&) {}
@@ -362,7 +365,9 @@ SdrplaySource::SdrplaySource(const SdrplaySettings& settings, const std::filesys
       ring_(static_cast<std::size_t>(kRingS * (settings.sample_rate > 0 ? settings.sample_rate : 1))),
       recorder_(settings.sample_rate > 0 ? settings.sample_rate : 1),
       numbering_(settings.sample_rate > 0 ? settings.sample_rate : 1),
+      clock_(settings.sample_rate > 0 ? settings.sample_rate : 1),
       fill_gaps_(settings.fill_gaps),
+      clock_s_(settings.clock_s),
       api_(std::make_unique<Api>()) {
     check_sdrplay_settings(settings);
     const SdrplayRatePlan plan = *sdrplay_rate_plan(settings.sample_rate);
@@ -444,6 +449,9 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
                                bool reset) {
     // The API sets reset on its first block as well: only a later one is a restart of the stream.
     if (reset && received_.load(std::memory_order_relaxed) > 0) resets_.fetch_add(1, std::memory_order_relaxed);
+    // The block's arrival by the performance counter, for the clock check (DeliveryClock).
+    static const double kTicksPerS = performance_ticks_per_s();
+    const double now_s = clock_s_ ? clock_s_() : static_cast<double>(performance_ticks()) / kTicksPerS;
     if (first_number) {
         // The stream's index of this block's first sample, the filler before it counted: its time is that over the rate.
         const std::uint64_t at = received_.load(std::memory_order_relaxed) + filled_.load(std::memory_order_relaxed);
@@ -463,13 +471,18 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
             RadioGap gap{*event, 0.0, std::nullopt};
             gap.gap.at_sample = at > dropped ? at - dropped : 0;
             gap.stream_s = static_cast<double>(gap.gap.at_sample) / sample_rate_;
+            // The samples the radio made before it: received, filled and found lost so far.
+            const std::uint64_t made = at + lost_samples_.load(std::memory_order_relaxed);
             if (const std::optional<std::int64_t> start = start_.unix_ms())
-                gap.utc_unix_ms = *start + static_cast<std::int64_t>(std::llround(static_cast<double>(at) * 1000.0 / sample_rate_));
-            if (event->kind == StreamGap::Kind::Skipped) {
+                gap.utc_unix_ms = *start + static_cast<std::int64_t>(std::llround(static_cast<double>(made) * 1000.0 / sample_rate_));
+            if (event->kind == StreamGap::Kind::Numbering) {
                 skips_.fetch_add(1, std::memory_order_relaxed);
                 skipped_.fetch_add(event->samples, std::memory_order_relaxed);
-            } else if (event->kind == StreamGap::Kind::Renumbered) {
-                renumberings_.fetch_add(1, std::memory_order_relaxed);
+                clock_.on_numbering_skip(now_s, event->samples);
+                if (trace_) trace_->numbering(*first_number, event->samples, false);
+            } else if (event->kind == StreamGap::Kind::NumberingBack) {
+                steps_back_.fetch_add(1, std::memory_order_relaxed);
+                if (trace_) trace_->numbering(*first_number, event->samples, true);
             }
             {
                 std::lock_guard lock(gaps_mutex_);
@@ -480,9 +493,18 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
         if (zeros > 0) fill(zeros);
     }
     received_.fetch_add(count, std::memory_order_relaxed);
+    // The clock check, after the numbers (so a skip at this block is known to it); a loss is found kCompareWindows s after it.
+    clock_.on_block(now_s, count);
+    clock_armed_.store(clock_.armed(), std::memory_order_relaxed);
+    if (const std::optional<double> ppm = clock_.rate_offset_ppm()) {
+        rate_offset_ppm_.store(*ppm, std::memory_order_relaxed);
+        have_rate_offset_.store(true, std::memory_order_relaxed);
+    }
     // The stream's start, once: the system clock at its first block with samples, less that block's length (LiveStart).
     start_.on_block(count, sample_rate_, system_unix_ms);
     recorder_.push(xi, xq, count);
+    // After the recorder has this block, so that its count and received_ agree when a loss is placed back in the file.
+    for (const ClockLoss& loss : clock_.found()) on_clock_loss(loss);
     if (convert_.size() < count) convert_.resize(count);  // once, at the first block larger than any before
     constexpr float kScale = 1.0f / 32768.0f;  // as WavIqReader, so a recording of this reads the same
     for (unsigned int i = 0; i < count; ++i) convert_[i] = Sample(xi[i] * kScale, xq[i] * kScale);
@@ -491,6 +513,34 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
         dropped_.fetch_add(count - taken, std::memory_order_relaxed);
         overflowed_.store(true, std::memory_order_release);
     }
+}
+
+void SdrplaySource::on_clock_loss(const ClockLoss& loss) {
+    losses_.fetch_add(1, std::memory_order_relaxed);
+    if (loss.confirmed) losses_confirmed_.fetch_add(1, std::memory_order_relaxed);
+    // Its place: the samples received before it (the clock check's count, which is received_'s) and the zeros filled by now (a
+    // fill since then makes it late by that fill), less those the ring has dropped by now, as for the numbers' events.
+    const std::uint64_t received = received_.load(std::memory_order_relaxed);
+    const std::uint64_t filled = filled_.load(std::memory_order_relaxed);
+    const std::uint64_t dropped = dropped_.load(std::memory_order_relaxed);
+    const std::uint64_t at = loss.at_received + filled;
+    RadioGap gap{StreamGap{StreamGap::Kind::Lost, at > dropped ? at - dropped : 0, loss.samples, false, loss.confirmed}, 0.0, std::nullopt};
+    gap.stream_s = static_cast<double>(gap.gap.at_sample) / sample_rate_;
+    // Its UTC: from every sample the radio made before it, the losses found before it counted.
+    const std::uint64_t made = at + lost_samples_.fetch_add(loss.samples, std::memory_order_relaxed);
+    if (const std::optional<std::int64_t> start = start_.unix_ms())
+        gap.utc_unix_ms = *start + static_cast<std::int64_t>(std::llround(static_cast<double>(made) * 1000.0 / sample_rate_));
+    {
+        std::lock_guard lock(gaps_mutex_);
+        if (gaps_.size() < kMaxRadioGapsKept) {
+            // Found late: put in its place in stream order.
+            const auto place = std::upper_bound(gaps_.begin(), gaps_.end(), gap.gap.at_sample,
+                                                [](std::uint64_t a, const RadioGap& g) { return a < g.gap.at_sample; });
+            gaps_.insert(place, gap);
+        }
+    }
+    recorder_.note_gap_back(gap.gap, received - loss.at_received, gap.utc_unix_ms);
+    if (trace_) trace_->loss(loss.samples, loss.confirmed);
 }
 
 void SdrplaySource::fill(std::uint64_t count) {
@@ -552,10 +602,15 @@ RadioStatus SdrplaySource::radio_status() const {
     if (have_gain_.load()) status.gain_db = gain_db_.load();
     status.resets = resets_.load();
     status.received = received_.load();
-    status.skips = skips_.load();
-    status.skipped_samples = skipped_.load();
+    status.losses = losses_.load();
+    status.lost_samples = lost_samples_.load();
+    status.losses_confirmed = losses_confirmed_.load();
+    status.clock_armed = clock_armed_.load();
+    if (have_rate_offset_.load()) status.rate_offset_ppm = rate_offset_ppm_.load();
+    status.numbering_skips = skips_.load();
+    status.numbering_skipped_samples = skipped_.load();
     status.filled_samples = filled_.load();
-    status.renumberings = renumberings_.load();
+    status.numbering_steps_back = steps_back_.load();
     status.fills_gaps = fill_gaps_;
     status.numbers_trusted = numbers_trusted_.load();
     status.numbers_ever_trusted = numbers_ever_trusted_.load();

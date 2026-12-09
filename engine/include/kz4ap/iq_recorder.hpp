@@ -27,8 +27,8 @@ struct RecordingStatus {
     std::uint64_t dropped = 0;  // lost because the disk could not keep up: a gap in time in the file
     bool full = false;          // stopped at the form's limit of 4 GiB of data
     std::string error;          // stopped by a write that failed
-    // The places the file departs from wall time (StreamGap: the radio's skips, filled or not, its resets and renumberings, the
-    // disk's losses), each a row of the sidecar at gaps_path (IqRecorder, "The gaps' sidecar").
+    // The places the file departs from wall time, or where the radio's numbers say it might (StreamGap: the clock check's losses,
+    // the numbers' skips, filled or not, and steps back, the radio's resets, the disk's losses), each a row of the sidecar at gaps_path (IqRecorder, "The gaps' sidecar").
     std::uint64_t gaps = 0;
     std::uint64_t filled = 0;  // samples of exact zeros put in for samples the radio skipped
     std::filesystem::path gaps_path;
@@ -61,19 +61,26 @@ public:
     // The producer: a gap at the file's next sample (gap.at_sample is replaced by it), before any zeros that fill it are pushed.
     // utc_unix_ms: wall time of that place, ms since 1970 UTC, if known. Returns at once; a mutex held only to append.
     void note_gap(StreamGap gap, std::optional<std::int64_t> utc_unix_ms);
+    // The producer: a gap found late (the clock check's, DeliveryClock), `samples_ago` samples of the radio's before the file's next
+    // sample (gap.at_sample is replaced by that place; nothing is noted if the file starts after it). Disk losses since then make
+    // the place late by their size. Returns at once.
+    void note_gap_back(StreamGap gap, std::uint64_t samples_ago, std::optional<std::int64_t> utc_unix_ms);
 
     // The gaps' sidecar (gaps_sidecar_path), written from the recording's start and brought up to date with the header: CSV,
     // a header line and then one row per gap in the file's order, the columns
-    //   kind         gap_kind_name: skipped (where the radio's sample numbers skipped: unverified, not known to be lost samples;
-    //                docs/decision-log.md, 2026-12-09), reset, renumbered, disk
-    //   file_sample  the file's sample index where it falls (a filled gap's first zero; a disk loss's first sample after it)
+    //   kind         gap_kind_name: lost (the clock check found samples missing), numbering (where the radio's sample numbers
+    //                skipped: unverified, not known to be lost samples), numbering_back (they stepped back), reset, disk
+    //   file_sample  the file's sample index where it falls (a filled gap's first zero; a disk loss's first sample after it; a
+    //                loss's to within DeliveryClock::kWindowS)
     //   file_s       file_sample / the sample rate, s, to 1 µs
-    //   samples      the samples missing (skipped: how far the numbers jumped); empty when unknown (reset, renumbered)
+    //   samples      the samples missing (numbering: how far the numbers jumped; numbering_back: how far back); empty when
+    //                unknown (reset)
     //   ms           samples / the sample rate, ms, to 1 µs; empty when unknown
     //   filled_samples  the samples of exact zeros that stand in the file in their place, as the disk took them (push_zeros): 0
     //                for any but a filled skip; fewer than `samples` if the disk refused some, which a disk row then lists
     //   utc          wall time of the place, ISO 8601 with ms: the system clock at the radio's first block (LiveStart) plus the
     //                samples the radio made before the place over the rate; empty if unknown (a disk row)
+    //   confirmed    lost: 1 if the numbers skipped as much there, 0 if not (clock only); empty for the other kinds
     // Past kMaxGapsListed rows, a last row "not_listed" gives in its samples column how many more there were. A disk loss at the
     // same place as the one before, with no other gap between, adds to it, listed or not, and is no new gap.
     static constexpr std::size_t kMaxGapsListed = 10000;  // heuristic: about 0.6 MB of sidecar

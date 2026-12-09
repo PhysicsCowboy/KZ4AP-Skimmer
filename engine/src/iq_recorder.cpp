@@ -164,6 +164,18 @@ void IqRecorder::note_gap(StreamGap gap, std::optional<std::int64_t> utc_unix_ms
     add_gap({gap, utc_unix_ms});
 }
 
+void IqRecorder::note_gap_back(StreamGap gap, std::uint64_t samples_ago, std::optional<std::int64_t> utc_unix_ms) {
+    if (!accepting_.load(std::memory_order_acquire)) return;
+    const std::uint64_t next = accepted_.load(std::memory_order_relaxed);
+    if (samples_ago > next) return;  // before the file's first sample
+    gap.at_sample = next - samples_ago;
+    std::lock_guard gaps_lock(gaps_mutex_);
+    ++gaps_version_;
+    ++gaps_seen_;
+    // Not the row a fill adds to, nor a disk loss's: those are at the file's next sample.
+    if (gaps_.size() < kMaxGapsListed) gaps_.push_back({gap, utc_unix_ms});
+}
+
 void IqRecorder::add_gap(const NotedGap& noted) {
     std::lock_guard gaps_lock(gaps_mutex_);
     ++gaps_version_;
@@ -195,27 +207,31 @@ bool IqRecorder::write_gaps(const std::filesystem::path& gaps_path) const {
         gaps = gaps_;
         seen = gaps_seen_;
     }
+    // In the file's order: a gap found late (note_gap_back) comes after rows that lie past it.
+    std::stable_sort(gaps.begin(), gaps.end(), [](const NotedGap& a, const NotedGap& b) { return a.gap.at_sample < b.gap.at_sample; });
 #if defined(_WIN32)
     std::FILE* file = _wfsopen(gaps_path.c_str(), L"wb", _SH_DENYWR);
 #else
     std::FILE* file = std::fopen(gaps_path.c_str(), "wb");
 #endif
     if (file == nullptr) return false;
-    std::fputs("kind,file_sample,file_s,samples,ms,filled_samples,utc\n", file);
+    std::fputs("kind,file_sample,file_s,samples,ms,filled_samples,utc,confirmed\n", file);
     const double rate = sample_rate_;
     for (const NotedGap& noted : gaps) {
         const StreamGap& g = noted.gap;
-        const bool known = g.kind == StreamGap::Kind::Skipped || g.kind == StreamGap::Kind::Disk;
+        const bool known = g.kind != StreamGap::Kind::Reset;
         std::fprintf(file, "%s,%llu,%.6f,", gap_kind_name(g.kind), static_cast<unsigned long long>(g.at_sample),
                      static_cast<double>(g.at_sample) / rate);
         if (known)
             std::fprintf(file, "%llu,%.3f,", static_cast<unsigned long long>(g.samples), static_cast<double>(g.samples) * 1000.0 / rate);
         else
             std::fputs(",,", file);
-        std::fprintf(file, "%llu,%s\n", static_cast<unsigned long long>(noted.filled_samples), noted.utc_unix_ms ? utc_text(*noted.utc_unix_ms).c_str() : "");
+        std::fprintf(file, "%llu,%s,%s\n", static_cast<unsigned long long>(noted.filled_samples),
+                     noted.utc_unix_ms ? utc_text(*noted.utc_unix_ms).c_str() : "",
+                     g.kind == StreamGap::Kind::Lost ? (g.confirmed ? "1" : "0") : "");
     }
     if (seen > gaps.size())
-        std::fprintf(file, "not_listed,,,%llu,,0,\n", static_cast<unsigned long long>(seen - gaps.size()));
+        std::fprintf(file, "not_listed,,,%llu,,0,,\n", static_cast<unsigned long long>(seen - gaps.size()));
     const bool ok = std::fflush(file) == 0;
     return std::fclose(file) == 0 && ok;
 }

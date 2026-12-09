@@ -78,3 +78,14 @@ Then compute Q, D and N around every row whose step N − (N_prev + 63) is not 0
 
 The specification (v3.15, sections 2.10.2 and 3.21) defines none of this. The header gives `firstSampleNum`, `grChanged`,
 `rfChanged`, `fsChanged` and `numSamples` only.
+
+## What the trace showed (build/trace-1, 1 800 s, sample-count-3)
+
+- Hypothesis 5 is refuted for the lone step back: it is a 28-bit wrap (268 435 420 + 63 − 2^28 = 27, at 1 398.44 s), with no
+  event and no gap in Q.
+- (a) recurred: 8 skips (621, then 842 or 843 after every 26 blocks) within the first 192 blocks, with all flags 0. Q cannot
+  settle hypotheses 1 and 2: the first transfer has no earlier one to compare with, and burst times jitter by ±16 ms.
+- (b) did not recur, so hypotheses 3, 4 and 6 were not tested. D tracked Q at −4.26 ppm all run, with the 60 s median latency
+  within ±1.6 ms.
+- What was done: the clock check (D against Q) finds losses; N only corroborates, modulo 2^28, with the first 192 blocks passed
+  over (docs/decision-log.md, 2026-12-09, sample-count-3).
