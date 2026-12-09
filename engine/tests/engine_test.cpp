@@ -1065,6 +1065,28 @@ TEST(EngineDetector, TheDcBlockerTakesARadiosOffsetOut) {
     EXPECT_LT(dc_db.back(), dc_db.front() - 25.0f);
 }
 
+TEST(EngineDetector, TheDcBlockerPassesExactZerosAsMissingData) {
+    // 0.05 FS of DC in noise, then 1 s of exact zeros (a radio's filler, A.9b): past the blocker the zeros stay exact, so the band's
+    // frames inside the gap read 1e-20 FS^2 (the analyzer's floor, -200 dBFS) in every bin, the 0 Hz bin too. Without the rule the
+    // blocker's output there is minus its average, about 0.05 FS at 0 Hz.
+    EventBus bus;
+    std::vector<float> loudest_db;
+    bus.subscribe([&](const Event& e) {
+        if (const auto* f = std::get_if<SpectrumFrame>(&e))
+            loudest_db.push_back(*std::max_element(f->power_db.begin(), f->power_db.end()));
+    });
+    EngineConfig config = matched_config(48000);
+    config.dc_block_s = 2.0;
+    Engine engine(config, bus);
+    std::vector<Sample> x = test::keyed_signal("E", 25.0, 48000.0, 8.0, 3000.0, 0.0, kNoiseSigma, 11);
+    for (Sample& s : x) s += Sample(0.04f, -0.03f);
+    std::fill(x.begin() + 4 * 48000, x.begin() + 5 * 48000, Sample{});
+    engine.process(x);
+    engine.finish();
+    ASSERT_GT(loudest_db.size(), 100u);
+    EXPECT_LT(*std::min_element(loudest_db.begin(), loudest_db.end()), -199.0f);
+}
+
 TEST(EngineDetector, AStrongFastStationMakesOneTrackNotOneForEachSideband) {
     // +35 dB S500 at 35 WPM, many dots: its keying puts lines at odd multiples of half the dot rate (14.6 Hz at 35 WPM), well clear of
     // its peak on 5.9 Hz bins; they come in mirrored pairs and open no track.

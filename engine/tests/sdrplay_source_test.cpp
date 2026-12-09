@@ -47,6 +47,20 @@ struct Fake {
     void hold(bool on) const { reinterpret_cast<void (*)(int)>(GetProcAddress(module, "fake_hold"))(on ? 1 : 0); }
 };
 
+// Holds the stand-in's stream (fake_hold) from its making to release() or its end, whichever comes first: a test that fails while
+// holding never leaves the stream held for the tests after it.
+class Hold {
+public:
+    explicit Hold(const Fake& fake) : fake_(fake) { fake_.hold(true); }
+    Hold(const Hold&) = delete;
+    Hold& operator=(const Hold&) = delete;
+    ~Hold() { release(); }
+    void release() { fake_.hold(false); }
+
+private:
+    const Fake& fake_;
+};
+
 void pretend(const char* scenario) { SetEnvironmentVariableA("KZ4AP_FAKE_SDRPLAY", scenario); }
 
 // The settings for the stand-in's radio of that serial number: FAKE0001 is listed first, FAKE0002 second.
@@ -431,11 +445,11 @@ std::vector<Sample> gaps_stream(unsigned int blocks) {
 TEST(SdrplaySourceFake, FillsTheApisSkipsWithZerosAndSaysWhereInTheStreamAndTheRecording) {
     pretend("gaps");
     const Fake fake;
-    fake.hold(true);  // no block until the recording runs, so that the file starts where the stream does
+    Hold hold(fake);  // no block until the recording runs, so that the file starts where the stream does
     const auto path = kz4ap::test::temp_path("kz4ap_sdrplay_gaps.wav");
     SdrplaySource source(first_radio(), kFake);  // 192 kHz
     source.start_recording(path);
-    fake.hold(false);
+    hold.release();
     const std::vector<Sample> expected = gaps_stream(60);
     const std::vector<Sample> got = read_samples(source, expected.size());
     ASSERT_GE(got.size(), expected.size());
@@ -490,7 +504,7 @@ TEST(SdrplaySourceFake, FillsTheApisSkipsWithZerosAndSaysWhereInTheStreamAndTheR
     for (std::string line; std::getline(sidecar, line);) lines.push_back(line);
     sidecar.close();
     ASSERT_EQ(lines.size(), 5u);
-    const char* rows[] = {"skipped,20000,0.104167,480,2.500,1,", "reset,30480,0.158750,,,0,", "skipped,40480,0.210833,400000,2083.333,0,",
+    const char* rows[] = {"skipped,20000,0.104167,480,2.500,480,", "reset,30480,0.158750,,,0,", "skipped,40480,0.210833,400000,2083.333,0,",
                           "renumbered,50480,0.262917,,,0,"};
     for (std::size_t k = 0; k < 4; ++k) {
         EXPECT_EQ(lines[k + 1].rfind(rows[k], 0), 0u) << lines[k + 1];

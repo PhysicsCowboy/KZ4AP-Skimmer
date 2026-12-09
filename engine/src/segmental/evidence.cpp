@@ -420,6 +420,8 @@ ChannelFloor::ChannelFloor(const SegmentalConfig& config) {
 
 double ChannelFloor::sigma2(double e_fs, double hiss_sigma2_fs2) {
     if (!on_) return hiss_sigma2_fs2;
+    // An exact zero is missing data (a radio's filler for skipped samples): no value of the floor's, and no step of its clock.
+    if (e_fs == 0.0) return std::max(hiss_sigma2_fs2, floor_);
     ++count_;
     if (count_ % stride_ == 0) ring_[written_++ % capacity_] = e_fs * e_fs;
     if (count_ % refresh_ == 0 && written_ >= minimum_) {

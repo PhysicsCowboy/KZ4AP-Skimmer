@@ -339,6 +339,12 @@ void Engine::process_hop(std::span<const Sample> hop) {
         // as a carrier at 0 Hz for about dc_block_s, about 21 dB below a station of +10 dB S500 at 48 kHz.)
         dc_hop_.resize(hop.size());
         for (std::size_t i = 0; i < hop.size(); ++i) {
+            // An exact zero is missing data (a live radio's filler for samples its API skipped, SdrplaySource): it passes as a zero
+            // and leaves the average alone, so that the spectrum, the hiss estimate and the channels see exact zeros there.
+            if (hop[i] == Sample{}) {
+                dc_hop_[i] = Sample{};
+                continue;
+            }
             const std::complex<double> x(hop[i]);
             dc_ += dc_alpha_ * (x - dc_);
             dc_hop_[i] = Sample(static_cast<float>(x.real() - dc_.real()), static_cast<float>(x.imag() - dc_.imag()));

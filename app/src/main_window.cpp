@@ -54,6 +54,7 @@
 #include <exception>
 #include <filesystem>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -76,6 +77,16 @@ constexpr double kCallLabelAgeS = 60.0;
 constexpr double kCallLabelRecentS = 16.0;
 // The report's radio_gap lines, at most; the counts go on past them. Heuristic: a page of lines.
 constexpr std::size_t kMaxReportedGaps = 100;
+// How long the radio's sample numbers have to earn trust (SampleNumbering::kTrustSteps) before the app says they cannot find gaps,
+// s of samples received. Heuristic: a few seconds, hundreds of blocks at any rate.
+constexpr double kNumbersVerdictS = 5.0;
+
+// Whether gaps in the radio's stream can be found: "on" once its sample numbers have been trusted, "off" if they have not been
+// within kNumbersVerdictS of stream (they count something else or nothing), "pending" before then.
+const char* gap_detection(const RadioStatus& r, int sample_rate) {
+    if (r.numbers_ever_trusted) return "on";
+    return static_cast<double>(r.received) >= kNumbersVerdictS * sample_rate ? "off" : "pending";
+}
 
 }  // namespace
 
@@ -1186,6 +1197,8 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
             parts << line;
         }
         if (r.renumberings > 0) parts << tr("radio's sample numbers broke %1 times").arg(r.renumberings);
+        if (std::string_view(gap_detection(r, source.sample_rate())) == "off")
+            parts << tr("<b>radio sample numbers not usable; gaps not detected</b>");
     }
     // Receiver audio: the same watch on the sound card's deliveries (its message on the receiver-audio row, update_rx_status).
     if (rx_on_ && rx_capture_) {
@@ -2074,6 +2087,8 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "radio_filled_samples: " << radio.filled_samples << "\n";
         out << "radio_renumberings: " << radio.renumberings << "\n";
         out << "radio_numbers_trusted: " << (radio.numbers_ever_trusted ? (radio.numbers_trusted ? "yes" : "not now") : "never") << "\n";
+        // on, off (the numbers never earned trust within kNumbersVerdictS: no gap can be found) or pending.
+        out << "radio_gap_detection: " << gap_detection(radio, runner_->source().sample_rate()) << "\n";
         out << "radio_numbered_steps: " << radio.numbered_steps << "\n";
         out << "radio_unmatched_steps: " << radio.unmatched_steps << "\n";
         // A line for each place found, the first kMaxReportedGaps: kind, the stream's time (s) and sample, the samples

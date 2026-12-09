@@ -1377,6 +1377,25 @@ TEST(ChannelFloor, ForgetsWhatLeavesItsWindow) {
     EXPECT_NEAR(last, 4.0 * std::pow(10.0, -0.3), 0.6);
 }
 
+TEST(ChannelFloor, TakesNothingFromExactZeros) {
+    // A radio's filler (exact zeros, A.9b) for 2 s, 750 samples, in the middle of noise: the floor stands as it was, and the samples
+    // after it go on from where the noise left off, as if the zeros had not been there.
+    SegmentalConfig config;
+    ChannelFloor with_zeros(config), without(config);
+    std::mt19937 rng(13);
+    std::exponential_distribution<double> power(1.0 / 4.0);
+    std::vector<double> e(3000);
+    for (double& v : e) v = std::sqrt(power(rng));
+    for (int k = 0; k < 2000; ++k) {
+        with_zeros.sigma2(e[static_cast<std::size_t>(k)], 1e-6);
+        without.sigma2(e[static_cast<std::size_t>(k)], 1e-6);
+    }
+    const double before = with_zeros.sigma2(e[2000], 1e-6);
+    without.sigma2(e[2000], 1e-6);
+    for (int k = 0; k < 750; ++k) EXPECT_EQ(with_zeros.sigma2(0.0, 1e-6), before) << k;
+    for (std::size_t k = 2001; k < e.size(); ++k) EXPECT_EQ(with_zeros.sigma2(e[k], 1e-6), without.sigma2(e[k], 1e-6)) << k;
+}
+
 TEST(ChannelFloor, IsLeftOutAtAWindowOfZeroAndRefusesWhatCannotBe) {
     SegmentalConfig off;
     off.channel_floor_window_s = 0.0;

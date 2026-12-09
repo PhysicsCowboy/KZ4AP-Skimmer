@@ -72,9 +72,14 @@ struct RadioStatus {
 
 // A place where a radio's stream departs from wall time, as the source found it.
 struct RadioGap {
-    StreamGap gap;          // at_sample: the stream's sample index, filler counted
-    double stream_s = 0.0;  // at_sample / the sample rate, s
-    std::optional<std::int64_t> utc_unix_ms;  // the stream's start (IqSource::start_unix_ms) plus stream_s, if known
+    // at_sample: the decoder's stream index of the place, the index StreamRunner's stream time counts: samples received and zeros
+    // filled before it, less those the ring had dropped by then (dropped_samples). An overflow found after the gap, whose ring held
+    // samples from before it, moves the decoder's place earlier than this by those samples.
+    StreamGap gap;
+    double stream_s = 0.0;  // at_sample / the sample rate, s: the decoder's stream time
+    // The wall clock's time of the place, ms since 1970 UTC, if the start is known: the stream's start (IqSource::start_unix_ms) plus
+    // every sample the radio made before it (received and filled) over the rate, the ring's losses counted, since they took time.
+    std::optional<std::int64_t> utc_unix_ms;
 };
 
 // The controls of a live radio that do not end the stream. A radio can only receive: nothing here or anywhere else in this

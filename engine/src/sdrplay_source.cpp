@@ -419,9 +419,14 @@ void SdrplaySource::on_samples(const short* xi, const short* xq, unsigned int co
         numbered_steps_.store(numbering_.steps_checked(), std::memory_order_relaxed);
         unmatched_steps_.store(numbering_.steps_unmatched(), std::memory_order_relaxed);
         if (const std::optional<StreamGap>& event = numbering_.event()) {
-            RadioGap gap{*event, static_cast<double>(at) / sample_rate_, std::nullopt};
+            // Where the decoder meets it: its stream time counts the samples it was given (StreamRunner), so the ones the ring
+            // has dropped by now are not counted. Its UTC is the wall clock's: from every sample the radio made, filler included.
+            const std::uint64_t dropped = dropped_.load(std::memory_order_relaxed);
+            RadioGap gap{*event, 0.0, std::nullopt};
+            gap.gap.at_sample = at > dropped ? at - dropped : 0;
+            gap.stream_s = static_cast<double>(gap.gap.at_sample) / sample_rate_;
             if (const std::optional<std::int64_t> start = start_.unix_ms())
-                gap.utc_unix_ms = *start + static_cast<std::int64_t>(std::llround(gap.stream_s * 1000.0));
+                gap.utc_unix_ms = *start + static_cast<std::int64_t>(std::llround(static_cast<double>(at) * 1000.0 / sample_rate_));
             if (event->kind == StreamGap::Kind::Skipped) {
                 skips_.fetch_add(1, std::memory_order_relaxed);
                 skipped_.fetch_add(event->samples, std::memory_order_relaxed);

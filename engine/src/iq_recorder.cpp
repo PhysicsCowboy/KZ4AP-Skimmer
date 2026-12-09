@@ -77,6 +77,9 @@ void IqRecorder::start(const std::filesystem::path& path) {
         gaps_.clear();
         gaps_seen_ = 0;
         gaps_version_ = 0;
+        fill_row_ = kNoRow;
+        last_disk_at_.reset();
+        last_disk_row_ = kNoRow;
         gaps_path_ = gaps_path;
     }
     if (!write_gaps(gaps_path)) throw std::runtime_error("cannot create " + path_text(gaps_path));
@@ -133,7 +136,15 @@ void IqRecorder::push_zeros(std::size_t count) {
         const std::size_t n = std::min(count - done, scratch_.size());
         const std::uint64_t before = accepted_.load(std::memory_order_relaxed);
         push_pairs(n);
-        filled_.fetch_add(accepted_.load(std::memory_order_relaxed) - before, std::memory_order_relaxed);
+        const std::uint64_t taken = accepted_.load(std::memory_order_relaxed) - before;
+        filled_.fetch_add(taken, std::memory_order_relaxed);
+        if (taken > 0) {
+            std::lock_guard gaps_lock(gaps_mutex_);
+            if (fill_row_ != kNoRow) {
+                gaps_[fill_row_].filled_samples += taken;
+                ++gaps_version_;
+            }
+        }
         done += n;
     }
 }
@@ -155,16 +166,25 @@ void IqRecorder::note_gap(StreamGap gap, std::optional<std::int64_t> utc_unix_ms
 
 void IqRecorder::add_gap(const NotedGap& noted) {
     std::lock_guard gaps_lock(gaps_mutex_);
-    // A full ring refuses every block until the writer catches up: one loss, at one place in the file, not a row per block.
-    if (noted.gap.kind == StreamGap::Kind::Disk && !gaps_.empty() && gaps_.back().gap.kind == StreamGap::Kind::Disk &&
-        gaps_.back().gap.at_sample == noted.gap.at_sample) {
-        gaps_.back().gap.samples += noted.gap.samples;
-        ++gaps_version_;
+    ++gaps_version_;
+    const bool listed = gaps_.size() < kMaxGapsListed;
+    if (noted.gap.kind == StreamGap::Kind::Disk) {
+        // A full ring refuses every block until the writer catches up: one loss, at one place in the file, not a row per block.
+        if (last_disk_at_ == noted.gap.at_sample) {
+            if (last_disk_row_ != kNoRow) gaps_[last_disk_row_].gap.samples += noted.gap.samples;
+            return;
+        }
+        ++gaps_seen_;
+        last_disk_at_ = noted.gap.at_sample;
+        last_disk_row_ = listed ? gaps_.size() : kNoRow;
+        if (listed) gaps_.push_back(noted);
         return;
     }
     ++gaps_seen_;
-    ++gaps_version_;
-    if (gaps_.size() < kMaxGapsListed) gaps_.push_back(noted);
+    last_disk_at_.reset();
+    last_disk_row_ = kNoRow;
+    fill_row_ = listed ? gaps_.size() : kNoRow;
+    if (listed) gaps_.push_back(noted);
 }
 
 bool IqRecorder::write_gaps(const std::filesystem::path& gaps_path) const {
@@ -181,7 +201,7 @@ bool IqRecorder::write_gaps(const std::filesystem::path& gaps_path) const {
     std::FILE* file = std::fopen(gaps_path.c_str(), "wb");
 #endif
     if (file == nullptr) return false;
-    std::fputs("kind,file_sample,file_s,samples,ms,filled,utc\n", file);
+    std::fputs("kind,file_sample,file_s,samples,ms,filled_samples,utc\n", file);
     const double rate = sample_rate_;
     for (const NotedGap& noted : gaps) {
         const StreamGap& g = noted.gap;
@@ -192,7 +212,7 @@ bool IqRecorder::write_gaps(const std::filesystem::path& gaps_path) const {
             std::fprintf(file, "%llu,%.3f,", static_cast<unsigned long long>(g.samples), static_cast<double>(g.samples) * 1000.0 / rate);
         else
             std::fputs(",,", file);
-        std::fprintf(file, "%d,%s\n", g.filled ? 1 : 0, noted.utc_unix_ms ? utc_text(*noted.utc_unix_ms).c_str() : "");
+        std::fprintf(file, "%llu,%s\n", static_cast<unsigned long long>(noted.filled_samples), noted.utc_unix_ms ? utc_text(*noted.utc_unix_ms).c_str() : "");
     }
     if (seen > gaps.size())
         std::fprintf(file, "not_listed,,,%llu,,0,\n", static_cast<unsigned long long>(seen - gaps.size()));

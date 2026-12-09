@@ -493,13 +493,18 @@ the clock: `kind` (`skipped`: samples the radio skipped; `reset`: the radio's
 stream restarted, loss unknown; `renumbered`: the numbers jumped back, loss
 unknown; `disk`: the disk fell behind, samples missing from the file),
 `file_sample` and `file_s` (where in the file, in samples and seconds),
-`samples` and `ms` (how much is missing), `filled` (1 if silence stands in its
-place) and `utc` (when). With no gaps it holds the header line alone. With
-`--report` the same counts appear as `radio_skips`, `radio_skipped_samples`,
-`radio_filled_samples`, `radio_renumberings`, `radio_numbers_trusted` (`never`
-if the numbers never followed on, so that no gap could be found), and one
-`radio_gap:` line for each of the first 100 places, with its stream time (s),
-size (samples and ms) and UTC.
+`samples` and `ms` (how much is missing), `filled_samples` (how many samples
+of silence stand in its place; fewer than `samples` if the disk could not take
+them all, which a `disk` line then shows) and `utc` (when, by the computer's
+clock). With no gaps it holds the header line alone. If the radio's numbers
+never follow on within 5 s of starting, "radio sample numbers not usable; gaps
+not detected" shows beside the buttons: no gap can then be found or filled.
+With `--report` the same counts appear as `radio_skips`,
+`radio_skipped_samples`, `radio_filled_samples`, `radio_renumberings`,
+`radio_numbers_trusted` (`never` if the numbers never followed on),
+`radio_gap_detection` (`on`, `off` or, in the first 5 s, `pending`), and one
+`radio_gap:` line for each of the first 100 places, with its time in the
+decoder's stream (s), its size (samples and ms) and UTC.
 
 ## Known limitations
 

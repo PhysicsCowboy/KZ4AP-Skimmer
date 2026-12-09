@@ -40,7 +40,8 @@ std::uint64_t SampleNumbering::on_block(std::uint32_t first, std::uint32_t count
     ++checked_;
     const std::uint32_t step = first - expected;  // mod 2^32: how far this block starts past where the last one ended
     if (step == 0) {
-        if (++run_ >= kTrustSteps) trusted_ = ever_trusted_ = true;
+        if (run_ < kTrustSteps) ++run_;  // saturates: no overflow on a stream of any length
+        if (run_ >= kTrustSteps) trusted_ = ever_trusted_ = true;
         return 0;
     }
     ++unmatched_;
