@@ -1,5 +1,6 @@
 // What a gap in a live radio's stream does to the decode after it, filled with exact zeros (SdrplaySource; docs/decision-log.md,
-// 2026-12-08, sample-count-1) or spliced out: a generated band of 8 stations at 48 kHz on the app's path (segmental, its detector
+// 2026-12-08, sample-count-1), filled with 1e-30 FS (not exact zeros: the pipeline as before its rule for filler, kFillRunSamples) or
+// spliced out: a generated band of 8 stations at 48 kHz on the app's path (segmental, its detector
 // and DC blocker), gaps of 0.1, 0.5 and 2 s at 20, 35 and 50 s, scored in the 5 s after each gap ends against the text sent then.
 // Labeled measurement (printed): without KZ4AP_MEASUREMENT it skips.
 #include "kz4ap/decoder_name.hpp"
@@ -18,6 +19,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace kz4ap;
@@ -156,7 +158,9 @@ std::vector<Score> score(const std::map<std::uint32_t, Decoded>& tracks, const s
 TEST(GapFill, Measurement) {
     if (!std::getenv("KZ4AP_MEASUREMENT")) GTEST_SKIP() << "a measurement: set KZ4AP_MEASUREMENT=1";
     const int seeds = std::getenv("KZ4AP_GAP_SEEDS") ? std::atoi(std::getenv("KZ4AP_GAP_SEEDS")) : 3;
-    std::vector<Score> total_ref(kGaps.size()), total_fill(kGaps.size()), total_splice(kGaps.size());
+    std::vector<Score> total_ref(kGaps.size()), total_fill(kGaps.size()), total_near(kGaps.size()), total_splice(kGaps.size());
+    // Per seed and gap, the edits of fill less those of the others: for the paired differences' standard errors.
+    std::vector<std::vector<double>> fill_less_near(kGaps.size()), fill_less_splice(kGaps.size());
     for (int seed = 1; seed <= seeds; ++seed) {
         std::mt19937 rng(static_cast<unsigned>(seed));
         const auto n = static_cast<std::size_t>(kDurationS * kRate);
@@ -176,6 +180,10 @@ TEST(GapFill, Measurement) {
         for (const Gap& g : kGaps)
             std::fill(filled.begin() + static_cast<std::ptrdiff_t>(g.at_s * kRate),
                       filled.begin() + static_cast<std::ptrdiff_t>((g.at_s + g.length_s) * kRate), Sample{});
+        std::vector<Sample> near = x;
+        for (const Gap& g : kGaps)
+            std::fill(near.begin() + static_cast<std::ptrdiff_t>(g.at_s * kRate),
+                      near.begin() + static_cast<std::ptrdiff_t>((g.at_s + g.length_s) * kRate), Sample(1e-30f, 0.0f));
         std::vector<std::size_t> cut_at;  // stream index of each splice in `spliced`
         std::size_t from = 0;
         for (const Gap& g : kGaps) {
@@ -193,10 +201,14 @@ TEST(GapFill, Measurement) {
             }
             return sender;
         };
-        const auto r = score(decode(x), sent, same), f = score(decode(filled), sent, same), s = score(decode(spliced), sent, spliced_to_sender);
+        const auto r = score(decode(x), sent, same), f = score(decode(filled), sent, same), nf = score(decode(near), sent, same),
+                   s = score(decode(spliced), sent, spliced_to_sender);
         for (std::size_t g = 0; g < kGaps.size(); ++g) {
-            std::printf("seed %d gap %.1f s: truth %zu; edits ref %zu fill %zu splice %zu; junk ref %zu fill %zu splice %zu\n", seed,
-                        kGaps[g].length_s, r[g].truth, r[g].edits, f[g].edits, s[g].edits, r[g].junk, f[g].junk, s[g].junk);
+            std::printf("seed %d gap %.1f s: truth %zu; edits ref %zu fill %zu near %zu splice %zu; junk ref %zu fill %zu near %zu splice %zu\n",
+                        seed, kGaps[g].length_s, r[g].truth, r[g].edits, f[g].edits, nf[g].edits, s[g].edits, r[g].junk, f[g].junk,
+                        nf[g].junk, s[g].junk);
+            fill_less_near[g].push_back(static_cast<double>(f[g].edits) - static_cast<double>(nf[g].edits));
+            fill_less_splice[g].push_back(static_cast<double>(f[g].edits) - static_cast<double>(s[g].edits));
             const auto add = [&](std::vector<Score>& total, const std::vector<Score>& one) {
                 total[g].truth += one[g].truth;
                 total[g].edits += one[g].edits;
@@ -204,14 +216,30 @@ TEST(GapFill, Measurement) {
             };
             add(total_ref, r);
             add(total_fill, f);
+            add(total_near, nf);
             add(total_splice, s);
         }
     }
-    std::printf("\ngap s | truth chars | CER ref | CER fill | CER splice | junk chars ref | fill | splice  (the 5 s after each gap, %d seeds)\n", seeds);
+    std::printf("\ngap s | truth chars | CER ref | fill | near (as before) | splice | fill - near | fill - splice | junk chars ref | fill | "
+                "near | splice  (the 5 s after each gap, %d seeds; differences in CER, +/- one standard error of the paired sum over seeds)\n",
+                seeds);
     for (std::size_t g = 0; g < kGaps.size(); ++g) {
-        const auto cer = [&](const Score& sc) { return sc.truth ? static_cast<double>(sc.edits) / static_cast<double>(sc.truth) : 0.0; };
-        std::printf("%.1f | %zu | %.3f | %.3f | %.3f | %zu | %zu | %zu\n", kGaps[g].length_s, total_ref[g].truth, cer(total_ref[g]),
-                    cer(total_fill[g]), cer(total_splice[g]), total_ref[g].junk, total_fill[g].junk, total_splice[g].junk);
+        const double truth = static_cast<double>(total_ref[g].truth);
+        const auto cer = [&](const Score& sc) { return truth > 0 ? static_cast<double>(sc.edits) / truth : 0.0; };
+        // The sum of the n per-seed differences d_i and its standard error sqrt(n var(d)), each over the truth characters.
+        const auto paired = [&](const std::vector<double>& d) {
+            double sum = 0.0, squares = 0.0;
+            for (double v : d) sum += v;
+            const double mean = d.empty() ? 0.0 : sum / static_cast<double>(d.size());
+            for (double v : d) squares += (v - mean) * (v - mean);
+            const double var = d.size() > 1 ? squares / static_cast<double>(d.size() - 1) : 0.0;
+            return std::pair<double, double>(sum / truth, std::sqrt(static_cast<double>(d.size()) * var) / truth);
+        };
+        const auto [dn, en] = paired(fill_less_near[g]);
+        const auto [ds, es] = paired(fill_less_splice[g]);
+        std::printf("%.1f | %zu | %.3f | %.3f | %.3f | %.3f | %+.3f +/- %.3f | %+.3f +/- %.3f | %zu | %zu | %zu | %zu\n", kGaps[g].length_s,
+                    total_ref[g].truth, cer(total_ref[g]), cer(total_fill[g]), cer(total_near[g]), cer(total_splice[g]), dn, en, ds, es,
+                    total_ref[g].junk, total_fill[g].junk, total_near[g].junk, total_splice[g].junk);
     }
 }
 
