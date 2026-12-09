@@ -62,7 +62,7 @@ struct TransportStep {
     // gain=DB,STATE, record=PATH, stoprecord, shot=PATH (a picture of the window now), mode=decoder or mode=skimmer, list=all or
     // list=signed, known=PATH (a known-call list), noknown, download (presses Download MASTER.SCP), follow=KHZ (the one-signal pane
     // follows the track nearest that frequency, as a click on a call there does: kHz as the track list shows it), click=KHZ (a click
-    // on the waterfall at that frequency: the marker within WaterfallWidget::kPickPx, else the pane waits there), listen=on or
+    // in the waterfall's picture at that frequency: a marker within the click's reach, else the pane waits there), listen=on or
     // listen=off (the Listen box), pitch=HZ, width=HZ, volume=DB (the listening controls), audio and audiostop (start and stop receiver
     // audio from the sound device the controls name)
     QString action;
@@ -221,9 +221,12 @@ private:
     // The listed row nearest to this frequency, Hz from the span's center, within TrackTable::kSamePlaceHz (a call's or a script's);
     // what = what is followed, for the status bar's message when none is that near.
     void follow_frequency(double freq_hz, const QString& what);
-    // A click on the waterfall near no marker: the pane waits at this frequency, Hz from the span's center, for the first row listed
-    // within TrackTable::kSamePlaceHz of it (SignalFollow::wait_at), and the waterfall marks it.
-    void wait_for_signal(double freq_hz);
+    // A click on the waterfall's picture near no marker: the pane waits at this frequency, Hz from the span's center, for the first
+    // live row listed within reach_hz of it (SignalFollow::wait_at; the click's reach, at least TrackTable::kSamePlaceHz), and the
+    // waterfall marks it.
+    void wait_for_signal(double freq_hz, double reach_hz);
+    // The stream has ended (a recording's end, the radio or receiver audio stopped): a wait ends.
+    void end_wait();
     // After the pane took another signal or began to wait: its text, the sound, the list's selection and the markers.
     void show_new_follow();
     // What the pane and the sound are on: the followed signal's frequency, else the one waited at, Hz from the span's center.

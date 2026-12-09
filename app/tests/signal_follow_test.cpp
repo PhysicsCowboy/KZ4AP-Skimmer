@@ -280,3 +280,41 @@ TEST(SignalFollow, FollowingOrClearingEndsTheWait) {
     EXPECT_FALSE(follow.follow(table, 99));
     EXPECT_TRUE(follow.waiting_hz());
 }
+
+// At a coarse zoom the wait reaches a pixel: at 192 kHz on a plot about 1 780 pixels wide a pixel is about 108 Hz, and a click on the
+// station's pixel lands up to half a pixel from it, beyond 30 Hz.
+TEST(SignalFollow, AtACoarseZoomTheWaitReachesAPixel) {
+    EXPECT_DOUBLE_EQ(click_reach_hz(10.0), TrackTable::kSamePlaceHz);  // a fine zoom: 30 Hz
+    EXPECT_DOUBLE_EQ(click_reach_hz(108.0), 108.0);
+    TrackTable table;
+    SignalFollow follow;
+    follow.wait_at(1000.0, click_reach_hz(192000.0 / 1778));
+    EXPECT_NEAR(follow.waiting_reach_hz(), 108.0, 0.1);
+    table.apply(born(1, 1086.0));  // 86 Hz away: within the pixel, beyond 30 Hz
+    table.apply(born(2, 1200.0));
+    EXPECT_TRUE(follow.update(table));
+    EXPECT_EQ(follow.row_id(), 1u);
+    // The floor stays 30 Hz whatever reach is asked for.
+    follow.wait_at(1000.0, 5.0);
+    EXPECT_DOUBLE_EQ(follow.waiting_reach_hz(), TrackTable::kSamePlaceHz);
+}
+
+// The wait takes a live row only: an ended one near the click is another station's past, not the one clicked.
+TEST(SignalFollow, WaitingTakesNoEndedRow) {
+    TrackTable table;
+    table.apply(born(1, 500.0));
+    table.apply(text(1, 500.0, {"7", "3"}));
+    table.advance(5.0);
+    table.apply(died(1));
+    ASSERT_EQ(table.rows().size(), 1u);
+    ASSERT_FALSE(table.rows()[0].live());
+    SignalFollow follow;
+    follow.wait_at(510.0);
+    EXPECT_FALSE(follow.update(table));
+    EXPECT_TRUE(follow.waiting_hz());
+    table.apply(born(2, 515.0));
+    EXPECT_TRUE(follow.update(table));
+    EXPECT_EQ(follow.row_id(), 2u);
+    EXPECT_EQ(live_row_near(table, 500.0, 30.0), 2u);
+    EXPECT_FALSE(live_row_near(table, 470.0, 30.0));  // the ended row alone is that near
+}

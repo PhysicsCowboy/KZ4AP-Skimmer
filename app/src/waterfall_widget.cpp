@@ -1,5 +1,7 @@
 #include "waterfall_widget.hpp"
 
+#include "signal_follow.hpp"
+
 #include <QEvent>
 #include <QFontMetrics>
 #include <QMouseEvent>
@@ -172,7 +174,7 @@ void WaterfallWidget::mousePressEvent(QMouseEvent* event) {
     const QRect plot = plot_rect();
     const QPoint at = event->position().toPoint();
     if (at.x() < plot.left() || at.x() > plot.right() || at.y() < marker_band_rect().top() || at.y() > plot.bottom()) return;
-    click_at_x(at.x() - plot.left());
+    click_at_x(at.x() - plot.left(), at.y() < plot.top());
 }
 
 void WaterfallWidget::click_at_hz(double freq_hz) {
@@ -180,27 +182,47 @@ void WaterfallWidget::click_at_hz(double freq_hz) {
     const int width = plot_rect().width();
     const double px = axis_.x_for_hz(freq_hz, width);
     if (px < 0 || px > width) return;
-    click_at_x(static_cast<int>(std::lround(px)));
+    click_at_x(static_cast<int>(std::lround(px)), false);
 }
 
-void WaterfallWidget::click_at_x(int x) {
+void WaterfallWidget::click_at_x(int x, bool in_band) {
+    const int width = plot_rect().width();
+    // The frequency at that pixel (axis_.x_for_hz's inverse, as the markers are placed), and the reach of a click in the picture.
+    const double freq_hz = axis_.hz_for_x(x, width);
+    const double reach_hz = click_reach_hz(axis_.sample_rate_hz / width);
     std::optional<std::uint32_t> best;
-    int best_px = kPickPx + 1;
-    for (std::size_t i = 0; i < markers_.size() && i < marker_x_.size(); ++i) {
-        if (marker_x_[i] < 0) continue;
-        const int px = std::abs(marker_x_[i] - x);
-        // The nearer; at the same distance a live one. (marker_x_ is set with the markers, at most a tick after a resize.)
-        const bool better = px < best_px || (px == best_px && best && markers_[i].live);
-        if (better) {
-            best_px = px;
-            best = markers_[i].id;
+    if (in_band) {
+        // In the band of triangles: the nearest marker within kPickPx.
+        int best_px = kPickPx + 1;
+        for (std::size_t i = 0; i < markers_.size() && i < marker_x_.size(); ++i) {
+            if (marker_x_[i] < 0) continue;
+            const int px = std::abs(marker_x_[i] - x);
+            // The nearer; at the same distance a live one. (marker_x_ is set with the markers, at most a tick after a resize.)
+            const bool better = px < best_px || (px == best_px && best && markers_[i].live);
+            if (better) {
+                best_px = px;
+                best = markers_[i].id;
+            }
+        }
+    } else {
+        // In the picture: a marker only within the click's reach, so that a click on a station not yet listed is not taken by a
+        // neighbor's marker 8 pixels (about 870 Hz at 192 kHz) away.
+        double best_hz = reach_hz;
+        bool best_live = false;
+        for (const Marker& m : markers_) {
+            const double hz = std::abs(m.freq_hz - freq_hz);
+            const bool better = hz < best_hz || (hz == best_hz && (!best || (m.live && !best_live)));
+            if (better) {
+                best_hz = hz;
+                best_live = m.live;
+                best = m.id;
+            }
         }
     }
     if (best) {
         emit trackClicked(*best);
     } else {
-        // No marker near: the frequency at that pixel (axis_.x_for_hz's inverse, as the markers are placed).
-        emit frequencyClicked(axis_.hz_for_x(x, plot_rect().width()));
+        emit frequencyClicked(freq_hz, reach_hz);
     }
 }
 

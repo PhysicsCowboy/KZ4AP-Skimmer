@@ -35,9 +35,6 @@ inline constexpr double kTurnoverHz = 60.0;
 // The waterfall shows the passband and this much beyond each edge, Hz. Heuristic: the edges' roll-off in view.
 inline constexpr double kPassbandMarginHz = 100.0;
 
-// The live listed row nearest freq_hz (Hz from the span's center) within reach_hz; none if none is.
-std::optional<std::uint32_t> live_row_near(const TrackTable& table, double freq_hz, double reach_hz);
-
 // What the automatic pane should follow now, given what it follows: the live row nearest the pitch (pitch_hz, Hz from the span's
 // center: the pitch, negated on the lower sideband) within kNearPitchHz, unless the followed signal is live, within that reach and no
 // more than kSwitchMarginHz farther from the pitch than it. None: go on as it is.

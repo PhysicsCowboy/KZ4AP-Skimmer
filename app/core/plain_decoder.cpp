@@ -5,15 +5,6 @@
 
 namespace kz4ap::app {
 
-std::optional<std::uint32_t> live_row_near(const TrackTable& table, double freq_hz, double reach_hz) {
-    const TrackRow* best = nullptr;
-    for (const TrackRow& r : table.rows()) {
-        if (!r.live() || std::abs(r.freq_hz - freq_hz) > reach_hz) continue;
-        if (best == nullptr || std::abs(r.freq_hz - freq_hz) < std::abs(best->freq_hz - freq_hz)) best = &r;
-    }
-    return best ? std::optional<std::uint32_t>(best->id) : std::nullopt;
-}
-
 std::optional<std::uint32_t> auto_pick(const TrackTable& table, const SignalFollow& follow, double pitch_hz) {
     const std::optional<std::uint32_t> best = live_row_near(table, pitch_hz, kNearPitchHz);
     if (!best) return std::nullopt;

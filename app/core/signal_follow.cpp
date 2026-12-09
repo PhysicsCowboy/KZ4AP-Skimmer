@@ -18,6 +18,17 @@ std::optional<std::uint32_t> row_near(const TrackTable& table, double freq_hz, d
     return best ? std::optional<std::uint32_t>(best->id) : std::nullopt;
 }
 
+std::optional<std::uint32_t> live_row_near(const TrackTable& table, double freq_hz, double max_hz) {
+    const TrackRow* best = nullptr;
+    for (const TrackRow& r : table.rows()) {
+        const double distance = std::abs(r.freq_hz - freq_hz);
+        if (r.live() && distance <= max_hz && (best == nullptr || distance < std::abs(best->freq_hz - freq_hz))) best = &r;
+    }
+    return best ? std::optional<std::uint32_t>(best->id) : std::nullopt;
+}
+
+double click_reach_hz(double pixel_hz) { return std::max(TrackTable::kSamePlaceHz, pixel_hz); }
+
 bool SignalFollow::follow(const TrackTable& table, std::uint32_t track_id) {
     // Looked up first: a track no listed row holds leaves what is followed as it was.
     SignalFollow next;
@@ -74,9 +85,10 @@ void SignalFollow::carry_current() {
 
 void SignalFollow::clear() { *this = SignalFollow{}; }
 
-void SignalFollow::wait_at(double freq_hz) {
+void SignalFollow::wait_at(double freq_hz, double reach_hz) {
     clear();
     waiting_hz_ = freq_hz;
+    waiting_reach_hz_ = std::max(reach_hz, TrackTable::kSamePlaceHz);
 }
 
 bool SignalFollow::is_row(const TrackRow& r) const {
@@ -127,7 +139,7 @@ void SignalFollow::take(const TrackRow& row) {
 bool SignalFollow::update(const TrackTable& table) {
     if (waiting_hz_) {
         // The first row listed near the frequency waited at: followed as a click on it would (follow() ends the wait).
-        const std::optional<std::uint32_t> id = row_near(table, *waiting_hz_, TrackTable::kSamePlaceHz);
+        const std::optional<std::uint32_t> id = live_row_near(table, *waiting_hz_, waiting_reach_hz_);
         return id && follow(table, *id);
     }
     if (!key_) return false;

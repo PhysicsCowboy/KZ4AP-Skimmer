@@ -154,7 +154,8 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
     });
     connect(waterfall_, &WaterfallWidget::trackClicked, this, [this](std::uint32_t id) { follow_track(id); });
     // Near no marker: a station's track is listed only once its text reads as plausible, seconds after it starts; the pane waits there.
-    connect(waterfall_, &WaterfallWidget::frequencyClicked, this, [this](double freq_hz) { wait_for_signal(engine_hz_of(freq_hz)); });
+    connect(waterfall_, &WaterfallWidget::frequencyClicked, this,
+            [this](double freq_hz, double reach_hz) { wait_for_signal(engine_hz_of(freq_hz), reach_hz); });
 
     // The waterfall, the one-signal pane under it, and the lists.
     main_splitter_ = new QSplitter(Qt::Vertical);
@@ -1025,6 +1026,7 @@ void MainWindow::stop_receiver_audio(const QString& why) {
     if (sound_input_) sound_input_->stop();
     rx_on_ = false;
     if (!why.isEmpty()) rx_problem_ = why;
+    end_wait();
     model_->table().end_of_stream();
     refresh_track_views();
     update_markers();
@@ -1145,6 +1147,7 @@ void MainWindow::radio_stopped() {
     recording_problem_.clear();
     gain_problem_.clear();
     last_recording_ = RecordingStatus{};
+    end_wait();
     model_->table().end_of_stream();
     refresh_track_views();
     update_markers();
@@ -1480,6 +1483,7 @@ void MainWindow::on_tick() {
     if (calls) call_stage_cpu_s_ += thread_cpu_precise_seconds() - stage_from_s;
     if (ended && !stream_ended_) {
         stream_ended_ = true;
+        end_wait();
         table.end_of_stream();
         update_transport();
         if (status.state == StreamStatus::State::Failed) {
@@ -1660,15 +1664,29 @@ void MainWindow::follow_frequency(double freq_hz, const QString& what) {
     // A click on a call ends a wait at the waterfall even when no track is near the call.
     if (follow_.waiting_hz()) {
         follow_.clear();
+        transport_log_ << QStringLiteral("follow: the wait ended: a call with no track near it");
         show_new_follow();
     }
 }
 
-void MainWindow::wait_for_signal(double freq_hz) {
-    follow_.wait_at(freq_hz);
-    // A row already listed near it is taken at once (a click on the waterfall within kSamePlaceHz of a track but beyond kPickPx).
+void MainWindow::wait_for_signal(double freq_hz, double reach_hz) {
+    follow_.wait_at(freq_hz, reach_hz);
+    // A live row already listed within reach is taken at once (the waterfall's marker of it was out of its own reach a moment ago).
     follow_.update(model_->table());
-    transport_log_ << QStringLiteral("follow: waiting at %1").arg(pane_frequency(freq_hz));
+    transport_log_ << QStringLiteral("follow: waiting at %1 for a track within %2 Hz")
+                          .arg(pane_frequency(freq_hz))
+                          .arg(follow_.waiting_reach_hz(), 0, 'f', 0);
+    show_new_follow();
+}
+
+void MainWindow::end_wait() {
+    if (!follow_.waiting_hz()) return;
+    // The stream ends: a live row its last events listed within reach is still taken; else the wait ends with nothing followed.
+    follow_.update(model_->table());
+    if (follow_.waiting_hz()) {
+        follow_.clear();
+        transport_log_ << QStringLiteral("follow: the wait ended: the stream ended");
+    }
     show_new_follow();
 }
 
@@ -1709,7 +1727,7 @@ void MainWindow::update_pane() {
         // Clicked on the waterfall where no track is listed yet: the first listed within kSamePlaceHz comes here.
         pane_label_->setText(tr("One signal: waiting at %1 for a track within %2 Hz")
                                  .arg(pane_frequency(*waiting))
-                                 .arg(TrackTable::kSamePlaceHz, 0, 'f', 0));
+                                 .arg(follow_.waiting_reach_hz(), 0, 'f', 0));
         const QString text = tr("Waiting for a signal at %1").arg(pane_frequency(*waiting));
         if (text != pane_shown_) pane_text_->setPlainText(text);
         pane_shown_ = text;
