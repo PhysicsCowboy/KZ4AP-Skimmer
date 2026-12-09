@@ -56,13 +56,23 @@ struct RadioStatus {
     bool overload = false;          // the radio's ADC is overloaded now
     std::uint64_t resets = 0;       // times the radio's stream restarted
     std::uint64_t received = 0;     // samples the radio has delivered (no filler counted)
-    // The radio's own sample numbers (SampleNumbering, sample_numbering.hpp): the places they skipped, and the samples skipped,
-    // filled or not; the samples of exact zeros put in their place; the times trusted numbers stepped backward. Unverified: on the
-    // first real radio run the skips did not match the wall clock (SdrplaySettings::fill_gaps).
-    std::uint64_t skips = 0;
-    std::uint64_t skipped_samples = 0;
+    // The clock check (DeliveryClock, delivery_clock.hpp): the losses found, the samples lost, the losses the numbers confirmed;
+    // whether it has compared yet; the radio's rate against the performance counter's, ppm, once measured.
+    std::uint64_t losses = 0;
+    std::uint64_t lost_samples = 0;
+    std::uint64_t losses_confirmed = 0;
+    bool clock_armed = false;
+    std::optional<double> rate_offset_ppm;
+    // At the stream's end (RadioControl::stop_stream), clock-only shortfalls too recent to judge: their count and total, ms.
+    std::uint64_t unjudged_at_end = 0;
+    double unjudged_at_end_ms = 0.0;
+    // The radio's own sample numbers (SampleNumbering, sample_numbering.hpp), corroboration only: the places they skipped and the
+    // samples skipped, filled or not (unverified: on the first radio runs most skips were no loss); the samples of exact zeros put in
+    // their place; the times trusted numbers stepped backward.
+    std::uint64_t numbering_skips = 0;
+    std::uint64_t numbering_skipped_samples = 0;
     std::uint64_t filled_samples = 0;
-    std::uint64_t renumberings = 0;
+    std::uint64_t numbering_steps_back = 0;
     bool fills_gaps = false;  // whether skips are filled (SdrplaySettings::fill_gaps); off by default
     // Whether the numbers are trusted now, and were ever (never: they count something else, or nothing, and no gap is found);
     // the blocks compared with the one before, and those that did not follow on.
@@ -72,7 +82,7 @@ struct RadioStatus {
     std::uint64_t unmatched_steps = 0;
 };
 
-// A place where a radio's stream departs from wall time, as the source found it.
+// A place where a radio's stream departs from wall time, or its numbers say it might, as the source found it.
 struct RadioGap {
     // at_sample: the decoder's stream index of the place, the index StreamRunner's stream time counts: samples received and zeros
     // filled before it, less those the ring had dropped by then (dropped_samples). An overflow found after the gap, whose ring held
@@ -100,11 +110,14 @@ public:
     // Throws std::invalid_argument out of range, std::runtime_error if the radio refuses.
     virtual void set_gain(int if_gain_reduction_db, int lna_state) = 0;
     virtual RadioStatus radio_status() const = 0;
-    // The gaps, resets and renumberings found so far, in stream order: the first kMaxRadioGapsKept (the counts in RadioStatus
-    // go on past it).
+    // The losses, numbering skips and steps back and resets found so far, in stream order (a loss is reported about 60 s late,
+    // and put in its place): the first kMaxRadioGapsKept (the counts in RadioStatus go on past it).
     virtual std::vector<RadioGap> radio_gaps() const { return {}; }
     // The callback trace, if one is being written.
     virtual std::optional<RadioTraceStatus> radio_trace_status() const { return std::nullopt; }
+    // Ends the stream (no sample follows) and judges the last of the clock check's evidence (DeliveryClock::finish): a loss in
+    // the last minute is then counted and listed. For a final report; the source stays readable. Idempotent.
+    virtual void stop_stream() {}
     static constexpr std::size_t kMaxRadioGapsKept = 10000;  // heuristic: about 0.4 MB
 };
 

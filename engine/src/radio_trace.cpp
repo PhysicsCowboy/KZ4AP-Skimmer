@@ -2,6 +2,7 @@
 
 #include "kz4ap/utc_time.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <stdexcept>
@@ -137,6 +138,23 @@ void RadioTrace::update(const char* what, int tuner) {
     push(row);
 }
 
+void RadioTrace::numbering(std::uint32_t first, std::uint64_t samples, bool back) {
+    Row row;
+    row.kind = Kind::Numbering;
+    row.first = first;
+    row.count = static_cast<std::uint32_t>(std::min<std::uint64_t>(samples, 0xFFFFFFFFu));
+    row.name = back ? "back" : "skip";
+    push(row);
+}
+
+void RadioTrace::loss(std::uint64_t samples, bool confirmed) {
+    Row row;
+    row.kind = Kind::Loss;
+    row.count = static_cast<std::uint32_t>(std::min<std::uint64_t>(samples, 0xFFFFFFFFu));
+    row.name = confirmed ? "confirmed" : "clock_only";
+    push(row);
+}
+
 void RadioTrace::write_loop() {
     std::vector<Row> rows;
     rows.reserve(max_pending_);
@@ -195,6 +213,11 @@ void RadioTrace::write(const std::vector<Row>& rows) {
                 break;
             }
             case Kind::Update: std::fprintf(file_, "update,%.7f,,,,,,,,%s,%d,,,,\n", t, r.name, r.tuner); break;
+            case Kind::Numbering:
+                std::fprintf(file_, "numbering,%.7f,%lu,%lu,,,,,,%s,,,,,\n", t, static_cast<unsigned long>(r.first),
+                             static_cast<unsigned long>(r.count), r.name);
+                break;
+            case Kind::Loss: std::fprintf(file_, "loss,%.7f,,%lu,,,,,,%s,,,,,\n", t, static_cast<unsigned long>(r.count), r.name); break;
         }
     }
 }

@@ -44,9 +44,13 @@ TEST(RadioTrace, WritesEachKindOfRowAsTheApiGaveIt) {
         trace.event("power_overload_change", 1, std::nullopt, std::nullopt, std::nullopt, "corrected");
         trace.update("gain", 1);
         trace.event("device_removed", 2);
+        trace.numbering(268435420u, 842, false);
+        trace.numbering(5000u, 193536, true);
+        trace.loss(1920, true);
+        trace.loss(96000, false);
     }
     const std::vector<std::string> lines = lines_of(path);
-    ASSERT_EQ(lines.size(), 9u);
+    ASSERT_EQ(lines.size(), 13u);
     EXPECT_EQ(lines[0], "kind,t_s,first_sample_num,num_samples,params_num_samples,reset,gr_changed,rf_changed,fs_changed,event,tuner,"
                         "gr_db,lna_gr_db,curr_gain_db,overload");
     EXPECT_EQ(lines[1].rfind("start,0.0000000,,,,,,,,", 0), 0u) << lines[1];
@@ -59,6 +63,12 @@ TEST(RadioTrace, WritesEachKindOfRowAsTheApiGaveIt) {
     EXPECT_EQ(after_time(lines[6]), ",,,,,,,,power_overload_change,1,,,,corrected");
     EXPECT_EQ(after_time(lines[7]), ",,,,,,,,gain,1,,,,");
     EXPECT_EQ(after_time(lines[8]), ",,,,,,,,device_removed,2,,,,");
+    EXPECT_EQ(lines[9].rfind("numbering,", 0), 0u);
+    EXPECT_EQ(after_time(lines[9]), ",268435420,842,,,,,,skip,,,,,");
+    EXPECT_EQ(after_time(lines[10]), ",5000,193536,,,,,,back,,,,,");
+    EXPECT_EQ(lines[11].rfind("loss,", 0), 0u);
+    EXPECT_EQ(after_time(lines[11]), ",,1920,,,,,,confirmed,,,,,");
+    EXPECT_EQ(after_time(lines[12]), ",,96000,,,,,,clock_only,,,,,");
     EXPECT_EQ(lines[2].rfind("block,", 0), 0u);
     EXPECT_EQ(lines[7].rfind("update,", 0), 0u);
     // The times never go back.

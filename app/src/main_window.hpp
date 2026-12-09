@@ -216,6 +216,7 @@ private:
     bool may_end_recording(const QString& what);
     void closeEvent(QCloseEvent* event) override;
     void write_report(const StreamStatus& status);
+    void stop_radio_for_report();
     void run_automation(const StreamStatus& status);
     void run_transport_steps(const StreamStatus& status);
     // The pane's signal looked up again, then the track list told what changed.

@@ -103,6 +103,14 @@ std::vector<Sample> read_samples(IqSource& source, std::size_t count) {
     return all;
 }
 
+// Reads on (and lets go of the samples) until the radio has delivered `samples`, or 20 s have passed: past the 192 blocks
+// SampleNumbering passes over at a stream's start.
+void read_until_received(SdrplaySource& source, std::uint64_t samples) {
+    std::vector<Sample> block(4096);
+    const auto limit = std::chrono::steady_clock::now() + 20s;
+    while (source.radio_status().received < samples && std::chrono::steady_clock::now() < limit) source.read(block, 50ms);
+}
+
 TEST(SdrplaySourceFake, SaysWhenTheServiceIsNotAnswering) {
     const std::string message = failure_of("no-service");
     EXPECT_NE(message.find("service"), std::string::npos) << message;
@@ -287,6 +295,7 @@ TEST(SdrplaySourceFake, GivesTheApiTheSettingsAndReadsTheSamples) {
     }
     EXPECT_EQ(source.dropped_samples(), 0u);
     EXPECT_EQ(source.radio_status().resets, 0u) << "the API's first block's reset is not a restart";
+    read_until_received(source, 250000);
     EXPECT_TRUE(source.radio_status().numbers_trusted) << "the stand-in numbers its samples one by one";
     EXPECT_EQ(source.radio_status().unmatched_steps, 0u);
     EXPECT_EQ(source.radio_status().filled_samples, 0u);
@@ -414,24 +423,26 @@ TEST(SdrplaySourceFake, RecordsTheRawSamplesEvenIfThePipelineReadsNothing) {
 
 // The stand-in's "gaps" machine (sdrplay_fake_api.cpp, gaps_script) as the source should pass it on, its first `blocks` blocks of
 // 1 000: I is each sample's number's low 16 bits, Q is −I, and, when filling (SdrplaySettings::fill_gaps), 480 zeros come before
-// block 20, the one skip trusted and small enough to fill. Block 30's reset restarts the numbers (no filler: the loss is unknown), block 40's skip of 400 000 (2.08 s at
-// 192 kHz) is over the 2 s filled, and block 50 steps back.
+// block 200, the one skip trusted and small enough to fill. Block 300's reset restarts the numbers (no filler: the loss is unknown),
+// block 500's skip of 400 000 (2.08 s at 192 kHz) is over the 2 s filled, and block 550 steps back.
+std::uint32_t gaps_number(unsigned int b, std::uint32_t number) {
+    switch (b) {
+        case 0: return (1u << 28) - 7000u;
+        case 200: return number + 480u;
+        case 300: return 0u;
+        case 500: return number + 400000u;
+        case 550: return number - 5000u;
+        default: return number;
+    }
+}
+
 std::vector<Sample> gaps_stream(unsigned int blocks, bool filled) {
     std::vector<Sample> out;
     std::uint32_t number = 0;
     constexpr float kScale = 1.0f / 32768.0f;
     for (unsigned int b = 0; b < blocks; ++b) {
-        switch (b) {
-            case 0: number = 0u - 7000u; break;
-            case 20:
-                number += 480u;
-                if (filled) out.insert(out.end(), 480, Sample{});
-                break;
-            case 30: number = 0u; break;
-            case 40: number += 400000u; break;
-            case 50: number -= 5000u; break;
-            default: break;
-        }
+        number = gaps_number(b, number);
+        if (b == 200 && filled) out.insert(out.end(), 480, Sample{});
         for (std::uint32_t i = 0; i < 1000; ++i) {
             const auto xi = static_cast<short>(static_cast<std::uint16_t>(number + i));
             const auto xq = static_cast<short>(-xi);
@@ -452,38 +463,41 @@ TEST(SdrplaySourceFake, FillsTheApisSkipsWithZerosAndSaysWhereInTheStreamAndTheR
     SdrplaySource source(settings, kFake);
     source.start_recording(path);
     hold.release();
-    const std::vector<Sample> expected = gaps_stream(60, true);
+    const std::vector<Sample> expected = gaps_stream(600, true);
     const std::vector<Sample> got = read_samples(source, expected.size());
     ASSERT_GE(got.size(), expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) ASSERT_EQ(got[i], expected[i]) << "sample " << i;
     source.stop_recording();
 
     const RadioStatus status = source.radio_status();
-    EXPECT_EQ(status.skips, 2u);
-    EXPECT_EQ(status.skipped_samples, 400480u);
+    EXPECT_EQ(status.numbering_skips, 2u);
+    EXPECT_EQ(status.numbering_skipped_samples, 400480u);
     EXPECT_EQ(status.filled_samples, 480u);
-    EXPECT_EQ(status.renumberings, 1u);
+    EXPECT_EQ(status.numbering_steps_back, 1u);
     EXPECT_EQ(status.resets, 1u);
+    EXPECT_EQ(status.losses, 0u) << "the clock check compares nothing before 30 s";
+    EXPECT_FALSE(status.clock_armed);
     EXPECT_TRUE(status.numbers_ever_trusted);
     EXPECT_EQ(source.dropped_samples(), 0u);
 
     const std::vector<RadioGap> gaps = source.radio_gaps();
     ASSERT_EQ(gaps.size(), 4u);
-    // Where: blocks of 1 000 before it, and the 480 zeros for any after block 20.
+    // Where: blocks of 1 000 before it, and the 480 zeros for any after block 200. The wrap at 2^28 is no gap.
     const struct {
         StreamGap::Kind kind;
         std::uint64_t at, samples;
         bool filled;
-    } want[] = {{StreamGap::Kind::Skipped, 20000, 480, true},
-                {StreamGap::Kind::Reset, 30480, 0, false},
-                {StreamGap::Kind::Skipped, 40480, 400000, false},
-                {StreamGap::Kind::Renumbered, 50480, 0, false}};
+    } want[] = {{StreamGap::Kind::Numbering, 200000, 480, true},
+                {StreamGap::Kind::Reset, 300480, 0, false},
+                {StreamGap::Kind::Numbering, 500480, 400000, false},
+                {StreamGap::Kind::NumberingBack, 550480, 5000, false}};
     ASSERT_TRUE(source.start_unix_ms());
     for (std::size_t k = 0; k < gaps.size(); ++k) {
         EXPECT_EQ(gaps[k].gap.kind, want[k].kind) << k;
         EXPECT_EQ(gaps[k].gap.at_sample, want[k].at) << k;
         EXPECT_EQ(gaps[k].gap.samples, want[k].samples) << k;
         EXPECT_EQ(gaps[k].gap.filled, want[k].filled) << k;
+        EXPECT_FALSE(gaps[k].gap.confirmed) << k;
         EXPECT_DOUBLE_EQ(gaps[k].stream_s, static_cast<double>(want[k].at) / 192000.0) << k;
         ASSERT_TRUE(gaps[k].utc_unix_ms) << k;
         EXPECT_EQ(*gaps[k].utc_unix_ms, *source.start_unix_ms() + std::llround(gaps[k].stream_s * 1000.0)) << k;
@@ -506,17 +520,17 @@ TEST(SdrplaySourceFake, FillsTheApisSkipsWithZerosAndSaysWhereInTheStreamAndTheR
     for (std::string line; std::getline(sidecar, line);) lines.push_back(line);
     sidecar.close();
     ASSERT_EQ(lines.size(), 5u);
-    const char* rows[] = {"skipped,20000,0.104167,480,2.500,480,", "reset,30480,0.158750,,,0,", "skipped,40480,0.210833,400000,2083.333,0,",
-                          "renumbered,50480,0.262917,,,0,"};
+    const char* rows[] = {"numbering,200000,1.041667,480,2.500,480,", "reset,300480,1.565000,,,0,",
+                          "numbering,500480,2.606667,400000,2083.333,0,", "numbering_back,550480,2.867083,5000,26.042,0,"};
     for (std::size_t k = 0; k < 4; ++k) {
         EXPECT_EQ(lines[k + 1].rfind(rows[k], 0), 0u) << lines[k + 1];
-        EXPECT_EQ(lines[k + 1].substr(std::string(rows[k]).size()), utc_text(*gaps[k].utc_unix_ms)) << lines[k + 1];
+        EXPECT_EQ(lines[k + 1].substr(std::string(rows[k]).size()), utc_text(*gaps[k].utc_unix_ms) + ",") << lines[k + 1];
     }
     std::filesystem::remove(path);
     std::filesystem::remove(gaps_sidecar_path(path));
 }
 
-// By default the same skips are reported, unverified, and nothing is put in: stream time counts the samples received.
+// By default the same skips are reported, as numbering, and nothing is put in: stream time counts the samples received.
 TEST(SdrplaySourceFake, ByDefaultReportsTheApisSkipsWithoutFillingThem) {
     pretend("gaps");
     const Fake fake;
@@ -525,7 +539,7 @@ TEST(SdrplaySourceFake, ByDefaultReportsTheApisSkipsWithoutFillingThem) {
     SdrplaySource source(first_radio(), kFake);
     source.start_recording(path);
     hold.release();
-    const std::vector<Sample> expected = gaps_stream(60, false);
+    const std::vector<Sample> expected = gaps_stream(600, false);
     const std::vector<Sample> got = read_samples(source, expected.size());
     ASSERT_GE(got.size(), expected.size());
     for (std::size_t i = 0; i < expected.size(); ++i) ASSERT_EQ(got[i], expected[i]) << "sample " << i;
@@ -533,13 +547,13 @@ TEST(SdrplaySourceFake, ByDefaultReportsTheApisSkipsWithoutFillingThem) {
 
     const RadioStatus status = source.radio_status();
     EXPECT_FALSE(status.fills_gaps);
-    EXPECT_EQ(status.skips, 2u);
-    EXPECT_EQ(status.skipped_samples, 400480u);
+    EXPECT_EQ(status.numbering_skips, 2u);
+    EXPECT_EQ(status.numbering_skipped_samples, 400480u);
     EXPECT_EQ(status.filled_samples, 0u);
-    EXPECT_EQ(status.renumberings, 1u);
+    EXPECT_EQ(status.numbering_steps_back, 1u);
     const std::vector<RadioGap> gaps = source.radio_gaps();
     ASSERT_EQ(gaps.size(), 4u);
-    const std::uint64_t at[] = {20000, 30000, 40000, 50000};  // blocks of 1 000 before each, no filler
+    const std::uint64_t at[] = {200000, 300000, 500000, 550000};  // blocks of 1 000 before each, no filler
     for (std::size_t k = 0; k < gaps.size(); ++k) {
         EXPECT_EQ(gaps[k].gap.at_sample, at[k]) << k;
         EXPECT_FALSE(gaps[k].gap.filled) << k;
@@ -554,7 +568,8 @@ TEST(SdrplaySourceFake, ByDefaultReportsTheApisSkipsWithoutFillingThem) {
     std::getline(sidecar, header);
     std::getline(sidecar, first);
     sidecar.close();
-    EXPECT_EQ(first.rfind("skipped,20000,0.104167,480,2.500,0,", 0), 0u) << first;
+    EXPECT_EQ(header, "kind,file_sample,file_s,samples,ms,filled_samples,utc,confirmed");
+    EXPECT_EQ(first.rfind("numbering,200000,1.041667,480,2.500,0,", 0), 0u) << first;
     std::filesystem::remove(path);
     std::filesystem::remove(gaps_sidecar_path(path));
 }
@@ -569,8 +584,8 @@ std::vector<std::string> fields_of(const std::string& line) {
     return out;
 }
 
-// --radio-trace: a row for every stream callback, with the API's numbers and flags as given, and for every event and the program's
-// Update answering it.
+// --radio-trace: a row for every stream callback, with the API's numbers and flags as given, for every event and the program's
+// Update answering it, and for every numbering skip and step back.
 TEST(SdrplaySourceFake, TracesEveryCallbackAndEvent) {
     pretend("gaps");
     const Fake fake;
@@ -579,13 +594,13 @@ TEST(SdrplaySourceFake, TracesEveryCallbackAndEvent) {
         SdrplaySettings settings = first_radio();
         settings.trace_path = path;
         SdrplaySource source(settings, kFake);
-        ASSERT_GE(read_samples(source, 60000).size(), 60000u);
+        ASSERT_GE(read_samples(source, 600000).size(), 600000u);
         fake.event(0);
         ASSERT_TRUE(source.radio_trace_status());
         EXPECT_EQ(source.radio_trace_status()->path, path);
     }
     std::ifstream trace(path);
-    std::vector<std::vector<std::string>> blocks, events, updates;
+    std::vector<std::vector<std::string>> blocks, events, updates, numbering;
     std::string line;
     std::getline(trace, line);
     EXPECT_EQ(line, "kind,t_s,first_sample_num,num_samples,params_num_samples,reset,gr_changed,rf_changed,fs_changed,event,tuner,gr_db,"
@@ -602,30 +617,33 @@ TEST(SdrplaySourceFake, TracesEveryCallbackAndEvent) {
         if (f[0] == "block") blocks.push_back(f);
         else if (f[0] == "event") events.push_back(f);
         else if (f[0] == "update") updates.push_back(f);
+        else if (f[0] == "numbering") numbering.push_back(f);
         else ADD_FAILURE() << line;
     }
     trace.close();
-    ASSERT_GE(blocks.size(), 60u);
+    ASSERT_GE(blocks.size(), 600u);
     std::uint32_t number = 0;
-    for (unsigned int b = 0; b < 60; ++b) {
-        switch (b) {
-            case 0: number = 0u - 7000u; break;
-            case 20: number += 480u; break;
-            case 30: number = 0u; break;
-            case 40: number += 400000u; break;
-            case 50: number -= 5000u; break;
-            default: break;
-        }
+    for (unsigned int b = 0; b < 600; ++b) {
+        number = gaps_number(b, number);
         const auto& f = blocks[b];
-        EXPECT_EQ(f[2], std::to_string(number)) << b;
+        EXPECT_EQ(f[2], std::to_string(number & ((1u << 28) - 1u))) << b;
         EXPECT_EQ(f[3], "1000") << b;
         EXPECT_EQ(f[4], "1000") << b;
-        EXPECT_EQ(f[5], b == 0 || b == 30 ? "1" : "0") << b;
+        EXPECT_EQ(f[5], b == 0 || b == 300 ? "1" : "0") << b;
         EXPECT_EQ(f[6], b == 25 ? "1" : "0") << b;
         EXPECT_EQ(f[7], b == 26 ? "1" : "0") << b;
         EXPECT_EQ(f[8], b == 27 ? "1" : "0") << b;
         number += 1000u;
     }
+    ASSERT_EQ(numbering.size(), 3u);
+    EXPECT_EQ(numbering[0][2], blocks[200][2]);
+    EXPECT_EQ(numbering[0][3], "480");
+    EXPECT_EQ(numbering[0][9], "skip");
+    EXPECT_EQ(numbering[1][3], "400000");
+    EXPECT_EQ(numbering[1][9], "skip");
+    EXPECT_EQ(numbering[2][2], blocks[550][2]);
+    EXPECT_EQ(numbering[2][3], "5000");
+    EXPECT_EQ(numbering[2][9], "back");
     ASSERT_EQ(events.size(), 1u);
     EXPECT_EQ(events[0][9], "power_overload_change");
     EXPECT_EQ(events[0][10], "1");
@@ -636,6 +654,95 @@ TEST(SdrplaySourceFake, TracesEveryCallbackAndEvent) {
     std::filesystem::remove(path);
 }
 
+// The clock check through the source: the stand-in delivers 6 000 blocks of 1 000 at 96 kHz as fast as it can, its numbers
+// skipping 48 000 at block 2 400, and the test's clock says each block arrived 1 000 / 96 000 s after the one before, and block 2 400
+// 0.5 s late on top: 48 000 samples lost, which the numbers confirm. Found 20 windows on, put in its place in the stream, the
+// status, the recording's sidecar and the trace.
+TEST(SdrplaySourceFake, TheClockCheckFindsALossAndTheNumbersConfirmIt) {
+    pretend("clock-loss");
+    const Fake fake;
+    Hold hold(fake);
+    const auto path = kz4ap::test::temp_path("kz4ap_sdrplay_clock_loss.wav");
+    const auto trace_path = kz4ap::test::temp_path("kz4ap_sdrplay_clock_loss.csv");
+    {
+        SdrplaySettings settings = first_radio();
+        settings.sample_rate = 96000;
+        settings.trace_path = trace_path;
+        auto calls = std::make_shared<std::uint64_t>(0);  // the API's callback thread alone calls it
+        settings.clock_s = [calls] {
+            const std::uint64_t n = (*calls)++;
+            return static_cast<double>(n) * 1000.0 / 96000.0 + (n >= 2400 ? 0.5 : 0.0);
+        };
+        SdrplaySource source(settings, kFake);
+        source.start_recording(path);
+        hold.release();
+        read_until_received(source, 6000u * 1000u);  // reading, so that the pipeline's ring drops nothing
+        // The loss, at 25 s of a 62.5 s stream, is held for a catch-up past the stream's end: ending it judges it.
+        EXPECT_EQ(source.radio_status().losses, 0u);
+        source.stop_stream();
+        source.stop_recording();
+        const RadioStatus status = source.radio_status();
+        ASSERT_EQ(status.received, 6000u * 1000u);
+        EXPECT_EQ(source.dropped_samples(), 0u);
+        EXPECT_TRUE(status.clock_armed);
+        ASSERT_EQ(status.losses, 1u);
+        EXPECT_EQ(status.losses_confirmed, 1u);
+        EXPECT_NEAR(static_cast<double>(status.lost_samples), 48000.0, DeliveryClock::kSizeToleranceMs * 96.0);
+        EXPECT_EQ(status.numbering_skips, 1u);
+        const std::vector<RadioGap> gaps = source.radio_gaps();
+        ASSERT_EQ(gaps.size(), 2u);
+        // In stream order (at one place, the numbers' skip first: it was listed first): the loss, placed at the start of a window
+        // within one of block 2 400 (2 400 000 samples, 25 s), and the numbers' skip there.
+        EXPECT_LE(gaps[0].gap.at_sample, gaps[1].gap.at_sample);
+        const bool skip_first = gaps[0].gap.kind == StreamGap::Kind::Numbering;
+        const RadioGap& lost = gaps[skip_first ? 1 : 0];
+        const RadioGap& skip = gaps[skip_first ? 0 : 1];
+        EXPECT_EQ(lost.gap.kind, StreamGap::Kind::Lost);
+        EXPECT_TRUE(lost.gap.confirmed);
+        EXPECT_EQ(lost.gap.samples, status.lost_samples);
+        EXPECT_NEAR(static_cast<double>(lost.gap.at_sample), 2400000.0, 96000.0 * (1.0 + DeliveryClock::kWindowS));
+        EXPECT_DOUBLE_EQ(lost.stream_s, static_cast<double>(lost.gap.at_sample) / 96000.0);
+        EXPECT_EQ(skip.gap.kind, StreamGap::Kind::Numbering);
+        EXPECT_EQ(skip.gap.at_sample, 2400000u);
+        EXPECT_EQ(skip.gap.samples, 48000u);
+        ASSERT_TRUE(lost.utc_unix_ms && skip.utc_unix_ms);
+        // The sidecar: a row for each (and disk rows if this machine's disk fell behind the stand-in, which delivers as fast as it
+        // can; then the places move, and only the rows' kinds are checked).
+        const RecordingStatus recording = source.recording_status();
+        std::vector<std::string> rows;
+        {
+            std::ifstream sidecar(gaps_sidecar_path(path));
+            std::string line;
+            std::getline(sidecar, line);  // the header
+            while (std::getline(sidecar, line))
+                if (line.rfind("disk,", 0) != 0) rows.push_back(line);
+        }
+        ASSERT_EQ(rows.size(), 2u);
+        const std::string& lost_row = rows[skip_first ? 1 : 0];
+        const std::string& skip_row = rows[skip_first ? 0 : 1];
+        EXPECT_EQ(lost_row.rfind("lost,", 0), 0u) << lost_row;
+        EXPECT_EQ(lost_row.substr(lost_row.size() - 2), ",1") << lost_row;
+        EXPECT_EQ(skip_row.rfind("numbering,", 0), 0u) << skip_row;
+        if (recording.dropped == 0) {
+            EXPECT_EQ(lost_row.rfind("lost," + std::to_string(lost.gap.at_sample) + ",", 0), 0u) << lost_row;
+            EXPECT_EQ(skip_row.rfind("numbering,2400000,25.000000,48000,500.000,0,", 0), 0u) << skip_row;
+        }
+    }
+    std::ifstream trace(trace_path);
+    int losses = 0;
+    for (std::string line; std::getline(trace, line);) {
+        if (line.rfind("loss,", 0) != 0) continue;
+        ++losses;
+        const std::vector<std::string> f = fields_of(line);
+        EXPECT_EQ(f[9], "confirmed");
+    }
+    trace.close();
+    EXPECT_EQ(losses, 1);
+    std::filesystem::remove(path);
+    std::filesystem::remove(gaps_sidecar_path(path));
+    std::filesystem::remove(trace_path);
+}
+
 TEST(SdrplaySourceFake, NumbersThatCountNothingFillNothingAndSaySo) {
     pretend("unnumbered");
     SdrplaySource source(first_radio(), kFake);
@@ -643,12 +750,13 @@ TEST(SdrplaySourceFake, NumbersThatCountNothingFillNothingAndSaySo) {
     ASSERT_GE(samples.size(), 5000u);
     for (std::size_t i = 1; i < samples.size(); ++i)
         ASSERT_EQ(samples[i].real() * 32768.0f, samples[i - 1].real() * 32768.0f + 1.0f) << "nothing put in at " << i;
+    read_until_received(source, 250000);
     const RadioStatus status = source.radio_status();
     EXPECT_FALSE(status.numbers_ever_trusted);
     EXPECT_GT(status.numbered_steps, 0u);
     EXPECT_EQ(status.unmatched_steps, status.numbered_steps);
     EXPECT_EQ(status.filled_samples, 0u);
-    EXPECT_EQ(status.skips, 0u);
+    EXPECT_EQ(status.numbering_skips, 0u);
     EXPECT_TRUE(source.radio_gaps().empty());
 }
 

@@ -77,13 +77,13 @@ constexpr double kCallLabelAgeS = 60.0;
 constexpr double kCallLabelRecentS = 16.0;
 // The report's radio_gap lines, at most; the counts go on past them. Heuristic: a page of lines.
 constexpr std::size_t kMaxReportedGaps = 100;
-// How long the radio's sample numbers have to earn trust (SampleNumbering::kTrustSteps) before the app says they cannot find gaps,
-// s of samples received. Heuristic: a few seconds, hundreds of blocks at any rate.
+// How long the radio's sample numbers have to earn trust (SampleNumbering::kTrustSteps) before the app says they cannot corroborate
+// the clock check, s of samples received. Heuristic: a few seconds, hundreds of blocks at any rate.
 constexpr double kNumbersVerdictS = 5.0;
 
-// Whether gaps in the radio's stream can be found: "on" once its sample numbers have been trusted, "off" if they have not been
+// Whether the radio's sample numbers can corroborate the clock check: "on" once they have been trusted, "off" if they have not been
 // within kNumbersVerdictS of stream (they count something else or nothing), "pending" before then.
-const char* gap_detection(const RadioStatus& r, int sample_rate) {
+const char* numbering_check(const RadioStatus& r, int sample_rate) {
     if (r.numbers_ever_trusted) return "on";
     return static_cast<double>(r.received) >= kNumbersVerdictS * sample_rate ? "off" : "pending";
 }
@@ -1190,11 +1190,19 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
         if (r.gain_db) parts << tr("Gain %1 dB").arg(*r.gain_db, 0, 'f', 1);
         if (r.overload) parts << tr("<b>ADC OVERLOAD: more gain reduction</b>");
         if (r.resets > 0) parts << tr("stream restarted %1 times").arg(r.resets);
-        // Jumps in the radio's sample numbers (SampleNumbering), unverified: on the first real radio run they did not match the wall
-        // clock (docs/decision-log.md, 2026-12-09). Filled with silence only with --radio-fill-gaps.
-        if (r.skips > 0 || r.renumberings > 0) {
-            QString line = tr("radio numbering gaps, unverified: %1 ms in %2 skips").arg(static_cast<double>(r.skipped_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1).arg(r.skips);
-            if (r.renumberings > 0) line += tr(", %1 steps back").arg(r.renumberings);
+        // Samples the radio lost, by the clock check (DeliveryClock): the samples delivered against the performance counter. Those its
+        // own numbers skipped by as much are confirmed; the rest are the clock's alone.
+        if (r.losses > 0) {
+            parts << tr("<b>RADIO LOST %1 ms in %2 places (clock check; %3 confirmed by its numbers)</b>")
+                         .arg(static_cast<double>(r.lost_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1)
+                         .arg(r.losses)
+                         .arg(r.losses_confirmed);
+        }
+        // Jumps in the radio's sample numbers (SampleNumbering), unverified: on the first radio runs most were no loss
+        // (docs/decision-log.md, 2026-12-09). Filled with silence only with --radio-fill-gaps.
+        if (r.numbering_skips > 0 || r.numbering_steps_back > 0) {
+            QString line = tr("radio numbering skips, unverified: %1 ms in %2 skips").arg(static_cast<double>(r.numbering_skipped_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1).arg(r.numbering_skips);
+            if (r.numbering_steps_back > 0) line += tr(", %1 steps back").arg(r.numbering_steps_back);
             if (r.fills_gaps) {
                 line += tr(", %1 ms filled").arg(static_cast<double>(r.filled_samples) * 1000.0 / source.sample_rate(), 0, 'f', 1);
             } else {
@@ -1202,8 +1210,8 @@ void MainWindow::update_radio_status(const StreamStatus& status) {
             }
             parts << line;
         }
-        if (std::string_view(gap_detection(r, source.sample_rate())) == "off")
-            parts << tr("<b>radio sample numbers not usable; gaps not detected</b>");
+        if (std::string_view(numbering_check(r, source.sample_rate())) == "off")
+            parts << tr("radio sample numbers not usable: losses by the clock check alone");
         // The callback trace (--radio-trace), only when something is wrong with it.
         if (const std::optional<RadioTraceStatus> trace = radio->radio_trace_status()) {
             if (!trace->error.empty())
@@ -1893,12 +1901,18 @@ void MainWindow::run_transport_steps(const StreamStatus& status) {
         } else if (action.startsWith(QStringLiteral("volume="))) {
             volume_slider_->setValue(action.mid(7).toInt());
         } else if (action == QStringLiteral("quit")) {
+            stop_radio_for_report();
             if (!automation_.report_path.isEmpty()) write_report(status);
             if (!automation_.decoded_path.isEmpty()) write_decoded(status.stream_s);
             if (!automation_.calls_path.isEmpty()) write_calls();
             QApplication::quit();
         }
     }
+}
+
+// Before the last report: the radio's stream ends, so that the clock check judges its last minute (RadioControl::stop_stream).
+void MainWindow::stop_radio_for_report() {
+    if (runner_ && runner_->source().radio() != nullptr) runner_->source().radio()->stop_stream();
 }
 
 void MainWindow::run_automation(const StreamStatus& status) {
@@ -1918,6 +1932,7 @@ void MainWindow::run_automation(const StreamStatus& status) {
     const bool failed = status.state == StreamStatus::State::Failed;
     const bool quit_now = (quitting && ended) || (automation_.quit_at_s && status.stream_s >= *automation_.quit_at_s);
     if ((quit_now || ended) && !report_done_) {
+        if (quit_now) stop_radio_for_report();
         if (!automation_.report_path.isEmpty()) write_report(status);
         if (!automation_.decoded_path.isEmpty()) write_decoded(status.stream_s);
         if (!automation_.calls_path.isEmpty()) write_calls();
@@ -2092,34 +2107,48 @@ void MainWindow::write_report(const StreamStatus& status) {
         out << "radio_silent_s: " << delivery_.silent_s() << "\n";
         out << "radio_overload_now: " << radio.overload << "\n";
         out << "radio_resets: " << radio.resets << "\n";
-        // The API's sample numbers (SampleNumbering), unverified (docs/decision-log.md, 2026-12-09): whether skips are filled
-        // (--radio-fill-gaps), the places they skipped and the samples skipped, the zeros put in for those up to 2 s if filling, the
-        // times they stepped back; whether they were ever trusted, and the blocks that did not follow on.
-        out << "radio_numbering_gaps: unverified, " << (radio.fills_gaps ? "filled" : "not filled") << "\n";
-        out << "radio_skips: " << radio.skips << "\n";
-        out << "radio_skipped_samples: " << radio.skipped_samples << "\n";
+        // The clock check (DeliveryClock): whether it has compared yet (it needs 30 s of stream), the radio's rate against the
+        // performance counter's (ppm), the losses it found, their samples and ms, and those the numbers confirmed.
+        out << "radio_clock_check: " << (radio.clock_armed ? "armed" : "pending") << "\n";
+        out << "radio_rate_offset_ppm: " << (radio.rate_offset_ppm ? QString::number(*radio.rate_offset_ppm, 'f', 2) : QStringLiteral("unknown")) << "\n";
+        out << "radio_losses: " << radio.losses << "\n";
+        out << "radio_lost_samples: " << radio.lost_samples << "\n";
+        out << "radio_lost_ms: " << QString::number(static_cast<double>(radio.lost_samples) * 1000.0 / runner_->source().sample_rate(), 'f', 3) << "\n";
+        out << "radio_losses_confirmed: " << radio.losses_confirmed << "\n";
+        // Clock-only shortfalls the stream's end came too soon after to judge (DeliveryClock::finish): not losses.
+        out << "radio_unjudged_at_end: " << radio.unjudged_at_end << " shortfalls, " << QString::number(radio.unjudged_at_end_ms, 'f', 3)
+            << " ms\n";
+        // The API's sample numbers (SampleNumbering), corroboration only, unverified (docs/decision-log.md, 2026-12-09): whether skips
+        // are filled (--radio-fill-gaps), the places they skipped and the samples skipped, the zeros put in for those up to 2 s if
+        // filling, the times they stepped back; whether they were ever trusted, and the blocks that did not follow on.
+        out << "radio_numbering: unverified, " << (radio.fills_gaps ? "filled" : "not filled") << "\n";
+        out << "radio_numbering_skips: " << radio.numbering_skips << "\n";
+        out << "radio_numbering_skipped_samples: " << radio.numbering_skipped_samples << "\n";
         out << "radio_filled_samples: " << radio.filled_samples << "\n";
-        out << "radio_renumberings: " << radio.renumberings << "\n";
+        out << "radio_numbering_steps_back: " << radio.numbering_steps_back << "\n";
         out << "radio_numbers_trusted: " << (radio.numbers_ever_trusted ? (radio.numbers_trusted ? "yes" : "not now") : "never") << "\n";
-        // on, off (the numbers never earned trust within kNumbersVerdictS: no gap can be found) or pending.
-        out << "radio_gap_detection: " << gap_detection(radio, runner_->source().sample_rate()) << "\n";
+        // on, off (the numbers never earned trust within kNumbersVerdictS: they confirm nothing) or pending.
+        out << "radio_numbering_check: " << numbering_check(radio, runner_->source().sample_rate()) << "\n";
         out << "radio_numbered_steps: " << radio.numbered_steps << "\n";
         out << "radio_unmatched_steps: " << radio.unmatched_steps << "\n";
-        // A line for each place found, the first kMaxReportedGaps: kind, the stream's time (s) and sample, the samples
-        // missing and their length (ms; "unknown" for a reset or a renumbering), filled or not, and its UTC.
+        // A line for each place found, the first kMaxReportedGaps, in stream order: kind (lost, numbering, numbering_back, reset), the
+        // stream's time (s) and sample (a loss's to within a second), the samples missing or skipped and their length (ms; "unknown"
+        // for a reset), filled or not, its UTC, and for a loss whether the numbers confirm it (1 or 0; "none" for the other kinds).
         const std::vector<RadioGap> gaps = runner_->source().radio()->radio_gaps();
         const int rate = runner_->source().sample_rate();
         for (std::size_t i = 0; i < gaps.size() && i < kMaxReportedGaps; ++i) {
             const RadioGap& g = gaps[i];
-            const bool known = g.gap.kind == StreamGap::Kind::Skipped;
+            const bool known = g.gap.kind != StreamGap::Kind::Reset;
+            const bool lost = g.gap.kind == StreamGap::Kind::Lost;
             out << "radio_gap: " << gap_kind_name(g.gap.kind) << " stream_s " << QString::number(g.stream_s, 'f', 6) << " sample "
                 << g.gap.at_sample << " samples " << (known ? QString::number(g.gap.samples) : QStringLiteral("unknown")) << " ms "
                 << (known ? QString::number(static_cast<double>(g.gap.samples) * 1000.0 / rate, 'f', 3) : QStringLiteral("unknown"))
                 << " filled " << (g.gap.filled ? 1 : 0) << " utc "
-                << (g.utc_unix_ms ? QString::fromStdString(utc_text(*g.utc_unix_ms)) : QStringLiteral("none")) << "\n";
+                << (g.utc_unix_ms ? QString::fromStdString(utc_text(*g.utc_unix_ms)) : QStringLiteral("none")) << " confirmed "
+                << (lost ? (g.gap.confirmed ? QStringLiteral("1") : QStringLiteral("0")) : QStringLiteral("none")) << "\n";
         }
         const std::uint64_t listed = std::min<std::uint64_t>(gaps.size(), kMaxReportedGaps);
-        const std::uint64_t found = radio.skips + radio.renumberings + radio.resets;
+        const std::uint64_t found = radio.losses + radio.numbering_skips + radio.numbering_steps_back + radio.resets;
         if (found > listed) out << "radio_gaps_not_listed: " << found - listed << "\n";
         // The API callback trace (--radio-trace): its file, the rows written and those it could not keep.
         if (const std::optional<RadioTraceStatus> trace = runner_->source().radio()->radio_trace_status()) {

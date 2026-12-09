@@ -3,8 +3,10 @@
 // environment picks the machine it pretends to be, when sdrplay_api_Open is called: "no-service", "no-device",
 // "old-version", "busy", "list-error" (GetDevices fails), "one-device" (FAKE0001 alone), "duo" (FAKE0002 is an RSPduo), or
 // anything else for two radios, FAKE0001 (an RSP1A) listed first and FAKE0002 (an RSPdx) second, that deliver samples in
-// blocks of 1 000, numbered (firstSampleNum) from 0 one by one; "unnumbered" numbers every block 0, and "gaps" follows a
-// script of skips, a wrap, a reset and a step back (gaps_script).
+// blocks of 1 000, numbered (firstSampleNum, modulo 2^28 as the real API's) from 0 one by one; "unnumbered" numbers every block 0,
+// "gaps" follows a script of skips, a wrap, a reset and a step back (gaps_script), and "clock-loss" skips its numbers by 48 000 at
+// block 2 400 and stops after 6 000 blocks, as fast as it can with a 1 ms pause every 64 blocks (the test's clock,
+// SdrplaySettings::clock_s, makes the loss).
 // fake_* are for the tests.
 #define _SDRPLAY_DLL_QUALIFIER __declspec(dllexport)
 #define WIN32_LEAN_AND_MEAN
@@ -63,21 +65,22 @@ void fill(sdrplay_api_DeviceT& device, const char* serial, unsigned char hardwar
 
 std::atomic<bool> held{false};  // fake_hold: Init starts the stream, but no block comes until it is let go
 
-// The "gaps" machine's script, in blocks of 1 000 samples from the stream's start: numbers that start 7 000 short of 2^32 (so
-// they wrap between blocks 6 and 7), skip 480 before block 20, restart at 0 with the reset flag at block 30, skip 400 000 (over
-// 2 s at 192 kHz) before block 40, and step back 5 000 at block 50. Each sample's I is its number's low 16 bits, so the samples
-// show where numbers were skipped. sdrplay_source_test.cpp follows the same script.
+// The "gaps" machine's script, in blocks of 1 000 samples from the stream's start: numbers that start 7 000 short of 2^28 (so
+// they wrap between blocks 6 and 7), skip 480 before block 200, restart at 0 with the reset flag at block 300, skip 400 000 (over
+// 2 s at 192 kHz) before block 500, and step back 5 000 at block 550: each after the 192 blocks SampleNumbering passes over at a
+// start and a reset. Each sample's I is its number's low 16 bits, so the samples show where numbers were skipped.
+// sdrplay_source_test.cpp follows the same script.
 struct Step {
     std::uint32_t first;
     bool reset;
 };
 Step gaps_script(unsigned int block, std::uint32_t next) {
     switch (block) {
-        case 0: return {0u - 7000u, true};
-        case 20: return {next + 480u, false};
-        case 30: return {0u, true};
-        case 40: return {next + 400000u, false};
-        case 50: return {next - 5000u, false};
+        case 0: return {(1u << 28) - 7000u, true};
+        case 200: return {next + 480u, false};
+        case 300: return {0u, true};
+        case 500: return {next + 400000u, false};
+        case 550: return {next - 5000u, false};
         default: return {next, false};
     }
 }
@@ -95,6 +98,10 @@ void stream_loop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
+        if (which == "clock-loss" && block >= 6000) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
         bool reset = block == 0;  // as the API: the first block's flag is set too
         if (which == "gaps") {
             const Step step = gaps_script(block, number);
@@ -105,13 +112,14 @@ void stream_loop() {
                 xq[i] = static_cast<short>(-xi[i]);
             }
         } else {
+            if (which == "clock-loss" && block == 2400) number += 48000u;
             for (unsigned int i = 0; i < kBlock; ++i) {
                 xi[i] = next++;
                 xq[i] = static_cast<short>(-xi[i]);
             }
         }
         // "unnumbered": firstSampleNum 0 in every block, numbers that count nothing.
-        params.firstSampleNum = which == "unnumbered" ? 0u : number;
+        params.firstSampleNum = which == "unnumbered" ? 0u : number & ((1u << 28) - 1u);
         params.numSamples = kBlock;
         // "gaps": the API's change flags, one each, for the callback trace (RadioTrace) to show.
         params.grChanged = which == "gaps" && block == 25 ? 1 : 0;
@@ -120,7 +128,12 @@ void stream_loop() {
         callbacks.StreamACbFn(xi.data(), xq.data(), &params, kBlock, reset ? 1 : 0, context);
         number += kBlock;
         ++block;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // A block a ms; "gaps" one every 10 ms (its script runs to block 550), "clock-loss" as fast as it can.
+        if (which == "clock-loss") {
+            if (block % 64 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } else if (which != "gaps" || block % 10 == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
 }
 

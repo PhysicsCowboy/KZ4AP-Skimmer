@@ -159,7 +159,7 @@ TEST(IqRecorder, CountsWhatItsRingCouldNotHold) {
     std::ifstream sidecar(gaps_sidecar_path(path));
     std::string line;
     ASSERT_TRUE(std::getline(sidecar, line));
-    EXPECT_EQ(line, "kind,file_sample,file_s,samples,ms,filled_samples,utc");
+    EXPECT_EQ(line, "kind,file_sample,file_s,samples,ms,filled_samples,utc,confirmed");
     std::uint64_t lost = 0, rows = 0;
     while (std::getline(sidecar, line)) {
         ASSERT_EQ(line.rfind("disk,", 0), 0u) << line;
@@ -187,18 +187,21 @@ TEST(IqRecorder, WritesTheFillerAndTheGapsSidecar) {
         EXPECT_EQ(recorder.status().gaps_path, gaps_sidecar_path(path));
         EXPECT_TRUE(std::filesystem::exists(gaps_sidecar_path(path))) << "written from the start, with no rows";
         recorder.push(xi.data(), xq.data(), 100);
-        recorder.note_gap(StreamGap{StreamGap::Kind::Skipped, 999999, 48, true}, utc);  // at_sample: the file's, 100
+        recorder.note_gap(StreamGap{StreamGap::Kind::Numbering, 999999, 48, true}, utc);  // at_sample: the file's, 100
         recorder.push_zeros(48);
         recorder.push(xi.data(), xq.data(), 100);
         recorder.note_gap(StreamGap{StreamGap::Kind::Reset, 0, 0, false}, std::nullopt);
         recorder.push(xi.data(), xq.data(), 10);
+        // A loss the clock check found late, 200 samples back: at the file's 58th sample, listed in the file's order.
+        recorder.note_gap_back(StreamGap{StreamGap::Kind::Lost, 0, 1920, false, true}, 200, utc);
+        recorder.note_gap_back(StreamGap{StreamGap::Kind::Lost, 0, 1920, false, false}, 1000, utc);  // before the file: none
         recorder.stop();
         const RecordingStatus status = recorder.status();
         EXPECT_EQ(status.samples, 258u);
         EXPECT_EQ(status.filled, 48u);
-        EXPECT_EQ(status.gaps, 2u);
+        EXPECT_EQ(status.gaps, 3u);
         recorder.note_gap(StreamGap{}, std::nullopt);  // nothing is recording any more
-        EXPECT_EQ(recorder.status().gaps, 2u);
+        EXPECT_EQ(recorder.status().gaps, 3u);
     }
     {
         WavIqReader reader(path);
@@ -212,12 +215,13 @@ TEST(IqRecorder, WritesTheFillerAndTheGapsSidecar) {
     std::ifstream sidecar(gaps_sidecar_path(path));
     std::vector<std::string> lines;
     for (std::string line; std::getline(sidecar, line);) lines.push_back(line);
-    ASSERT_EQ(lines.size(), 3u);
-    EXPECT_EQ(lines[0], "kind,file_sample,file_s,samples,ms,filled_samples,utc");
+    ASSERT_EQ(lines.size(), 4u);
+    EXPECT_EQ(lines[0], "kind,file_sample,file_s,samples,ms,filled_samples,utc,confirmed");
     // 100 / 192 000 s = 0.000521 s; 48 samples = 0.250 ms.
-    EXPECT_EQ(lines[1], "skipped,100,0.000521,48,0.250,48," + utc_text(utc));
-    EXPECT_EQ(lines[1].substr(lines[1].size() - 24), "2026-12-08T12:00:00.007Z");
-    EXPECT_EQ(lines[2], "reset,248,0.001292,,,0,");
+    EXPECT_EQ(lines[1], "lost,58,0.000302,1920,10.000,0," + utc_text(utc) + ",1");
+    EXPECT_EQ(lines[2], "numbering,100,0.000521,48,0.250,48," + utc_text(utc) + ",");
+    EXPECT_EQ(lines[2].substr(lines[2].size() - 25), "2026-12-08T12:00:00.007Z,");
+    EXPECT_EQ(lines[3], "reset,248,0.001292,,,0,,");
     sidecar.close();
     std::filesystem::remove(path);
     std::filesystem::remove(gaps_sidecar_path(path));
@@ -246,7 +250,7 @@ TEST(IqRecorder, AFillTheDiskCannotTakeCountsOnlyTheZerosWritten) {
     constexpr std::size_t kZeros = 4000000;
     IqRecorder recorder(1000);
     recorder.start(path);
-    recorder.note_gap(StreamGap{StreamGap::Kind::Skipped, 0, kZeros, true}, std::nullopt);
+    recorder.note_gap(StreamGap{StreamGap::Kind::Numbering, 0, kZeros, true}, std::nullopt);
     recorder.push_zeros(kZeros);
     recorder.stop();
     const RecordingStatus status = recorder.status();
@@ -255,7 +259,7 @@ TEST(IqRecorder, AFillTheDiskCannotTakeCountsOnlyTheZerosWritten) {
     EXPECT_EQ(status.samples, status.filled);
     const auto rows = sidecar_rows(path);
     ASSERT_GE(rows.size(), 2u);
-    EXPECT_EQ(rows[0][0], "skipped");
+    EXPECT_EQ(rows[0][0], "numbering");
     EXPECT_EQ(std::stoull(rows[0][3]), kZeros);
     EXPECT_EQ(std::stoull(rows[0][5]), status.filled) << "the zeros the disk took, not those asked for";
     std::uint64_t lost = 0;

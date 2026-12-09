@@ -5,6 +5,7 @@
 // KZ4AP_SDRPLAY_INCLUDE_DIR); without them, making a source says so.
 #pragma once
 
+#include "kz4ap/delivery_clock.hpp"
 #include "kz4ap/iq_recorder.hpp"
 #include "kz4ap/iq_ring.hpp"
 #include "kz4ap/iq_source.hpp"
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -51,11 +53,13 @@ struct SdrplaySettings {
     int lna_state = 0;              // the LNA's gain reduction state: 0 is the most gain
     // Fill a forward skip in the API's sample numbers (up to SampleNumbering::kMaxFillS) with exact zeros. Off by default: on the
     // first run on a real radio (2026-12-09, 32 min at 192 kHz) the numbers showed 22 skips, 5.07 s, while the samples received
-    // fell short of the wall clock by at most 0.66 s; the skips are reported, unverified, and stream time counts the samples
-    // received.
+    // fell short of the wall clock by at most 0.66 s. Losses are found by the clock check (DeliveryClock), the skips are reported as
+    // numbering, unverified, and stream time counts the samples received.
     bool fill_gaps = false;
     // A CSV trace of every stream callback and event (RadioTrace, radio_trace.hpp), or empty for none.
     std::filesystem::path trace_path;
+    // For tests: the clock the clock check reads at each block, s (DeliveryClock::on_block's t_s); empty for the performance counter.
+    std::function<double()> clock_s;
 };
 // Throws std::invalid_argument, saying what is out of range.
 void check_sdrplay_settings(const SdrplaySettings& settings);
@@ -91,8 +95,8 @@ public:
     // None until the first block with samples arrives; then the system clock's time of that block's first sample, stamped once
     // (LiveStart, live_start.hpp): late by the radio's and its driver's buffering, a few ms to a few tens of ms (a heuristic
     // estimate). Stream time counts the samples received (and, with SdrplaySettings::fill_gaps, the zeros
-    // filled for skips up to SampleNumbering::kMaxFillS); after a gap not filled (dropped_samples, a reset, a skip, a loss the
-    // numbers do not show) a character's UTC from it is early by the gap.
+    // filled for numbering skips up to SampleNumbering::kMaxFillS); after a gap not filled (dropped_samples, a reset, a loss) a
+    // character's UTC from it is early by the gap.
     std::optional<std::int64_t> start_unix_ms() const override { return start_.unix_ms(); }
     IqRead read(std::span<Sample> out, std::chrono::milliseconds timeout) override;
     void interrupt() override { interrupted_ = true; }
@@ -110,6 +114,7 @@ public:
     // The trace's file, rows written and rows lost, if tracing.
     std::optional<RadioTraceStatus> radio_trace_status() const override;
     std::vector<RadioGap> radio_gaps() const override;
+    void stop_stream() override;
 
     // The ring, at least this, s of stream: time for a loaded pipeline to catch up before samples are lost. Heuristic. SpscRing
     // rounds its capacity up to a power of two, so at each rate the radio offers (96, 192, 384, 768 kHz) it holds 2^k samples with
@@ -122,6 +127,9 @@ private:
     void on_samples(const short* xi, const short* xq, unsigned int count, std::optional<std::uint32_t> first_number, bool reset);
     // Puts `count` samples of exact zeros into the pipeline's ring and the recorder, for samples the API skipped.
     void fill(std::uint64_t count);
+    // A loss the clock check found: counted, listed in its place, noted in the recording and the trace.
+    void on_clock_loss(const ClockLoss& loss);
+    std::once_flag stopped_;  // stop_stream's, which the destructor calls too
     void on_overload(bool detected);
     void on_gain(double gain_db);
     void on_lost(const std::string& message);
@@ -136,13 +144,23 @@ private:
     IqRecorder recorder_;
     std::vector<Sample> convert_;  // the API thread's
     SampleNumbering numbering_;    // the API thread's
+    DeliveryClock clock_;          // the API thread's
     const bool fill_gaps_;         // SdrplaySettings::fill_gaps
+    const std::function<double()> clock_s_;  // SdrplaySettings::clock_s
     std::unique_ptr<RadioTrace> trace_;  // SdrplaySettings::trace_path's, or null; made before the stream starts
     std::atomic<std::uint64_t> received_{0};
     std::atomic<std::uint64_t> filled_{0};
+    std::atomic<std::uint64_t> losses_{0};
+    std::atomic<std::uint64_t> lost_samples_{0};
+    std::atomic<std::uint64_t> losses_confirmed_{0};
+    std::atomic<bool> clock_armed_{false};
+    std::atomic<double> rate_offset_ppm_{0.0};
+    std::atomic<bool> have_rate_offset_{false};
+    std::atomic<std::uint64_t> unjudged_at_end_{0};
+    std::atomic<double> unjudged_at_end_ms_{0.0};
     std::atomic<std::uint64_t> skips_{0};
     std::atomic<std::uint64_t> skipped_{0};
-    std::atomic<std::uint64_t> renumberings_{0};
+    std::atomic<std::uint64_t> steps_back_{0};
     std::atomic<bool> numbers_trusted_{false};
     std::atomic<bool> numbers_ever_trusted_{false};
     std::atomic<std::uint64_t> numbered_steps_{0};

@@ -74,6 +74,7 @@ add_library(kz4ap_engine_core OBJECT
   src/worker_pool.cpp
   src/iq_recorder.cpp
   src/radio_trace.cpp
+  src/delivery_clock.cpp
   src/sample_numbering.cpp
   src/sdrplay_source.cpp
   src/segmental/error_sign.cpp
@@ -160,6 +161,7 @@ add_executable(kz4ap_engine_tests
   tests/worker_pool_test.cpp
   tests/iq_recorder_test.cpp
   tests/radio_trace_test.cpp
+  tests/delivery_clock_test.cpp
   tests/sample_numbering_test.cpp
   tests/gap_fill_test.cpp
   tests/live_start_test.cpp
@@ -189,6 +191,16 @@ set_tests_properties(ReceiverAudioCpu.Measurement PROPERTIES ENVIRONMENT KZ4AP_M
 # the radio's stream"), printed. Labeled measurement (without KZ4AP_MEASUREMENT the test skips).
 add_test(NAME GapFill.Measurement COMMAND kz4ap_engine_tests --gtest_filter=GapFill.Measurement)
 set_tests_properties(GapFill.Measurement PROPERTIES ENVIRONMENT KZ4AP_MEASUREMENT=1 LABELS measurement)
+# The clock check replayed over the first radio trace (build/trace-1/trace.csv, git-ignored; KZ4AP_RADIO_TRACE for another), with
+# losses cut into it. Desktop only: registered only where the trace is (KZ4AP_RADIO_TRACE_CSV, by default the repository's
+# build/trace-1/trace.csv; a worktree has none unless pointed at it). Labeled measurement, so the default run leaves it out; with
+# KZ4AP_MEASUREMENT set, a missing trace fails the test. Results: build/trace-1-analysis/sc3-trace-replay.log (docs/decision-log.md).
+set(KZ4AP_RADIO_TRACE_CSV "${PROJECT_SOURCE_DIR}/build/trace-1/trace.csv" CACHE FILEPATH "a radio callback trace for DeliveryClock.TraceReplay")
+if(EXISTS "${KZ4AP_RADIO_TRACE_CSV}")
+  add_test(NAME DeliveryClock.TraceReplay COMMAND kz4ap_engine_tests --gtest_filter=DeliveryClock.TraceReplay)
+  set_tests_properties(DeliveryClock.TraceReplay PROPERTIES ENVIRONMENT
+                       "KZ4AP_MEASUREMENT=1;KZ4AP_RADIO_TRACE=${KZ4AP_RADIO_TRACE_CSV}" LABELS measurement)
+endif()
 
 # SdrplaySource against a stand-in for the API's library: where the API's headers are, on Windows, with no service or radio
 # needed.

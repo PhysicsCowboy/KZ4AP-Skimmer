@@ -7,9 +7,10 @@ namespace kz4ap {
 
 const char* gap_kind_name(StreamGap::Kind kind) {
     switch (kind) {
-        case StreamGap::Kind::Skipped: return "skipped";
+        case StreamGap::Kind::Lost: return "lost";
+        case StreamGap::Kind::Numbering: return "numbering";
+        case StreamGap::Kind::NumberingBack: return "numbering_back";
         case StreamGap::Kind::Reset: return "reset";
-        case StreamGap::Kind::Renumbered: return "renumbered";
         case StreamGap::Kind::Disk: return "disk";
     }
     return "?";
@@ -22,23 +23,25 @@ SampleNumbering::SampleNumbering(int sample_rate) {
 
 std::uint64_t SampleNumbering::on_block(std::uint32_t first, std::uint32_t count, bool reset, std::uint64_t at_sample) {
     event_.reset();
-    // Unsigned 32-bit arithmetic throughout: the numbers wrap at 2^32 (5 592 s at 768 kHz), and so does this.
+    constexpr std::uint32_t kMask = kModulus - 1;
     const std::uint32_t expected = next_;
-    next_ = first + count;
-    if (!have_) {
+    next_ = (first + count) & kMask;
+    if (!have_ || reset) {
+        // The stream's start, or a restart: take up the numbers, pass over the start-up transfers, and trust only what is earned
+        // after them. Whether the numbers restart at a reset the specification does not say.
+        if (have_) event_ = StreamGap{StreamGap::Kind::Reset, at_sample, 0, false, false};
         have_ = true;
-        return 0;
-    }
-    if (reset) {
-        // Whether the numbers restart at a reset the specification does not say: take up the new ones, and trust them only
-        // when they have earned it again.
         trusted_ = false;
         run_ = 0;
-        event_ = StreamGap{StreamGap::Kind::Reset, at_sample, 0, false};
+        ignore_left_ = kIgnoreBlocks - 1;  // this block is the first of them
+        return 0;
+    }
+    if (ignore_left_ > 0) {
+        --ignore_left_;
         return 0;
     }
     ++checked_;
-    const std::uint32_t step = first - expected;  // mod 2^32: how far this block starts past where the last one ended
+    const std::uint32_t step = (first - expected) & kMask;  // how far this block starts past where the last one ended, mod 2^28
     if (step == 0) {
         if (run_ < kTrustSteps) ++run_;  // saturates: no overflow on a stream of any length
         if (run_ >= kTrustSteps) trusted_ = ever_trusted_ = true;
@@ -46,15 +49,15 @@ std::uint64_t SampleNumbering::on_block(std::uint32_t first, std::uint32_t count
     }
     ++unmatched_;
     run_ = 0;
-    if (step >= 0x80000000u) {
-        // Backward, by 2^32 − step: no loss of samples gives that. The numbering broke.
-        if (trusted_) event_ = StreamGap{StreamGap::Kind::Renumbered, at_sample, 0, false};
+    if (step >= kModulus / 2) {
+        // Backward, by 2^28 − step: no loss of samples gives that.
+        if (trusted_) event_ = StreamGap{StreamGap::Kind::NumberingBack, at_sample, kModulus - step, false, false};
         trusted_ = false;
         return 0;
     }
     if (!trusted_) return 0;  // not believed: counted in steps_unmatched only
     const bool fill = step <= max_fill_;
-    event_ = StreamGap{StreamGap::Kind::Skipped, at_sample, step, fill};
+    event_ = StreamGap{StreamGap::Kind::Numbering, at_sample, step, fill, false};
     return fill ? step : 0;
 }
 
