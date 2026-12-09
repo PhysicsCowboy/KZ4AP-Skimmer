@@ -245,7 +245,7 @@ struct TimelineStep {
 };
 
 // A change is uncertain on its own unless it is larger than kStationMixS (0.75 s, heuristic: the largest change in a
-// clean spare-radio file in the version-2 register was 0.71 s, of either sign; which stations dominate a slot moves the
+// clean spare-radio file is 0.71 s at version 2, 0.73 s at 4, of either sign; which stations dominate a slot moves the
 // timeline that much) or a repeated run lies within one window (15 s) of its span. Uncertain changes still add up to
 // the net change; a damaged-window cut should include them.
 inline constexpr double kStationMixS = 0.75;

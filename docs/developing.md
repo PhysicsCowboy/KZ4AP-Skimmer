@@ -285,7 +285,7 @@ record step's stream time, else the `auxi` chunk. Codes are the file's
    The effective quantization step q_eff (codes): 2R + 1 over the codes
    occupied in [−R, R] of I, R = 1.5 × I's rms clamped to [8, 1 000] codes,
    when fewer than R are occupied (a file scaled up after quantization, as
-   N2GZ's +32 dB), else 1 (heuristic).
+   N2GZ's +32 dB re unity gain), else 1 (heuristic).
 2. **Noise floor.** Hann-windowed FFTs of N samples (the least power of 2
    with rate / N ≤ 50 Hz) every 10 ms; once a second the floor
    σ = √(median bin power / ln 2), codes rms per complex sample (derived: a
@@ -356,7 +356,24 @@ record step's stream time, else the `auxi` chunk. Codes are the file's
    gives adjacent windows, 15 s apart, and lies between their centers, give
    or take the few seconds within which a window centered near the loss reads
    either level; a change over several windows is one span, marked
-   *gradual*, with its total. Its **size** is the median dev of the windows
+   *gradual*, with its total. **Parts:** losses closer than about 5 windows
+   (75 s) fall in one detector run, which that fit would place as a single
+   step at the larger (the HDSDR file's 0.78, 5.33 and 0.73 s losses at
+   210–225, 270–285 and 300–315 s read as one at 270–285 s). So every pair
+   of adjacent windows (q − 1, q) near the run whose change, in the change's
+   direction, reaches the step threshold across both neighbors (the least of
+   dev[j] − dev[i] over i in {q − 2, q − 1} and j in {q, q + 1}, so a single
+   garbled window is not a part) is a part, and the span is widened to cover
+   them all; two or more parts are listed with their changes (that least
+   change across both neighbors, so a single window's scatter each). In
+   clean files station-mix swings of up to about 0.5 s that last two
+   windows make parts too, so spans there are wider than any loss would
+   need (a monotone fit did not separate them either; heuristic). A change
+   is marked *uncertain* unless it exceeds 0.75 s (heuristic: the largest
+   change in a clean spare-radio file is 0.73 s, 30 m 1529Z, of either sign,
+   from which stations dominate a slot) or a repeated run lies within 15 s
+   of its span; an uncertain change still counts in the sizes and should be
+   cut with the others. Its **size** is the median dev of the windows
    after it minus that of the windows before it, each side up to 300 s and
    never past a neighboring change, so changes less than 300 s apart are not
    counted twice: the sizes add up to the net change, less any drift between
@@ -379,12 +396,14 @@ stated):
 
 - *spliced* if any repeat is found;
 - *losing samples* if the net change is at most −max(0.3 s, 3 × the step
-  threshold); or if the fold period is 5 000 ppm or more short of 15 s and
-  either the net change is at most −0.3 s (the timeline agrees in sign) or
-  the loss is too fast for the timeline to see: a fold of F slots smears
-  the pattern by |e| × F × 15 s, and at 1.18 s or more (half the 2.36 s off
-  part of an FT8 slot, 15 − 12.64 s; the half is heuristic) the net change
-  is no longer a measure;
+  threshold); or if the fold period is 5 000 ppm or more short of 15 s
+  (e = period / 15 s − 1) and either the loss is too fast for the timeline
+  to see (tested first: a fold of F slots smears the pattern by
+  |e| × F × 15 s, and at 1.18 s or more, half the 2.36 s off part of an FT8
+  slot, 15 − 12.64 s, the half heuristic, the net change is no measure; the
+  evidence says so) or the timeline agrees in size: the net change is at
+  most −0.3 s and at least half (heuristic) the e × span that samples
+  missing evenly would lose over the timeline's span;
 - *unknown* if the net change is otherwise beyond ±max(0.3 s, the step
   threshold); if the fold period says a loss the timeline does not show (a
   false peak, from weak FT8 or another periodic signal, is the likelier
@@ -401,23 +420,29 @@ stated):
   of value v = (I, Q), p is the share of pairs of samples (k − 1, k) with
   sample k − 1 equal to v whose sample k equals v too, counted 1 s either
   side of the run (1 to 1.1 s for zero runs, which are counted in 0.1 s
-  blocks); E = N p^(L − 1), N the file's samples, is the expected number of
-  runs of at least L samples by chance (an upper bound on N (1 − p) p^(L − 1)
-  for independent samples; derived). The run counts if E < 0.01
-  (heuristic). p is conditioned on v because in a quiet file v is the
+  blocks); E = N p^(L − 1), N the file's samples, bounds the expected
+  number of runs of at least L samples by chance. Derivation: for a
+  first-order Markov chain a run of v starts where the chain enters v, at a
+  rate P(v) (1 − p) per sample, and lasts at least L samples with
+  probability p^(L − 1), so the expectation is N P(v) (1 − p) p^(L − 1)
+  (for independent samples, p = P(v): N (1 − p) p^L). E drops the factor
+  P(v) (1 − p) ≤ 1/4: it needs no estimate of P(v), holds for correlated
+  samples to first order, and errs toward calling a run chance. The run
+  counts if E < 0.01 (heuristic). p is conditioned on v because in a quiet file v is the
   commonest value: in white noise of 0.3 codes rms per component a sample
   equals its predecessor 68 % of the time over all values but 82 % after
   (0, 0). With no pair from v outside the run, p = 0 and the run counts.
   Other runs beside it would bias p: another dropout makes it near 1 (N2GZ's
   fills come in clusters with gaps of 3 to 29 ms, in a file where (0, 0) is
   otherwise rare), while leaving out a quiet file's chance runs makes it too
-  low (0.79 instead of 0.82 above). So p is estimated twice: first with every run of
-  16 samples or more left out, then with only the run itself and the runs
+  low (0.79 instead of 0.82 above). So p is estimated twice: first with
+  every run of 16 samples or more left out, then with only the run itself and the runs
   the first pass counted left out; the second gives E. p is a one-step
   (first-order) estimate: in band-limited audio, where neighboring samples
   are correlated, a run that has lasted may be likelier to go on than p
   says, so E may be low there (a known limitation). E and p are in
-  `NAME.code-runs.csv`;
+  `NAME.code-runs.csv`. A run that ends the file is a truncation (a writer
+  padding or repeating its last buffer): reported, not a dropout;
 - *clipping* is added when more than 10⁻⁵ of the codes are at full scale
   (heuristic: about 4 clipped codes a second at 192 kHz, single impulses
   below it; the gain tests' 1 and 4 clipped codes are 2.6 × 10⁻⁷ and
@@ -435,19 +460,43 @@ period off by 300 ppm or more is noted, not judged.
 **Output** in `--out`: `NAME.check.csv` (one row: verdict, evidence and the
 numbers, including `cpu_s`; `options`, every option given that can change a
 result; `checked_by`, the tool's version), `NAME.runs.csv` (each repeat:
-start, end, lag, gain dB re unity, phase, residual and signal codes rms),
-`NAME.timeline.csv` and `NAME.steps.csv` (both folds), `NAME.code-runs.csv`
-(zero and frozen runs: start, length, `p_equal`, `chance_expected` and
-`dropout`, 1 if the run counts). Every dB column names its reference:
-`contrast_dB_re_off`, `ft8_period_contrast_dB_re_p5`,
-`ft8_fold_contrast_dB_re_p5`, `repeat_margin_dB_re_accept`. `--inject K SEED`
+start, end, lag, `gain_dB_re_unity`, phase, residual and signal codes rms),
+`NAME.timeline.csv` and `NAME.steps.csv` (both folds; each change's
+`parts`, `from-to:change` joined by `/`, and `uncertain`),
+`NAME.code-runs.csv` (zero and frozen runs: start, length, `p_equal`,
+`chance_expected`, `ends_file` and `dropout`, 1 if the run counts). Every
+dB column names its reference: `contrast_dB_re_off`,
+`ft8_period_contrast_dB_re_p5`, `ft8_fold_contrast_dB_re_p5`,
+`repeat_margin_dB_re_accept`, `gain_dB_re_unity`. `--inject K SEED`
 adds K random copies to the samples in memory as a positive control and
 writes `NAME.inject.csv`. In the register, a row checked by the tool takes
 its numbers from `NAME.check.csv` (`dropout_runs` and `options` among them)
 and its `checked_by` adds the commit; its
 `ft8_steps` are the changes of the 2-slot timeline
-(`from-to s[ gradual]:size s+-error s`). Not ported from the audit: the JT65
+(`from-to s[ gradual]:size s+-error s[ parts from-to:change/…][ uncertain]`,
+`;` between changes): the damaged windows are these spans, every change
+listed, the uncertain ones marked. Not ported from the audit: the JT65
 timeline, the per-second level table and the near-miss list.
+
+Known limitations, not fixed:
+
+- The unwrapped timeline's anchor is not rounded to a multiple of 15 s:
+  when its first five windows straddle ±7.5 s, every dev of that timeline
+  shifts by up to the windows' scatter (the net change does not).
+- Without a start UTC, the reference phase is a linear median of circular
+  phases (clustered at 14.9 and 0.1 s it can read 7.5 s); every FT8 row in
+  the register has a start UTC.
+- `ft8_slope_with_steps_ppm` splits its stretches at the detector's place
+  `t_s`, not at the fitted span, and windows inside spans bias it; use
+  `from_s` and `to_s` for places.
+- Cost in a pathological quiet file: each frozen run scans 2 s of samples
+  and each run's estimate loops over its neighbors; a quiet hour at 192 kHz
+  with a DC offset could hold millions of chance runs (about 10¹² steps).
+  No recording is near this (K3 has 19 runs).
+- On Windows, a file another program holds open for writing (a recorder
+  still running) cannot be mapped, and the tool falls back to copying it
+  into memory (2.8 GB an hour at 192 kHz), shown only on the last stdout
+  line.
 
 ## Named suites
 
