@@ -14,8 +14,7 @@ Evaluated: 2026-09-27
   "catalyst-cloud-connector" bot). [fact] The repository is heavily
   agent-driven: `CLAUDE.md`, `AGENTS.md`, `docs/superpowers/plans/*`, and CI
   workflows that wait for Codex review (`wait-for-codex.yml`). [fact] The
-  docs are voluminous and very detailed, and parts read as
-  machine-written. [inference]
+  docs are extensive and very detailed. [inference]
 - **License:** the GitHub API reports Apache-2.0, but the workspace manifest
   says `license = "MIT OR Apache-2.0"` ([Cargo.toml](https://github.com/HagaleTechnologies/manta/blob/main/Cargo.toml)) and both
   `LICENSE-APACHE` and `LICENSE-MIT` are present. [fact] Dual-licensed at the
@@ -40,12 +39,12 @@ Evaluated: 2026-09-27
   numbered; roughly 100+ commits in about 11 weeks; recent commits are CI
   plumbing, not DSP. [fact] 0 stars, 0 forks. [fact]
 - **Maturity:** version 0.1.0, pre-1.0, **no GitHub releases and no tags**
-  despite the README's "download a prebuilt binary" text. [fact] Extensive
+  yet, while the README mentions downloading a prebuilt binary. [fact] Extensive
   tests: golden-vector tests (v1..v17, VR), property tests, CPU-budget
   criterion benches, determinism tests, telnet/JSON/uplink acceptance tests;
   `ci-full.yml` passing on `main` as of 2026-09-21. [fact] The README states
   the default (`legacy`) decoder loses copy under HF fading and the new
-  `hsmm` engine failed its own recall gate (see section 4). [fact] RBN
+  `hsmm` engine did not pass its own recall gate (see section 4). [fact] RBN
   uplink unverified, dry-run by default. [fact]
 
 ## 2. What it does
@@ -104,7 +103,8 @@ Stage-by-stage observations:
   stated channel bandwidth]. The cost is fixed 94 Hz frequency quantization
   and the loss for a signal between channels (−6 dB at the edge in each
   channel; the decoder uses only one). KZ4AP's DS option 1 (re-center, then
-  a dit-matched filter a few tens of Hz wide) would beat both [inference].
+  a dit-matched filter a few tens of Hz wide) would be expected to do better
+  than both [inference].
 - manta's `hsmm` sums per-hop LLRs at 375 S/s from a channel whose noise
   correlation time is about 1/82 Hz ≈ 12 ms ≈ 4.6 hops, and does not
   decimate or rescale; this is exactly the overcounting caveat in DS option
@@ -126,7 +126,7 @@ Stage-by-stage observations:
   from `coppa`; SNR defined as signal over noise in **2500 Hz** by the
   generator, e.g. V1 = 20 WPM at +20 dB re 2500 Hz, equivalent to +27 dB re
   500 Hz): pass/fail criteria on exact text and "0 bogus callsigns", not a
-  CER sweep. The README says the legacy engine fails some fading vectors
+  CER sweep. The README says the legacy engine does not pass some fading vectors
   (issues #25, #28); `hsmm` passes only 3 of 9 "real-conditions" VR tests
   and a minority of V tests, with three VR vectors decoding to nothing and
   V8w (a strong pileup) decoding 0/34 signals
@@ -195,7 +195,7 @@ Most instructive, in order:
    edges, not samples), per-token speed, seeding at several speeds, a merge
    key of (node, phase, quantized u), consensus-prefix commit, and a
    margin-based confidence. It is a concrete, tested design to start from,
-   and its measured failures (collapse on fast clean signals, element/gap
+   and its measured problem cases (collapse on fast clean signals, element/gap
    misclassification, fading) are a list of what to test first
    [inference]. KZ4AP should differ where DS already says so: Rician LLR
    decimated to the filter's correlation time, a pre-detection matched
@@ -203,7 +203,7 @@ Most instructive, in order:
 2. **Measurement discipline:** the oracle (decode a window around each
    RBN-spotted station in a real IQ recording, score as_word/framed) is a
    cheap real-signal benchmark that isolates the decoder from the detector;
-   KZ4AP has no equivalent yet [inference]. The recall research's critique
+   KZ4AP has no equivalent yet [inference]. The recall research's analysis
    of RBN scoring (no time matching, mismatched counting units, a union of
    receivers as truth) should be adopted before KZ4AP scores against RBN
    ([decoder-recall-research.md](https://github.com/HagaleTechnologies/manta/blob/main/docs/DECISIONS/2026-09-09-decoder-recall-research.md),
@@ -229,7 +229,7 @@ Most instructive, in order:
    [SOURCES.md](https://github.com/HagaleTechnologies/manta/blob/main/crates/manta-spot/data/SOURCES.md)
    for the data files' own terms): a ready spec for KZ4AP's deferred
    callsign matching [inference]. The BEACON-exemption false spots (29
-   garbage spots in one overnight run) are a cautionary example [fact].
+   in one overnight run) are an instructive example [fact].
 7. **SoapySDR RSP1B notes:** AGC must be disabled before setting gain, and
    SoapySDRPlay3 rejects overall gain 46–48 dB on the RSP1B while the named
    IFGR/RFGR elements work
@@ -262,15 +262,15 @@ would not replace KZ4AP Skimmer's engine for this purpose [inference].
 
 **Merge or fork for RBN spotting (later):** manta already has what an RBN
 node needs around the decoder (validation, cluster protocol, uplink,
-dedupe, packaging), and its decoder is its stated weak point (`hsmm`
-doubles legacy but fails its own gate; a live detection gap on the RSP1B)
-[fact]. The natural combination is therefore **KZ4AP's decoder inside
-manta's spotting shell**, provided KZ4AP's decoder measurably wins on
-manta's own oracle and golden vectors [inference]. Obstacles: language
+dedupe, packaging), and its decoder is the part its own documents mark for
+improvement (`hsmm` doubles legacy but does not pass its own gate; a live
+detection gap on the RSP1B) [fact]. The natural combination is therefore
+**KZ4AP's decoder inside manta's spotting shell**, provided KZ4AP's decoder
+measurably scores higher on manta's own oracle and golden vectors [inference]. Obstacles: language
 (Rust vs C++20: FFI or a port); channel format (375 S/s magnitude from a
 94 Hz PFB channel vs 1500 S/s complex from a ±150 Hz channel); and license
 direction: contributing upstream means releasing the decoder under
 MIT/Apache, which the owner can do for his own code, while a GPL-3.0 fork
-of manta is permitted but diverges from upstream [inference]. manta is an
-11-week-old, one-developer, agent-driven project with no releases, so
-upstream longevity is unproven [inference].
+of manta is permitted but diverges from upstream [inference]. manta is 11
+weeks old, with one developer, agent-driven development and no releases
+yet, so its long-term course is not yet known [inference].

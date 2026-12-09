@@ -11,7 +11,7 @@ i.e., print pagination of the blog page, not a paginated original document).
 The post itself is short (a few paragraphs); most of the document is the
 9-comment reader thread plus blog sidebar/navigation chrome.
 
-This is a hobbyist blog post, not a technical paper: no methodology section,
+This is an informal blog post, not a technical paper: no methodology section,
 no quantitative metric, no data availability. It is included in the project's
 source set as informal, secondhand evidence about CW Skimmer's and MRP40's
 real-world behavior, and is treated accordingly (all findings below are
@@ -61,7 +61,7 @@ real-world behavior, and is treated accordingly (all findings below are
   to the signal if you didn't click exactly on the trace." By contrast, "CW
   Skimmer seemed more fussy and didn't decode a signal unless you got it
   spot-on."
-- G4ILO's own explanation for that fussiness [his inference, not a tested
+- G4ILO's own explanation for that tuning sensitivity [his inference, not a tested
   claim]: "This is perhaps understandable given that Skimmer is intended to
   be able to distinguish between multiple signals in a pile-up."
 - Overall verdict: CW Skimmer is the better program "if you want to decode
@@ -82,15 +82,15 @@ real-world behavior, and is treated accordingly (all findings below are
   user-review scores: MRP40 3.9/5, CW Skimmer 4.4/5, and quotes a reviewer
   "ON6KE" via eHam calling Skimmer "a great help during contests." His
   specific complaints about MRP40: (1) no simultaneous decoding — Skimmer
-  does "100's," MRP40 "just 1"; (2) MRP40's decode quality is inferior to
-  Skimmer's; (3) MRP40 requires manually setting a level on the
-  "oscillogram"; (4) MRP40's text formatting is dated; (5) MRP40 has
-  fixed-size windows. He adds that CW Skimmer is "highly over priced" but he
+  does "100's," MRP40 "just 1"; (2) he finds MRP40's decode quality lower
+  than Skimmer's; (3) MRP40 requires manually setting a level on the
+  "oscillogram"; (4) MRP40's text formatting is older in style; (5) MRP40 has
+  fixed-size windows. He adds a remark on CW Skimmer's price and says he
   doesn't regret buying it. [p. 1–2]
 - **Paul Stam PC4T** (second, later comment): elaborates that in his
-  opinion CW Skimmer is "especially" better "for weak signals, that's where
-  MRP40 fails (in my opinion). But good for a second place." He also states
-  DM780's and fldigi's CW decoders are "lousy," calls the human brain/ear the
+  opinion CW Skimmer is "especially" better "for weak signals," with MRP40
+  "good for a second place." He also rates DM780's and fldigi's CW decoders
+  low, calls the human brain/ear the
   best CW decoder, and says he will "never rely only on a CW decoder." **This
   weak-signal claim is Paul Stam PC4T's opinion in a comment, not a finding
   or claim by G4ILO.** [p. 2]
@@ -125,12 +125,12 @@ and `...\hobbyist_decoders.md` for every G4ILO/MRP40 reference.
   **CORRECTED.** The word-spacing and lag claims are CONFIRMED as G4ILO's own
   findings [fact, p. 1]. The weak-signal claim is **misattributed**: G4ILO's
   post says nothing about weak-signal performance. That claim — "CW Skimmer
-  is better, especially for weak signals, that's where MRP40 fails" — belongs
+  is better, especially for weak signals" — belongs
   to commenter **Paul Stam PC4T**, who is disagreeing with G4ILO, not
   supporting his review. Corrected statement: G4ILO found MRP40 more
   accurate overall, with better word spacing and less lag than CW Skimmer,
   plus useful AFC; commenter Paul Stam PC4T disagreed and separately
-  reported (his own unsubstantiated opinion, not tested by G4ILO) that CW
+  reported (his own opinion, without measurements, not tested by G4ILO) that CW
   Skimmer performs better on weak signals. The note can now drop "unverified,
   page did not load" — the page has been read directly.
 
@@ -140,7 +140,7 @@ and `...\hobbyist_decoders.md` for every G4ILO/MRP40 reference.
   **CORRECTED**, same issue as above: G4ILO did not say Skimmer is excellent
   on weak signals. Corrected statement: G4ILO reported CW Skimmer ran words
   together and inserted mid-word spaces, was laggier than MRP40, and was
-  "fussy" about tuning accuracy compared with MRP40's AFC (word-spacing/lag
+  more sensitive to tuning accuracy than MRP40 with its AFC (word-spacing/lag
   claim CONFIRMED); a commenter, not G4ILO, offered the weak-signal opinion,
   favoring Skimmer there. The "unverified, page did not load" caveat can be
   removed — the page has now been read directly (see notes above).
@@ -157,9 +157,9 @@ and `...\hobbyist_decoders.md` for every G4ILO/MRP40 reference.
 No change. This is an informal, off-air, un-instrumented, two-program
 side-by-side listening comparison with no stated speeds, SNRs, or error
 counts, and its most specific claims (word-running-together, mid-word
-spurious spaces, lag, fussiness about exact tuning) are anecdotal but
+spurious spaces, lag, sensitivity to exact tuning) are anecdotal but
 consistent with — and add no new quantitative information beyond — what the
-project's decoder survey already documents about CW Skimmer's timing-rigid
+project's decoder survey already documents about CW Skimmer's timing-dependent
 segmentation and the RBN's own guidance to senders about needing steady
 speed/weighting/spacing (`cw_skimmer.md` §5; `decoder-survey.md` line 80).
 The one correction of substance is attribution, not fact: the "excels on weak

@@ -1,5 +1,7 @@
 # Neural-network approaches to automatic Morse (CW) decoding, 2015–2026
 
+[2026-12-09: some passages below were reworded for tone at the owner's request (`docs/decision-log.md`, `tone-1`); no fact, number or source changed.]
+
 Research date: 2026-09-26. Every claim is labeled **[documented fact]** (stated in the primary source cited), **[secondhand]** (reported by a third party or a search-engine summary of a source I could not open), or **[inference]** (my own reasoning from the cited facts). Measurements I made myself are labeled **[measured here]**, with the method given.
 
 Target system for the inferences: per-station complex baseband at 1500 sample/s, band-limited to about ±150 Hz, with hundreds of stations at once on a desktop CPU or Raspberry Pi.
@@ -51,7 +53,7 @@ Almost every neural Morse decoder since 2015 uses the same design borrowed from 
 - **2026-04 to 2026-09: sderhy/morseformer** (v0.6.4, Apache-2.0) [documented fact] — [morseformer README](https://github.com/sderhy/morseformer).
   - Pipeline: DSP front end (complex bandpass filter at the carrier) → 8-layer Conformer (d=144, rotary position embeddings, 4× time subsampling, about 3.9M parameters) → dual CTC and RNN-T heads (the RNN-T head is about 0.2M parameters) → optional character 3-gram language model (482 KB) that re-splits run-together words. [Corrected 2026-09-27: the front end is a real 4th-order Butterworth band-pass (600 ± 100 Hz, zero-phase) on 8000 samples/s audio, then a Hilbert envelope, log, 500 frames/s and a per-window z-score, not a complex band-pass. Total parameters are 4,128,802 as measured from the checkpoint: about 3.9M is the encoder plus CTC head alone, and the RNN-T prediction and joint networks add about 0.22M. The shipped decode path is greedy RNN-T. The 3-gram word splitter runs only in the offline "prose" preset — see ../../morseformer-notes.md §2]
   - A 4.8M-parameter GPT-style language model exists but is off by default because "it hurt amateur jargon."
-  - The README claims that, as of April 2026, no transformer-based CW decoder had been published. That is contradicted by e04's attention-based model (released 2026-06, possibly earlier in the web app), so treat the claim as dated [inference].
+  - The README states that, as of April 2026, no transformer-based CW decoder had been published. That statement is contradicted by e04's attention-based model (released 2026-06, possibly earlier in the web app), so treat it as dated [inference].
 - The VE3NEA Morse Expert Android app uses "the same algorithms as used in CW Skimmer." There is no sign of a neural network in it [documented fact] — [Morse Expert](https://ve3nea.github.io/MorseExpert/).
 
 **Input representations seen**
@@ -178,7 +180,7 @@ e04 reports near-zero CER down to −6 dB (average power in 2500 Hz, AWGN). SNR 
 | Hand key, 12 WPM, Doppler 3 Hz | 0.933 / 0.695 | 0.775 / 0.386 | 0.764 / 0.208 | 0.781 / 0.169 | 0.868 / 0.128 | 0.952 / 0.125 |
 | Paddle, 12 WPM, Doppler 0.1 Hz | 0.352 / 0.445 | 0.129 / 0.184 | 0.050 / 0.081 | 0.032 / 0.052 | 0.016 / 0.027 | 0.017 / 0.027 |
 
-- At −16 and −12 dB, both decoders are at about 0.74–0.93 CER, i.e. essentially failing.
+- At −16 and −12 dB, both decoders are at about 0.74–0.93 CER, i.e. little usable copy.
 - The same repo computes a theoretical lower-bound CER for on/off keying in AWGN and in Rayleigh fading (Rician versus Rayleigh amplitude distributions, with a CER derived from BER using Morse code lengths and on-air character statistics) — `error_rate.ipynb` [documented fact].
 
 **e04 DeepCW (README, 2026)** [documented fact] — [e04/web-deep-cw-decoder](https://github.com/e04/web-deep-cw-decoder)
@@ -192,7 +194,7 @@ e04 reports near-zero CER down to −6 dB (average power in 2500 Hz, AWGN). SNR 
   - The specific WPM values appear only in a heatmap image, not in the text.
 - Real-clip comparison against CW Skimmer, fldigi and ggmorse (all at their latest versions as of 2026-06-03, three YouTube QSO shorts):
   - DeepCW's transcripts had the fewest character errors, with its main faults being run-together words.
-  - CW Skimmer showed character substitutions and deletions, some duplicate decodes and "TTTK"-style garbage.
+  - CW Skimmer showed character substitutions and deletions, some duplicate decodes and "TTTK"-style spurious characters.
   - fldigi and ggmorse were worse.
   - This is a small, uncontrolled sample and the author explicitly disclaims it as a general ranking.
 

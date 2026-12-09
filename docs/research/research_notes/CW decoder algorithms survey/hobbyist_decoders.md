@@ -1,5 +1,7 @@
 # Hobbyist and Open-Source CW (Morse) Decoder Algorithms
 
+[2026-12-09: some passages below were reworded for tone at the owner's request (`docs/decision-log.md`, `tone-1`); no fact, number or source changed.]
+
 Labels used on every claim: **[documented fact]** = stated in the project's own source code, README, or author's blog; **[secondhand]** = reported by a third party (reviewer, search summary, aggregator); **[inference]** = my reasoning from cited material.
 
 Caveat on SNR numbers: the sources below define SNR in different noise bandwidths (2 kHz, 2.5 kHz, 3 kHz), so their dB figures are not directly comparable without adjustment (see Inferences in section 4).
@@ -80,7 +82,7 @@ AG1LE progressed through (a) matched filter + SOM for fldigi (2012), (b) a simpl
 ## 3. Other notable decoders (brief)
 
 ### Takeaway
-Most hobbyist decoders (CwGet, MRP40, Arduino/Goertzel, simple Python tools) are threshold-plus-timing designs with proprietary or undocumented details; the interesting algorithmic outliers are RSCW (maximum-likelihood sequence search for machine-timed code), ggmorse (brute-force search over speed and threshold with a timing-fit cost), and recent deep-learning decoders, of which DeepCW (e04) publishes the strongest numeric claims (under 1.5% CER at -8 dB, under 8% at -10 dB in a 2.5 kHz bandwidth).
+Most hobbyist decoders (CwGet, MRP40, Arduino/Goertzel, simple Python tools) are threshold-plus-timing designs with proprietary or undocumented details; the interesting algorithmic outliers are RSCW (maximum-likelihood sequence search for machine-timed code), ggmorse (brute-force search over speed and threshold with a timing-fit cost), and recent deep-learning decoders, of which DeepCW (e04) publishes the strongest numbers (under 1.5% CER at -8 dB, under 8% at -10 dB in a 2.5 kHz bandwidth).
 
 ### Cited Findings
 **CW Skimmer (for reference; closed source)**
@@ -98,8 +100,8 @@ Most hobbyist decoders (CwGet, MRP40, Arduino/Goertzel, simple Python tools) are
 
 **MRP40 (commercial, closed)**
 - [documented fact] Claims decoding to 60 WPM, automatic speed recognition, AGC, AFC tracking of drifting signals ("Smart AFC"), automatic spacing correction of run-together words, "very good decoding of weak, noisy and fading signals," and "almost 100% copy" in contest conditions; no algorithm description. — [MRP40 home page](http://www.polar-electric.com/Morse/MRP40-EN/)
-- [secondhand] Built-in filter described as about 30 Hz, adapted to speed; has a selectable weak-signal mode; reported to beat CwGet, MixW, and CWDecoderXP on weak signals. — [search summary of MRP40 pages/DXZone](https://www.dxzone.com/dx6642/mrp40-morse-decoder.html); [MRP40 Tips](https://www.polar-electric.com/Morse/MRP40-EN/tips.html)
-- [secondhand] VE9KK found MRP40 strong near the noise floor, but it prints random characters on static; the free "CW Decoder Logic" (LY3H) had poor weak-signal copy and "hunted" for other signals between letters at slow speeds. He notes decoders print exactly what a poor fist sends. — [AmateurRadio.com, VE9KK](https://www.amateurradio.com/comparing-two-cw-decoding-programs/)
+- [secondhand] Built-in filter described as about 30 Hz, adapted to speed; has a selectable weak-signal mode; reported to decode weak signals better than CwGet, MixW, and CWDecoderXP. — [search summary of MRP40 pages/DXZone](https://www.dxzone.com/dx6642/mrp40-morse-decoder.html); [MRP40 Tips](https://www.polar-electric.com/Morse/MRP40-EN/tips.html)
+- [secondhand] VE9KK found MRP40 strong near the noise floor, but it prints random characters on static; the free "CW Decoder Logic" (LY3H) copied weak signals less well in his test and "hunted" for other signals between letters at slow speeds. He notes decoders print exactly what an irregular fist sends. — [AmateurRadio.com, VE9KK](https://www.amateurradio.com/comparing-two-cw-decoding-programs/)
 
 **CwGet (DXSoft, closed)**
 - [documented fact] Selectable FIR or IIR filters (FIR better but costlier), automatic speed detection with a speed-lock button, an adjustable or automatic ("AutoThr") detection threshold, a burst filter that drops short noise pulses, AFC, squelch; unrecognized dit/dah sequences (often run-together characters from poor spacing) are shown in curly brackets. — [CwGet product page](https://www.dxsoft.com/en/products/cwget/)

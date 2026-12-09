@@ -85,7 +85,7 @@ All of the following is [fact] from [morse.py L35–97](https://github.com/pd0wm
   | 1 | +24.0 dB | +37.8 dB |
   | 0 | noiseless | — |
 
-  Because n is uniform, about 87% of training samples have S₅₀₀ < +10 dB, but **none are below +1.0 dB**. The survey places the real competition between decoders at S₅₀₀ ≈ 0 dB and below, so the shipped model has never seen the regime that matters [inference]. At large a with large n, the ±1 clip bites. The peak is about 0.75 plus noise with σ·a up to 0.66, which adds a nonlinearity that slightly lowers the effective SNR [inference].
+  Because n is uniform, about 87% of training samples have S₅₀₀ < +10 dB, but **none are below +1.0 dB**. The survey places the regime where decoders differ at S₅₀₀ ≈ 0 dB and below, so the shipped model has never seen the regime that matters [inference]. At large a with large n, the ±1 clip bites. The peak is about 0.75 plus noise with σ·a up to 0.66, which adds a nonlinearity that slightly lowers the effective SNR [inference].
 
 - **Training volume:** each "epoch" is 2,048 freshly generated samples in batches of 64. The shipped checkpoint is epoch 1,750, or about 3.6 million samples [inference: arithmetic]. The README says the network "will converge after a few thousand epochs" [fact].
 
@@ -109,14 +109,14 @@ All of the following is [fact] from [morse.py L35–97](https://github.com/pd0wm
 
 ## 2. bg4xsd/cwlab
 
-**Summary.** "CW Lab" is a lightly modified copy of pd0wm/nn-morse. The network is unchanged; the character set grows to 59 symbols, with prosigns, and the generator timing changes slightly. It ships four retrained checkpoints and a few recorded WAV files, with no quantitative evaluation. It is MIT licensed. It is **not related** to lucpaysan/CW-LAB.
+**Summary.** "CW Lab" is a lightly modified version of pd0wm/nn-morse. The network is unchanged; the character set grows to 59 symbols, with prosigns, and the generator timing changes slightly. It ships four retrained checkpoints and a few recorded WAV files, with no quantitative evaluation. It is MIT licensed. It is **not related** to lucpaysan/CW-LAB.
 
 ### Identity and status
 
 - **Author:** "Dr. Cat Lu / BFcat," callsign BG4XSD, of Nanjing, Jiangsu, China. The GitHub profile bio reads "nonlinear time series analysis and complex system"; the author's file headers give the contact bfcat@live.cn [fact: profile and file headers]. Some commits are authored as `bfcatlu` [fact].
 - **License:** MIT (SPDX `MIT`), "Copyright (c) 2022 BG4XSD" ([LICENSE](https://github.com/bg4xsd/cwlab/blob/664ac052d1b7fe1a989861f972a6b833d65c7d2d/LICENSE)) [fact]. It is GPL-3.0-compatible [inference]. The files derived from nn-morse do not reproduce pd0wm's copyright notice [fact: file headers credit only BFcat]. Any reuse should carry both MIT notices [inference].
 - **Dates:** created 2022-12-10. The first commit in the history is dated 2022-12-04, before creation, presumably a local history pushed later. There are 86 commits; the last commit and push were on 2023-01-30 [fact: API].
-- **Maintenance:** abandoned since January 2023 [inference]. The README's plans, "realtime audio input … realtime text message," and a MATLAB path were never implemented. `decoder_realtime()` is a `print("TODO")` stub ([test_audio.py L42–43](https://github.com/bg4xsd/cwlab/blob/664ac052d1b7fe1a989861f972a6b833d65c7d2d/morse_decoder/test_audio.py#L42-L43)) [fact].
+- **Maintenance:** inactive since January 2023 [inference]. The README's plans, "realtime audio input … realtime text message," and a MATLAB path are not implemented in the repository. `decoder_realtime()` is a `print("TODO")` stub ([test_audio.py L42–43](https://github.com/bg4xsd/cwlab/blob/664ac052d1b7fe1a989861f972a6b833d65c7d2d/morse_decoder/test_audio.py#L42-L43)) [fact].
 - **Popularity:** 1 star, 0 forks [fact].
 - **Related repositories by the same author:** `bg4xsd/deep_decoder` (MIT, created and last pushed 2023-07-03) holds only an environment README and a `morseNet.ipynb` notebook; its contents were not reviewed in this check. The author also keeps forks of nn-morse and morse-dataset [fact: API].
 
@@ -136,7 +136,7 @@ All of the following is [fact] from [morse.py L35–97](https://github.com/pd0wm
 All of these are [fact] from [morse.py](https://github.com/bg4xsd/cwlab/blob/664ac052d1b7fe1a989861f972a6b833d65c7d2d/morse_decoder/morse.py) and the training script, unless labeled otherwise.
 
 - **Alphabet:** 58 dictionary keys plus space, giving 59 symbols and 60 network outputs with the CTC blank. The additions include `' ! / ( ) & : ; - _ " @ $` and prosign stand-ins `#` = BK, `%` = CL, `^` = BT and `*` = SK ([L60–86](https://github.com/bg4xsd/cwlab/blob/664ac052d1b7fe1a989861f972a6b833d65c7d2d/morse_decoder/morse.py#L60-L86)).
-- **Label bugs in that alphabet** [fact for the code; inference for the consequence]:
+- **Duplicate codes in that alphabet** [fact for the code; inference for the consequence]:
   - `'='` and `'^'` are both `-...-`, so BT gets two labels.
   - `'$'` is defined twice. The second definition, `...-.-`, wins, which makes `$` identical to `*` (SK).
 
@@ -147,7 +147,7 @@ All of these are [fact] from [morse.py](https://github.com/bg4xsd/cwlab/blob/664
 - **Text length:** configurable. The author trained on lengths 10–19. The script mentions 1–9 characters for short real-audio buffers.
 - **Unchanged:** noise model, amplitude range, pitch range of 100–949 Hz, speed range of 10–39 WPM, and rectangular keying. **S₅₀₀ therefore spans the same +1.0 to +24 dB, plus noiseless, as nn-morse**, and there is still no fading, QRM or chirp [inference: the same arithmetic as §1].
 - **Parameters:** 740,395 + 17 × 257 = **744,764**. The checkpoints' 2,982,327 bytes are consistent with that [inference: arithmetic]. Inference cost is about 737,000 MAC per frame × 57.1 frames/s ≈ **42 million MAC/s per channel** [inference].
-- **Training script defects** [fact]:
+- **Training script details** [fact]:
   - [train_tensorboard.py L121](https://github.com/bg4xsd/cwlab/blob/664ac052d1b7fe1a989861f972a6b833d65c7d2d/morse_decoder/train_tensorboard.py#L121) sets `myConfig = myConfigFix`. That overrides every command-line argument with a 10-epoch debug configuration.
   - The script imports `wandb` but never uses it.
   - `run.sh` calls a `main_pro.py` that does not exist.
@@ -168,7 +168,7 @@ All of these are [fact] from [morse.py](https://github.com/bg4xsd/cwlab/blob/664
 - **Results:** qualitative only; no CER table [fact]. What the one log shows:
   - On the two 100-word files (12 and 24 WPM, SNR not stated), model A.005000's output matches the word list except for the BT labels. Model B.005090 merges many word spaces ("THISTHESE").
   - On synthetic CQ calls at n = 128 and n = 189, which are S₅₀₀ ≈ +2.9 dB and +1.2 dB by §1's formula [inference], the models produce 0–3 character errors in about 35 characters, one trial each.
-  - On the phone recording the output is garbage.
+  - On the phone recording the output is not legible text.
   - The README says real QSOs "seem somewhat difficult to the models," and no real-QSO decode appears in the log.
 
 ### Reuse for KZ4AP Skimmer
@@ -180,7 +180,7 @@ All of these are [fact] from [morse.py](https://github.com/bg4xsd/cwlab/blob/664
 
 ## 3. souryadey/morse-dataset
 
-**Summary.** A generator and two pre-built datasets for **single-character Morse symbol classification** on abstract 64-sample intensity vectors. The data is not audio and has no sample rate, speed, tone or CTC sequence labels. The project is MIT licensed and has an ICCCNT 2018 paper. It is not usable as a training or benchmark set for this project.
+**Summary.** A generator and two pre-built datasets for **single-character Morse symbol classification** on abstract 64-sample intensity vectors. The data is not audio and has no sample rate, speed, tone or CTC sequence labels. The project is MIT licensed and has an ICCCNT 2018 paper. It does not fit this project's needs as a training or benchmark set.
 
 ### Identity and status
 
@@ -225,12 +225,12 @@ All of the following is [fact] from [generate_morse_dataset.py](https://github.c
 - it contains no timing between characters or words, so it cannot exercise CTC or segmentation;
 - it has no speed or physical SNR axis to map to S₅₀₀.
 
-At most, its generator idea could unit-test an isolated element-sequence classifier, but the project's own generator would do that better. **Nothing to reuse**, beyond noting that its difficulty metrics exist.
+At most, its generator idea could unit-test an isolated element-sequence classifier, which the project's own generator can also do. **Nothing to reuse**, beyond noting that its difficulty metrics exist.
 
 ---
 
 ## Effect on the survey's ranking and benchmark plan
 
-- **Ranking: no change** [inference]. None of the three repositories publishes a quantitative CER result, so none adds evidence for or against options 1–4. nn-morse and cwlab are a dense-front-end LSTM+CTC design, a weaker relative of option 2 at about twice DeepCW's per-channel cost. DeepCW remains the better template.
+- **Ranking: no change** [inference]. None of the three repositories publishes a quantitative CER result, so none adds evidence for or against options 1–4. nn-morse and cwlab are a dense-front-end LSTM+CTC design, a convolution-free relative of option 2 at about twice DeepCW's per-channel cost. DeepCW remains the better template.
 - **Benchmark plan: no change** [inference]. One possible addition: nn-morse's 740,000-parameter Dense+LSTM could serve as a cheap "no convolution" ablation of option 2 once the project's generator exists. It would have to be retrained on the project's data, down to S₅₀₀ ≤ 0 dB and with fading. That addition is optional and not a revision of the plan.
 - **Survey text:** the CW-LAB citation in decoder-survey.md refers correctly to lucpaysan/CW-LAB, the e04 fork. bg4xsd/cwlab is a different project and should not be conflated with it [fact/inference].

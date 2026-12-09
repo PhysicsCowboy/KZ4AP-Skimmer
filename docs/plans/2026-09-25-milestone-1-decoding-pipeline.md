@@ -124,8 +124,8 @@ curl.exe -sSfL https://www.gnu.org/licenses/gpl-3.0.txt -o LICENSE
 
 An open-source skimmer for CW (Morse code): it listens to a whole band at
 once through a software-defined radio, decodes every CW signal it finds, and
-picks out the callsigns. An alternative to Afreet Software's CW Skimmer and
-CW Skimmer Server.
+picks out the callsigns. The aim is an open-source CW decoder, skimmer and
+skimmer server.
 
 Created by KZ4AP.
 

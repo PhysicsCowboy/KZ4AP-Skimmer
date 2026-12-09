@@ -2,7 +2,7 @@
 
 > **Stopped after Task 3 (owner, 2026-10-09).** Bell's printed program, compiled, did not reproduce his tables (V2
 > FAIL, cause unresolved), and by its measured curves it decodes worse than the project's existing decoders (not
-> compared head to head), so it is of no use as a benchmark. Tasks 4-9 are cancelled; see the results record
+> compared head to head), so it is not used as a benchmark. Tasks 4-9 are cancelled; see the results record
 > `docs/plans/2026-10-07-bell-stage-1-results.md`. Bell's structure is taken up in the design of a new decoder instead.
 
 > **Status: owner's go-ahead, 2026-10-08** ("stick with the plan and make the best decision you can"); the
@@ -433,7 +433,7 @@ proposal.
   - the speed cells outside his 10–60 WPM range. Cell 1 (8–10.07 WPM) lies partly below it; cells 9 and 10
     (50.5–80 WPM) lie partly or wholly above it.
 - **Noise only:** false characters per minute in pure noise (the suite's group N, §Task 7), for Bell and for
-  the bank. This is the audit's test 4, and the failure that ruled out manta (about 195 per minute).
+  the bank. This is the audit's test 4, and the test on which manta was set aside (about 195 per minute).
 - **Bell's tables from the jittered set** (owner, D4). His tables are made a second time from our jittered
   development set, for Bell's decoder and for the bank.
   - **The table.** The devset2 fit is a logistic in S₅₀₀ whose crossing and slope vary smoothly with ln WPM. It

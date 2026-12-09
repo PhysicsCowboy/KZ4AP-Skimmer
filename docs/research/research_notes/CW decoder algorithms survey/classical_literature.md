@@ -1,5 +1,7 @@
 # Classical (non-neural) machine decoding of Morse code: literature notes
 
+[2026-12-09: some passages below were reworded for tone at the owner's request (`docs/decision-log.md`, `tone-1`); no fact, number or source changed.]
+
 Scope: probabilistic and signal-processing approaches to automatic Morse (CW) decoding, judged for a multi-channel skimmer whose per-station input is 1500 sample/s complex baseband limited to about ±150 Hz.
 
 Labels: **[fact]** = documented fact from a primary source (or the primary source's own abstract); **[secondhand]** = reported by a secondary source, or a summary of a long scanned document that I could not check line by line; **[inference]** = my own reasoning from the cited material.
@@ -206,10 +208,10 @@ No published quantitative measurement of how much an n-gram or callsign prior im
 ### Takeaway
 | Approach | Weak signals | Speed change / poor fist | QSB | Cost per channel | Evidence |
 |---|---|---|---|---|---|
-| Adaptive-threshold duration classifiers (Gold, Guenther) | Poor: hard decisions | Good, via running averages and heuristics | Weak | Negligible | MAUDE 90–95% of operators (clean) [Corrected 2026-09-27: 89–96% of 184 messages from 53 operators under a 6% character-error cutoff; "clean" is inferred, not stated — see ../../gold-1959-notes.md] |
+| Adaptive-threshold duration classifiers (Gold, Guenther) | Limited: hard decisions | Good, via running averages and heuristics | Limited | Negligible | MAUDE 90–95% of operators (clean) [Corrected 2026-09-27: 89–96% of 184 messages from 53 operators under a 6% character-error cutoff; "clean" is inferred, not stated — see ../../gold-1959-notes.md] |
 | Kalman smoothing + element Viterbi (Bell 1975) | About −7 dB/2 kHz post-detection; −14 dB/2 kHz pre-detection (25 WPM, simulated perfect code) | Online estimates of T, T_d | Partial | 4–30× real time on 1970s hardware | Simulation only |
 | Bell 1977 Bayesian trellis + per-path Kalman (AG1LE port) | CER falls sharply above about 6 dB/2 kHz in AG1LE's test, with about 3% floor | Speed states on the trellis (8–80 WPM) | Amplitude state per path (designed for it, not measured) | Paths × successors × Kalman update per sample | Simulation and informal tests |
-| CW Skimmer (proprietary Bayesian) | Widely regarded as sensitive; no published figures | Unknown | Unknown | About 700 signals on a 3 GHz P4 | Vendor and Wikipedia claims |
+| CW Skimmer (proprietary Bayesian) | Widely regarded as sensitive; no published figures | Unknown | Unknown | About 700 signals on a 3 GHz P4 | Figures from the manual and Wikipedia |
 
 Sources: [IEEE Xplore (Gold)](https://ieeexplore.ieee.org/abstract/document/1057478/); [Bell 1975](https://archive.org/stream/processingofmanu00bellpdf/processingofmanu00bell_djvu.txt); [Bell 1977](https://archive.org/details/optimalbayesiane00bell); [AG1LE Part 1](http://ag1le.blogspot.com/2013/09/new-morse-decoder-part-1.html); [AG1LE Part 2](http://ag1le.blogspot.com/2013/12/new-morse-decoder-part-2.html); [Wikipedia: CW Skimmer](https://en.wikipedia.org/wiki/CW_Skimmer)
 

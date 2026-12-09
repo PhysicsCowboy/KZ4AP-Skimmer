@@ -265,8 +265,8 @@ Hardware [fact, p. 7]: Windows 10, Python 3.8, PyTorch 1.10.0, CUDA 11.3, one
 FPS number in the paper is GPU throughput on this desktop card, not CPU or
 embedded-device throughput. The paper's claim that the smaller model
 "provides favorable conditions for deployment on the mobile device side"
-(conclusion, p. 9) is not backed by any actual mobile/CPU/embedded
-benchmark — it is aspirational [uncertain — presented as fact by the paper,
+(conclusion, p. 9) is not accompanied by a mobile/CPU/embedded
+benchmark — it is a stated expectation [uncertain — presented as fact by the paper,
 but unmeasured].
 
 ### Results

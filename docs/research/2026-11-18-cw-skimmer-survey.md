@@ -1,4 +1,4 @@
-# CW Skimmer 2.1 against KZ4AP Skimmer: a feature survey
+# CW Skimmer 2.1 and KZ4AP Skimmer: a feature survey
 
 Written 2026-11-18 at the owner's request, so that none of CW Skimmer's functionality is left out by accident. He
 named two purposes: to act a lot like CW Skimmer (the *skimmer*), and to be a simple CW decoder anyone can use (the
@@ -36,7 +36,7 @@ Datagram Protocol): one-way network messages.
 |---|---|---|---|---|
 | Waterfall ("Waterfall display") | Band picture | B | has | `app/src/waterfall_widget.cpp` |
 | Start/Stop processing (toolbar, F9) | Run or halt | B | has | Pause/Play, Start/Stop radio |
-| Claims ("Overview"): 700 signals at once on a 3 GHz Pentium 4; waterfall read by eye to 45 WPM | Capacity | S; B | partly | at most 400 tracks (§10); readability not measured |
+| Stated capacity ("Overview"): 700 signals at once on a 3 GHz Pentium 4; waterfall read by eye to 45 WPM | Capacity | S; B | partly | at most 400 tracks (§10); readability not measured |
 | Brightness, contrast, gamma ("Waterfall settings") | Picture tuning | B | partly | floor, range, auto floor; no gamma |
 | Absolute or relative scale (`RelativeFreq`); pan by dragging ("Tuning") | View control | B | partly | axis always kHz from the center, named in its title; no toggle or pan |
 | Anti-Click; noise blanker ("DSP Processor") | Key clicks off the waterfall; impulse noise cut (effect on decoding undocumented) | B | missing | |

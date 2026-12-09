@@ -1497,7 +1497,7 @@ the second S and E into H would count 2 [derived].
 
 On the samples [derived]: B gives 4 (Bell's marks 4; character edits 6: JUMPED → JU.ED 2, OVER → OVF 2, A → I 1,
 AFTERNOON → AMTERNOON 1); C gives 11 (Bell's 10: BORWN unmarked, +2; the correct D of SUDDAS marked, −1); D gives 9 with NO read as two letters, 8 with NO read as
-the prosign 52 (Bell's 10: the correct Y marked). Merges are common at low SNR and with sloppy fists (a lost letter space), so the
+the prosign 52 (Bell's 10: the correct Y marked). Merges are common at low SNR and with irregular fists (a lost letter space), so the
 character CER runs above this count. Section (j) item 7 proposes how to use it.
 
 The samples' sent texts are fixed sentences ("A LAZY BROWN DOG …"), which KEY as printed cannot send (its

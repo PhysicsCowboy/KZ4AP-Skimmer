@@ -758,7 +758,7 @@ TEST(ModelTables, APreciseFistIsWeightZeroWithItsOwnSigmaForTheKeyerTimedLengths
 }
 
 TEST(SegmentalSearch, APreciseFistReadsEar06sShortLetterGapsWhereTheLooseOneMergesLetters) {
-    // The owner's clip ear06 (weak, a very poor fist and fading at once; measured on our decode's own edges): dots 48 ms, dashes
+    // The owner's clip ear06 (weak, "a very poor fist" in the owner's words, and fading at once; measured on our decode's own edges): dots 48 ms, dashes
     // 139 ms and element gaps 48 ms, each within about 0.1 in ln(length), but letter gaps from 1.4 to 4.7 dots, a median of 2.6
     // (ln sd 0.21). At 2.667 ms a sample: 18, 52, 18 samples, letter gaps in turn as measured there (in dots 2.50 1.87 2.94 1.76
     // 2.55 1.93 3.16 2.11 2.66 1.78 2.39 2.00), word gaps 105 (5.8 dots). The loose fist (sigma 0.3 for every kind) reads some of

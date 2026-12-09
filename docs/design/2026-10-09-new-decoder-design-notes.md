@@ -250,7 +250,7 @@ means all three of:
      known timing through the same chain). Dots and dashes, and element gaps and gaps between letters, are told apart
      by clustering each sender's own lengths (each pair is about 3 times apart or more). Word boundaries come from
      the text (words, abbreviations and callsign patterns from topic 6's sources), never from gap length, so letter
-     and word gaps, the pair that overlaps for sloppy senders, are not cut at a timing threshold. Stretches that do
+     and word gaps, the pair that overlaps for irregular senders, are not cut at a timing threshold. Stretches that do
      not read as valid text are dropped.
    - **What it gives:** the baseline's pooled values (item 4), adaptation's prior (item 6), the tail's form and
      weight (by likelihood on held-out senders), a check of the log-normal form, and, with topic 7, the rates of
@@ -262,7 +262,7 @@ means all three of:
      fractional error δ), small next to the 4–7 nats that separate element kinds at σ 0.3. The spread between
      senders needs about 50 senders for ±10% (1/√(2(m − 1))); a tail weight near 1% needs about 10 000 elements for
      ±10%, and fifty two-minute overs give about 70 000.
-   - **Its weakness:** the dropped stretches may be the sloppiest, so σ and especially the tail could come out too
+   - **Its weakness:** the dropped stretches may be the most irregular, so σ and especially the tail could come out too
      small. Running the same labeler on synthetic signals of known timing (the generator's styles, tails included)
      measures that bias, which is then corrected or stated with the result. It cannot catch a real fist unlike any of
      the generator's styles.

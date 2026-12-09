@@ -14,11 +14,10 @@
 
 ## 1. Purpose
 
-KZ4AP Skimmer is an open-source alternative to Afreet Software's CW Skimmer
-and CW Skimmer Server. Those programs decode many Morse (CW) signals at
-once from a software-defined radio (SDR), pull the callsigns out of what they
-hear, and report them as "spots" to the operator, to logging programs, and to
-the Reverse Beacon Network (RBN).
+KZ4AP Skimmer is an open-source CW decoder, skimmer and skimmer server. A
+skimmer decodes many Morse (CW) signals at once from a software-defined radio
+(SDR), pulls the callsigns out of what it hears, and reports them as "spots"
+to the operator, to logging programs, and to the Reverse Beacon Network (RBN).
 
 The project serves four goals, all of which matter:
 
@@ -430,7 +429,7 @@ the first release (§3.1).
      frequency tracker (B8) and strong neighbors (B10), which matter for any
      decoder. The comparison uses the jittered development set, by the
      owner's priorities: noise across speeds (A2), speed changes (D2), overs
-     and first words (G2, H2), then poor fists and Farnsworth (C2, I2).
+     and first words (G2, H2), then irregular fists and Farnsworth (C2, I2).
 
    **Amendment (2026-10-07, later, owner): Bell 1977 instead of manta.**
    manta's `hsmm` was studied in its code
@@ -527,7 +526,7 @@ the first release (§3.1).
 4. **Hybrids,** once both 2 and 3 exist.
 
 **Training data** for the neural decoder is generated synthetically in
-unlimited quantity: Morse with varied speeds, sloppy "fist" timing, fading
+unlimited quantity: Morse with varied speeds, irregular "fist" timing, fading
 (QSB), noise, and interfering signals.
 
 ### 5.3 Reference decoders (decided: benchmark only)

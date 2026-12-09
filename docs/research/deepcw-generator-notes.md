@@ -258,7 +258,7 @@ This comes from `get_char_waveform`, DG cell 13, `keying_waveform.py` [fact]:
   - STFT with `fft_length` 512 (11.72 Hz bins).
   - Kaiser window, β = 6, 300 samples (50 ms).
   - `frame_step` 64 samples. That is 10.67 ms, or 93.75 frames/s; the code comment says
-    "93.75 ms", which is wrong [inference].
+    "93.75 ms", which matches the frame rate in frames/s rather than the step in ms [inference].
   - A 22-bin strip centered on bin round(1500·512/6000) = 128, which spans about 1371–1617 Hz
     [inference].
   - Magnitudes are taken, not power.
@@ -426,7 +426,7 @@ to the Doppler power spectrum (measured 2σ_D = 1.012 f_D). This **matches KZ4AP
    and word gaps directly from their log-normals. The means are the same, and the variance
    is slightly lower.
 4. Speed uniform in WPM, constant per transmission. For the VE3NEA anchor the range is
-   12–48 WPM (or 8–50 WPM; the repo is inconsistent); KZ4AP's planned range is 10–60 WPM.
+   12–48 WPM (or 8–50 WPM; the repo gives both); KZ4AP's planned range is 10–60 WPM.
 5. The style mix of 0.25 HandKey, 0.50 Paddle, 0.25 Computer.
 6. Raised-cosine edges of 2 ms (0–100%).
 

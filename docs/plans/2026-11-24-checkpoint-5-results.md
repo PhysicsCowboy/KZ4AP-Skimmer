@@ -328,7 +328,7 @@ Each replay started quiet. Three then ran at a median 44 to 52% of desktop CPU, 
 | ear06 neighbor (37) | 2, 5.4% | 5, 13.5% | 26, 70.3% | 7, 18.9% |
 | **Pooled (824)** | **26, 3.2%** | 68, 8.3% | 140, 17.0% | 181, 22.0% |
 
-ear06-weak holds 16 of our 26 edits; the owner marks it weak, a very poor fist and fading at once.
+ear06-weak holds 16 of our 26 edits; the owner marks it weak, "a very poor fist" and fading at once.
 
 ## CPU, real recordings
 
