@@ -153,6 +153,8 @@ MainWindow::MainWindow(std::string decoder_name, int threads, Automation automat
         }
     });
     connect(waterfall_, &WaterfallWidget::trackClicked, this, [this](std::uint32_t id) { follow_track(id); });
+    // Near no marker: a station's track is listed only once its text reads as plausible, seconds after it starts; the pane waits there.
+    connect(waterfall_, &WaterfallWidget::frequencyClicked, this, [this](double freq_hz) { wait_for_signal(engine_hz_of(freq_hz)); });
 
     // The waterfall, the one-signal pane under it, and the lists.
     main_splitter_ = new QSplitter(Qt::Vertical);
@@ -548,8 +550,9 @@ void MainWindow::update_listen_target() {
         if (const PlaybackControl* playback = runner_->source().playback()) realtime = playback->speed() == 1.0 && !playback->paused();
     }
     listen_feed_->set_realtime(realtime && !stream_ended_);
-    if (follow_.active()) {
-        listen_feed_->set_target(follow_.freq_hz(), listen_new_signal_);
+    // While the pane waits at a frequency the sound plays there; the row found near it is the same station (no new signal).
+    if (const std::optional<double> target = pane_target_hz()) {
+        listen_feed_->set_target(*target, listen_new_signal_);
         listen_new_signal_ = false;
     } else {
         listen_feed_->set_target(std::nullopt, false);
@@ -575,13 +578,12 @@ void MainWindow::update_listen_status() {
         state = audio_ && audio_->to_file() ? tr("Opening the file...") : tr("Opening the sound device...");
     } else if (!realtime) {
         state = tr("Silent: a recording is heard at 1x only, not paused");
-    } else if (!follow_.active()) {
+    } else if (!pane_target_hz()) {
         state = tr("Click a signal to hear it");
     } else if (s.out_of_band) {
         state = tr("<b>Silent: the signal's band leaves the stream's</b>");
     } else {
-        state = stream_center_hz_ ? tr("Hearing %1 kHz").arg((*stream_center_hz_ + follow_.freq_hz()) / 1000.0, 0, 'f', 3)
-                                  : tr("Hearing %1 kHz from the center").arg(QString::asprintf("%+.3f", follow_.freq_hz() / 1000.0));
+        state = tr("Hearing %1").arg(pane_frequency(*pane_target_hz()));
     }
     QString line = state;
     if (s.output_running && s.stream_s > 0.0) {
@@ -1539,6 +1541,8 @@ void MainWindow::update_markers() {
     for (const TrackRow& row : model_->table().rows())
         markers.push_back({row.id, waterfall_hz(row.freq_hz), row.live() && !delivery_.stalled(), follow_.row_id() == row.id});
     waterfall_->set_markers(std::move(markers));
+    const std::optional<double> waiting = follow_.waiting_hz();
+    waterfall_->set_waiting_hz(waiting ? std::optional<double>(waterfall_hz(*waiting)) : std::nullopt);
 }
 
 void MainWindow::update_status(const StreamStatus& status) {
@@ -1626,14 +1630,21 @@ void MainWindow::restore_selection() {
 
 void MainWindow::follow_track(std::uint32_t id) {
     if (!follow_.follow(model_->table(), id)) return;
+    show_new_follow();
+}
+
+void MainWindow::show_new_follow() {
     pane_shown_.clear();
     update_pane();
     // Another station for the ears too: the audio switches now.
     listen_new_signal_ = true;
     update_listen_target();
-    if (const auto row = model_->table().row_of(id); row && static_cast<int>(*row) < model_->rowCount()) {
+    const std::optional<std::uint32_t> id = follow_.row_id();
+    if (const auto row = id ? model_->table().row_of(*id) : std::nullopt; row && static_cast<int>(*row) < model_->rowCount()) {
         table_view_->selectRow(static_cast<int>(*row));  // selection_changed finds the followed row and stops there
         table_view_->scrollTo(model_->index(static_cast<int>(*row), 0));
+    } else if (!id) {
+        table_view_->clearSelection();  // an empty selection leaves the pane as it is (selection_changed)
     }
     update_markers();
 }
@@ -1646,6 +1657,29 @@ void MainWindow::follow_frequency(double freq_hz, const QString& what) {
     const QString message = tr("No track within %1 Hz of %2").arg(TrackTable::kSamePlaceHz, 0, 'f', 0).arg(what);
     statusBar()->showMessage(message, 4000);  // ms
     transport_log_ << QStringLiteral("follow: %1").arg(message);
+    // A click on a call ends a wait at the waterfall even when no track is near the call.
+    if (follow_.waiting_hz()) {
+        follow_.clear();
+        show_new_follow();
+    }
+}
+
+void MainWindow::wait_for_signal(double freq_hz) {
+    follow_.wait_at(freq_hz);
+    // A row already listed near it is taken at once (a click on the waterfall within kSamePlaceHz of a track but beyond kPickPx).
+    follow_.update(model_->table());
+    transport_log_ << QStringLiteral("follow: waiting at %1").arg(pane_frequency(freq_hz));
+    show_new_follow();
+}
+
+std::optional<double> MainWindow::pane_target_hz() const {
+    if (follow_.active()) return follow_.freq_hz();
+    return follow_.waiting_hz();
+}
+
+QString MainWindow::pane_frequency(double freq_hz) const {
+    return stream_center_hz_ ? tr("%1 kHz").arg((*stream_center_hz_ + freq_hz) / 1000.0, 0, 'f', 3)
+                             : tr("%1 kHz from the center").arg(QString::asprintf("%+.3f", freq_hz / 1000.0));
 }
 
 QWidget* MainWindow::build_pane() {
@@ -1671,15 +1705,23 @@ QWidget* MainWindow::build_pane() {
 
 void MainWindow::update_pane() {
     if (pane_label_ == nullptr) return;
+    if (const std::optional<double> waiting = follow_.waiting_hz()) {
+        // Clicked on the waterfall where no track is listed yet: the first listed within kSamePlaceHz comes here.
+        pane_label_->setText(tr("One signal: waiting at %1 for a track within %2 Hz")
+                                 .arg(pane_frequency(*waiting))
+                                 .arg(TrackTable::kSamePlaceHz, 0, 'f', 0));
+        const QString text = tr("Waiting for a signal at %1").arg(pane_frequency(*waiting));
+        if (text != pane_shown_) pane_text_->setPlainText(text);
+        pane_shown_ = text;
+        return;
+    }
     if (!follow_.active()) {
         pane_label_->setText(tr("One signal: none followed"));
         if (!pane_shown_.isEmpty() || !pane_text_->toPlainText().isEmpty()) pane_text_->clear();
         pane_shown_.clear();
         return;
     }
-    const double freq_hz = follow_.freq_hz();
-    const QString frequency = stream_center_hz_ ? tr("%1 kHz").arg((*stream_center_hz_ + freq_hz) / 1000.0, 0, 'f', 3)
-                                                : tr("%1 kHz from the center").arg(QString::asprintf("%+.3f", freq_hz / 1000.0));
+    const QString frequency = pane_frequency(follow_.freq_hz());
     const QString speed = follow_.wpm() > 0 ? tr("%1 WPM").arg(follow_.wpm(), 0, 'f', 1) : tr("- WPM");
     QString state = follow_.live() ? tr("live") : (follow_.row_id() ? tr("ended") : tr("ended, no longer listed"));
     if (follow_.rows_followed() > 1) state += tr("; %1 rows followed at this place").arg(follow_.rows_followed());
@@ -1781,6 +1823,9 @@ void MainWindow::run_transport_steps(const StreamStatus& status) {
         } else if (action.startsWith(QStringLiteral("follow="))) {
             const double hz = action.mid(7).toDouble() * 1000.0 - stream_center_hz_.value_or(0.0);
             follow_frequency(hz, tr("%1 kHz").arg(action.mid(7)));
+        } else if (action.startsWith(QStringLiteral("click="))) {
+            const double hz = action.mid(6).toDouble() * 1000.0 - stream_center_hz_.value_or(0.0);
+            waterfall_->click_at_hz(waterfall_hz(hz));
         } else if (action == QStringLiteral("listen=on") || action == QStringLiteral("listen=off")) {
             listen_box_->setChecked(action.endsWith(QStringLiteral("on")));
         } else if (action.startsWith(QStringLiteral("pitch="))) {
@@ -1968,7 +2013,8 @@ void MainWindow::write_report(const StreamStatus& status) {
     out << "spot_clients_logged_in: " << spot_server_->logged_in() << "\n";
     out << "spots_published: " << spot_server_->spots_published() << "\n";
     out << "spot_clients_dropped_slow: " << spot_server_->dropped_slow() << "\n";
-    // The one-signal pane, when it follows one: where, how many rows it has followed there, and its text.
+    // The one-signal pane, when it follows one: where, how many rows it has followed there, and its text; or where it waits.
+    if (const std::optional<double> waiting = follow_.waiting_hz()) out << "pane_waiting_hz: " << QString::number(*waiting, 'f', 1) << "\n";
     if (follow_.active()) {
         out << "pane_freq_hz: " << QString::number(follow_.freq_hz(), 'f', 1) << "\n";
         out << "pane_wpm: " << QString::number(follow_.wpm(), 'f', 1) << "\n";

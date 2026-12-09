@@ -63,6 +63,8 @@ struct PassbandView {
     // The audio frequency of an engine frequency (Hz from the span's center), and the widget's frequency for it.
     double audio_hz(double engine_hz) const { return lower_sideband ? -engine_hz : engine_hz; }
     double widget_hz(double engine_hz) const { return audio_hz(engine_hz) - center_audio_hz; }
+    // The engine frequency (Hz from the span's center) the widget's frequency stands for: widget_hz's inverse.
+    double engine_hz(double widget_hz) const { return lower_sideband ? -(widget_hz + center_audio_hz) : widget_hz + center_audio_hz; }
     // The row cut to the view (a row of fft_size columns, as the feed gives it at 48 kHz); a row of another size gives an empty row.
     WaterfallRow cut(const WaterfallRow& row) const;
 };

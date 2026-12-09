@@ -74,6 +74,11 @@ void SignalFollow::carry_current() {
 
 void SignalFollow::clear() { *this = SignalFollow{}; }
 
+void SignalFollow::wait_at(double freq_hz) {
+    clear();
+    waiting_hz_ = freq_hz;
+}
+
 bool SignalFollow::is_row(const TrackRow& r) const {
     return key_ && (r.id == *key_ || std::find(r.track_ids.begin(), r.track_ids.end(), *key_) != r.track_ids.end());
 }
@@ -120,6 +125,11 @@ void SignalFollow::take(const TrackRow& row) {
 }
 
 bool SignalFollow::update(const TrackTable& table) {
+    if (waiting_hz_) {
+        // The first row listed near the frequency waited at: followed as a click on it would (follow() ends the wait).
+        const std::optional<std::uint32_t> id = row_near(table, *waiting_hz_, TrackTable::kSamePlaceHz);
+        return id && follow(table, *id);
+    }
     if (!key_) return false;
     bool changed = false;
     if (const TrackRow* row = find(table)) {

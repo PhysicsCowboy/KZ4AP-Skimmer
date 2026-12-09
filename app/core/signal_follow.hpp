@@ -39,6 +39,13 @@ public:
     // follow().
     bool follow_on(const TrackTable& table, std::uint32_t track_id);
     void clear();
+    // Waits for a signal at freq_hz, Hz from the span's center (a click on the waterfall where no marker is near: a station's track is
+    // listed only seconds after it starts, once its text reads as plausible): forgets what was followed and follows nothing, and
+    // update() then follows the row row_near() finds within TrackTable::kSamePlaceHz, at the first update that finds one (one already
+    // listed is taken at the next). follow(), follow_on() and clear() end the wait.
+    void wait_at(double freq_hz);
+    // The frequency waited at, Hz from the span's center, while waiting.
+    std::optional<double> waiting_hz() const { return waiting_hz_; }
     bool active() const { return key_.has_value(); }
     // Whether this is the followed row (it holds the followed track): a selection restored after the list's layout changed.
     bool is_row(const TrackRow& row) const;
@@ -64,6 +71,7 @@ private:
     void take(const TrackRow& row);
     void carry_current();
 
+    std::optional<double> waiting_hz_;  // wait_at's frequency, Hz from the span's center, until a row is found near it
     std::optional<std::uint32_t> key_;  // a track of the followed row, the newest known
     std::uint32_t newest_track_ = 0;    // the newest track id the followed signal has had
     double last_heard_s_ = -1e300;      // s of stream: its latest symbol's end, or its start before any

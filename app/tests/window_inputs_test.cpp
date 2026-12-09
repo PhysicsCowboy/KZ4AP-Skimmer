@@ -7,6 +7,7 @@
 // the user about the test program.
 #include "main_window.hpp"
 #include "plain_window.hpp"
+#include "waterfall_widget.hpp"
 
 #include "kz4ap/listen.hpp"
 #include "kz4ap/wav_reader.hpp"
@@ -21,6 +22,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QHostAddress>
+#include <QMouseEvent>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTcpSocket>
@@ -31,6 +33,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <random>
 #include <thread>
@@ -598,4 +601,102 @@ TEST(PlainListen, TheChoiceAndTheVolumeAreSaved) {
     EXPECT_EQ(again->listen_source(), ListenSource::FollowedSignal);
     EXPECT_FALSE(QFileInfo::exists(dir.filePath(QStringLiteral("heard.wav"))));  // no file playing: no output opened
     again->close();
+}
+
+// The waterfall's click (owner, 2026-12-08: "I am unable to click on a track until a few seconds in. Before then, nothing happens when
+// I click on it in the waterfall."): a marker within WaterfallWidget::kPickPx is that track; anywhere else the frequency clicked.
+TEST(WaterfallClick, NearAMarkerItsTrackElseTheFrequency) {
+    WaterfallWidget w;
+    w.resize(1000, 400);  // pixels: a plot 858 pixels wide (the rulers 58 and 84), 48 000 Hz over it, about 56 Hz a pixel
+    w.start(48000.0, 2048);
+    w.set_markers({{7, 1000.0, true, false}});
+    std::vector<std::uint32_t> tracks;
+    std::vector<double> freqs;
+    QObject::connect(&w, &WaterfallWidget::trackClicked, [&](std::uint32_t id) { tracks.push_back(id); });
+    QObject::connect(&w, &WaterfallWidget::frequencyClicked, [&](double hz) { freqs.push_back(hz); });
+    w.click_at_hz(1200.0);  // about 4 pixels from the marker
+    EXPECT_EQ(tracks, std::vector<std::uint32_t>{7});
+    EXPECT_TRUE(freqs.empty());
+    w.click_at_hz(-6000.0);  // no marker near
+    ASSERT_EQ(freqs.size(), 1u);
+    EXPECT_NEAR(freqs[0], -6000.0, 48000.0 / 858);  // within a pixel
+    // The mouse itself, in the picture, at the frequency's pixel (the plot starts 58 pixels across and 56 down).
+    const double x = 58 + FrequencyAxis{48000.0, 2048}.x_for_hz(5000.0, 858);
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(x, 200.0), QPointF(x, 200.0), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&w, &press);
+    ASSERT_EQ(freqs.size(), 2u);
+    EXPECT_NEAR(freqs[1], 5000.0, 48000.0 / 858);
+    EXPECT_EQ(tracks.size(), 1u);
+}
+
+namespace {
+
+// A stereo 16-bit WAV of I/Q, I left: the form FileIqSource reads (as spot_server_test.cpp writes it).
+void write_iq_wav16(const std::filesystem::path& path, const std::vector<Sample>& x, int rate) {
+    std::ofstream f(path, std::ios::binary);
+    const auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+    const auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+    const auto bytes = static_cast<std::uint32_t>(x.size() * 4);
+    f.write("RIFF", 4);
+    u32(36 + bytes);
+    f.write("WAVEfmt ", 8);
+    u32(16);
+    u16(1);  // PCM
+    u16(2);
+    u32(static_cast<std::uint32_t>(rate));
+    u32(static_cast<std::uint32_t>(rate) * 4);
+    u16(4);
+    u16(16);
+    f.write("data", 4);
+    u32(bytes);
+    for (const Sample& s : x) {
+        for (const float v : {s.real(), s.imag()}) {
+            const auto q = static_cast<std::int16_t>(std::lround(std::clamp(v, -1.0f, 32767.0f / 32768.0f) * 32768.0f));
+            f.write(reinterpret_cast<const char*>(&q), 2);
+        }
+    }
+}
+
+}  // namespace
+
+// The whole app: a click on the waterfall at a station before its track is listed (the transport's click=KHZ, at the stream's first
+// tick, before the station starts at 0.5 s) waits there, and the pane then follows the station's row when it is listed.
+TEST(WaterfallClick, AClickBeforeTheTrackIsListedFollowsItOnceItIs) {
+    constexpr int kRate = 48000;
+    constexpr double kSigma = 0.02;   // FS, complex white noise
+    constexpr double kS500Db = 25.0;  // dB SNR in 500 Hz, key-down
+    constexpr double kOffsetHz = 1000.0;
+    const double a = kSigma * std::sqrt(std::pow(10.0, kS500Db / 10.0) * 500.0 / kRate);
+    const auto keying = test::keying("CQ CQ DE K1ABC K1ABC K", 25, 0.5);
+    std::vector<Sample> x = test::keyed_signal_of(keying, kRate, keying.back().second + 2.0, kOffsetHz, a);
+    test::add_portable_noise(x, kSigma / std::sqrt(2.0), 3);
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::filesystem::path wav = std::filesystem::path(dir.path().toStdWString()) / "click.wav";
+    write_iq_wav16(wav, x, kRate);
+    const QString report = dir.filePath(QStringLiteral("report.txt"));
+    // 20 Hz from the station: within TrackTable::kSamePlaceHz (30 Hz). No center frequency: KHZ counts from the span's center.
+    const QStringList lines = run_skimmer({QString::fromStdWString(wav.wstring()), QStringLiteral("--no-settings"), QStringLiteral("--speed"),
+                                           QStringLiteral("2"), QStringLiteral("--transport"), QStringLiteral("0:click=1.02"),
+                                           QStringLiteral("--report"), report, QStringLiteral("--quit-at-end")},
+                                          report);
+    const QString all = lines.join(QLatin1Char('\n'));
+    // The click came before the station began.
+    const auto click = std::find_if(lines.begin(), lines.end(), [](const QString& l) { return l.endsWith(QStringLiteral(": click=1.02")); });
+    ASSERT_NE(click, lines.end()) << all.toStdString();
+    const qsizetype at = click->indexOf(QStringLiteral("stream "));
+    EXPECT_LT(click->mid(at + 7).section(QLatin1Char(' '), 0, 0).toDouble(), 0.5) << click->toStdString();
+    // At the pixel clicked, within 100 Hz of 1.020 kHz (a pixel of the offscreen window is tens of Hz across the 48 kHz span).
+    const auto waiting = std::find_if(lines.begin(), lines.end(), [](const QString& l) { return l.startsWith(QStringLiteral("follow: waiting at ")); });
+    ASSERT_NE(waiting, lines.end()) << all.toStdString();
+    EXPECT_TRUE(waiting->endsWith(QStringLiteral(" kHz from the center"))) << waiting->toStdString();
+    EXPECT_NEAR(waiting->mid(19).section(QLatin1Char(' '), 0, 0).toDouble() * 1000.0, 1020.0, 100.0) << waiting->toStdString();
+    // Then the station's row, followed: no longer waiting.
+    EXPECT_FALSE(all.contains(QStringLiteral("pane_waiting_hz:"))) << all.toStdString();
+    const auto freq = std::find_if(lines.begin(), lines.end(), [](const QString& l) { return l.startsWith(QStringLiteral("pane_freq_hz: ")); });
+    ASSERT_NE(freq, lines.end()) << all.toStdString();
+    EXPECT_NEAR(freq->mid(14).toDouble(), kOffsetHz, 30.0);
+    const auto text = std::find_if(lines.begin(), lines.end(), [](const QString& l) { return l.startsWith(QStringLiteral("pane_text: ")); });
+    ASSERT_NE(text, lines.end());
+    EXPECT_TRUE(text->contains(QStringLiteral("K1ABC"))) << text->toStdString();
 }
